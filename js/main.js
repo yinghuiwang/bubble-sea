@@ -52,7 +52,8 @@
   });
 
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
-  var pendingMilestone = false;   // newFriend 播完后接着播的里程碑
+  var pendingMilestone = false;   // newFriend / bigCatch 播完后接着播的里程碑
+  var pendingFriends = [];        // bigCatch 播放期间捕到的新朋友，排在它后面播
   var soundQueue = [];            // 延迟音效 [{ name, delay }]
   var musicWanted = false;
   var albumFrom = 'play';
@@ -130,16 +131,31 @@
 
       var crossed = Math.floor(state.stars / every) > Math.floor(before / every);
 
-      call('Audio', 'play', type.rare ? 'rare' : 'catch');
-      soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
+      var cur = state.celebration;
+      var bigPlaying = !!cur && cur.kind === 'bigCatch';
 
-      if (isNew) {
-        // 新朋友优先；同时跨过的里程碑排到它后面
-        state.celebration = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
+      if (type.big) {
+        // 大家伙：一律播 bigCatch，优先级最高（打断正在播的任何庆祝），不再另播 newFriend
+        call('Audio', 'play', 'bigCatch');
+        for (var i = 0; i < 4; i++) soundQueue.push({ name: 'star', delay: 0.7 + i * 0.35 });   // 随流星分几次响
+        state.celebration = { kind: 'bigCatch', type: type, isNew: isNew, time: 0, duration: 4 };
         if (crossed) pendingMilestone = true;
-      } else if (crossed) {
-        if (state.celebration && state.celebration.kind === 'newFriend') pendingMilestone = true;
-        else startMilestone();
+      } else {
+        call('Audio', 'play', type.rare ? 'rare' : 'catch');
+        soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
+
+        if (isNew) {
+          var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
+          if (bigPlaying) {
+            if (pendingFriends.length < 3) pendingFriends.push(friend);   // 不打断 bigCatch，排在它后面
+          } else {
+            state.celebration = friend;   // 新朋友优先；同时跨过的里程碑排到它后面
+          }
+          if (crossed) pendingMilestone = true;
+        } else if (crossed) {
+          if (cur && (cur.kind === 'newFriend' || bigPlaying)) pendingMilestone = true;
+          else startMilestone();
+        }
       }
 
       save();
@@ -153,8 +169,11 @@
       cel.time += dt;
       if (cel.time >= cel.duration) {
         state.celebration = null;
-        if (pendingMilestone) { pendingMilestone = false; startMilestone(); }
+        if (pendingFriends.length) state.celebration = pendingFriends.shift();
+        else if (pendingMilestone) { pendingMilestone = false; startMilestone(); }
       }
+    } else if (pendingFriends.length) {
+      state.celebration = pendingFriends.shift();
     } else if (pendingMilestone) {
       pendingMilestone = false;
       startMilestone();

@@ -891,6 +891,360 @@
     mouth(g, P, 0.86, 0.14, 0.14, st);
   }
 
+  /* ───────────── 大家伙（r 很大，细节更多，节奏更慢更悠然） ───────────── */
+
+  function sharkBody(g) {
+    g.beginPath();
+    g.moveTo(-0.95, 0.0);
+    g.bezierCurveTo(-0.5, -0.62, 0.55, -0.72, 1.1, -0.12);
+    g.bezierCurveTo(1.3, 0.1, 1.05, 0.4, 0.7, 0.48);
+    g.bezierCurveTo(0.2, 0.62, -0.5, 0.4, -0.95, 0.0);
+    g.closePath();
+  }
+
+  function drawShapeShark(g, P, t, st) {
+    var i;
+    g.rotate(sin(t * 1.2) * 0.03);
+
+    // 月牙尾
+    g.save();
+    g.translate(-0.9, 0);
+    g.rotate(sin(t * 2.4) * 0.22);
+    g.beginPath();
+    g.moveTo(0.22, 0);
+    g.quadraticCurveTo(-0.1, -0.15, -0.38, -0.6);
+    g.quadraticCurveTo(-0.44, -0.15, -0.24, 0);
+    g.quadraticCurveTo(-0.4, 0.1, -0.34, 0.42);
+    g.quadraticCurveTo(-0.1, 0.15, 0.22, 0);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+    g.restore();
+
+    // 圆圆的背鳍
+    g.beginPath();
+    g.moveTo(0.18, -0.54);
+    g.quadraticCurveTo(-0.02, -1.08, -0.38, -1.1);
+    g.quadraticCurveTo(-0.2, -0.8, -0.3, -0.48);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+
+    // 腹鳍
+    g.beginPath();
+    g.moveTo(-0.4, 0.3);
+    g.quadraticCurveTo(-0.55, 0.6, -0.72, 0.56);
+    g.quadraticCurveTo(-0.62, 0.36, -0.62, 0.22);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+
+    // 身体
+    sharkBody(g);
+    g.fillStyle = P.body;
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0.35, 0.64, 1.25, 0.42);
+    g.fillStyle = P.body2;
+    g.fill();
+    // 背上的小斑点
+    g.fillStyle = P.shade;
+    circ(g, -0.35, -0.2, 0.07); g.fill();
+    circ(g, -0.55, -0.05, 0.05); g.fill();
+    circ(g, -0.15, -0.36, 0.05); g.fill();
+    shine(g, P, 0.35, -0.42, 0.45, 0.07, 0.12);
+    g.restore();
+    // 鳃线
+    g.beginPath();
+    for (i = 0; i < 3; i++) {
+      g.moveTo(0.36 - i * 0.1, -0.14);
+      g.quadraticCurveTo(0.3 - i * 0.1, 0.0, 0.36 - i * 0.1, 0.14);
+    }
+    g.lineCap = 'round';
+    strokeOnly(g, P.line, LW * 0.7);
+    sharkBody(g);
+    strokeOnly(g, P.line);
+
+    // 胸鳍
+    g.save();
+    g.translate(0.1, 0.36);
+    g.rotate(0.15 + sin(t * 1.8) * 0.16);
+    g.beginPath();
+    g.moveTo(0.14, -0.04);
+    g.quadraticCurveTo(-0.08, 0.5, -0.46, 0.5);
+    g.quadraticCurveTo(-0.28, 0.2, -0.2, -0.04);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+    g.restore();
+
+    eye(g, P, 0.7, -0.16, 0.18, st, 1);
+    cheek(g, P, 0.58, 0.12, 0.11, 0.07);
+    mouth(g, P, 0.88, 0.2, 0.13, st);   // 只有微笑，不画牙
+  }
+
+  function mantaBody(g, flap) {
+    g.beginPath();
+    g.moveTo(0, -0.5);
+    g.bezierCurveTo(0.6, -0.62, 1.1, -0.35 + flap * 0.5, 1.35, 0.05 + flap);
+    g.bezierCurveTo(0.9, 0.3 + flap * 0.5, 0.5, 0.5, 0, 0.62);
+    g.bezierCurveTo(-0.5, 0.5, -0.9, 0.3 + flap * 0.5, -1.35, 0.05 + flap);
+    g.bezierCurveTo(-1.1, -0.35 + flap * 0.5, -0.6, -0.62, 0, -0.5);
+    g.closePath();
+  }
+
+  function drawShapeManta(g, P, t, st) {
+    var flap = sin(t * 1.5) * 0.3;
+    var sgn, i;
+    g.translate(0, -flap * 0.15);
+
+    // 细长的尾巴
+    var tw = sin(t * 1.5 + 1) * 0.12;
+    g.beginPath();
+    g.moveTo(-0.08, 0.5);
+    g.bezierCurveTo(-0.2, 0.85, -0.5 + tw, 0.9, -0.7 + tw * 1.5, 1.22);
+    tube(g, 0.07, P.shade, P.line);
+
+    // 头鳍
+    g.beginPath();
+    for (sgn = -1; sgn <= 1; sgn += 2) {
+      g.moveTo(sgn * 0.26, -0.45);
+      g.quadraticCurveTo(sgn * 0.3, -0.75, sgn * (0.42 + sin(t * 1.5) * 0.03), -0.86);
+    }
+    tube(g, 0.17, P.body, P.line);
+
+    // 身体和翼
+    mantaBody(g, flap);
+    g.fillStyle = P.body;
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0, 0.16, 0.72, 0.5);
+    g.fillStyle = P.body2;
+    g.fill();
+    g.fillStyle = P.light;
+    for (sgn = -1; sgn <= 1; sgn += 2) {
+      circ(g, sgn * 0.98, -0.02 + flap * 0.6, 0.09); g.fill();
+      circ(g, sgn * 0.82, -0.2 + flap * 0.45, 0.06); g.fill();
+      circ(g, sgn * 1.12, 0.1 + flap * 0.8, 0.05); g.fill();
+    }
+    shine(g, P, -0.35, -0.44, 0.3, 0.06, -0.12);
+    g.restore();
+    // 鳃线
+    g.beginPath();
+    for (sgn = -1; sgn <= 1; sgn += 2) {
+      for (i = 0; i < 3; i++) {
+        g.moveTo(sgn * 0.14, 0.4 + i * 0.055);
+        g.lineTo(sgn * (0.34 - i * 0.04), 0.38 + i * 0.055);
+      }
+    }
+    g.lineCap = 'round';
+    strokeOnly(g, P.shade2, LW * 0.7);
+    mantaBody(g, flap);
+    strokeOnly(g, P.line);
+
+    eye(g, P, -0.34, -0.06, 0.18, st, 0.5);
+    eye(g, P, 0.34, -0.06, 0.18, st, 0.5);
+    cheek(g, P, -0.52, 0.18, 0.11, 0.07);
+    cheek(g, P, 0.52, 0.18, 0.11, 0.07);
+    mouth(g, P, 0, 0.2, 0.15, st);
+  }
+
+  function squidMantle(g) {
+    g.beginPath();
+    g.moveTo(0, -1.32);
+    g.bezierCurveTo(0.45, -1.18, 0.62, -0.5, 0.6, 0.2);
+    g.quadraticCurveTo(0.6, 0.62, 0, 0.62);
+    g.quadraticCurveTo(-0.6, 0.62, -0.6, 0.2);
+    g.bezierCurveTo(-0.62, -0.5, -0.45, -1.18, 0, -1.32);
+    g.closePath();
+  }
+
+  function drawShapeSquid(g, P, t, st) {
+    var i, sgn, k;
+    g.rotate(0.16 + sin(t * 1.1) * 0.04);
+    var pulse = sin(t * 1.8);
+
+    // 两条长触腕（末端有小桨）
+    var tips = [];
+    g.beginPath();
+    for (sgn = -1; sgn <= 1; sgn += 2) {
+      var lx = sgn * 0.2;
+      var ly = 0.5;
+      g.moveTo(lx, ly);
+      for (k = 1; k <= 5; k++) {
+        lx = sgn * (0.2 + k * 0.07) + sin(t * 1.7 + k * 0.8 + sgn) * 0.03 * k;
+        ly = 0.5 + k * 0.15;
+        g.lineTo(lx, ly);
+      }
+      tips.push(lx, ly);
+    }
+    tube(g, 0.09, P.body, P.line);
+    for (i = 0; i < 2; i++) {
+      ell(g, tips[i * 2], tips[i * 2 + 1] + 0.03, 0.1, 0.14, i ? -0.3 : 0.3);
+      fillStroke(g, P.body2, P.line);
+    }
+
+    // 六条短腕
+    g.beginPath();
+    for (i = 0; i < 6; i++) {
+      var bx = -0.42 + i * 0.168;
+      g.moveTo(bx, 0.42);
+      g.quadraticCurveTo(
+        bx * 1.2 + sin(t * 2 + i * 1.1) * 0.08, 0.78,
+        bx * 1.35 + sin(t * 2 + i * 1.1 + 1.2) * 0.12, 1.02 - Math.abs(bx) * 0.3 + 0.02 * pulse);
+    }
+    tube(g, 0.17, P.body, P.line);
+
+    // 头顶两片扇动的鳍
+    for (sgn = -1; sgn <= 1; sgn += 2) {
+      g.save();
+      g.translate(sgn * 0.36, -0.86);
+      g.rotate(sgn * (0.75 + sin(t * 2.2) * 0.18));
+      ell(g, sgn * 0.22, 0, 0.36, 0.2);
+      fillStroke(g, P.shade, P.line);
+      g.restore();
+    }
+
+    // 外套膜
+    g.save();
+    g.scale(1 - 0.025 * pulse, 1 + 0.025 * pulse);
+    squidMantle(g);
+    g.fillStyle = P.body;
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0, 0.62, 0.62, 0.3);
+    g.fillStyle = P.body2;
+    g.fill();
+    g.fillStyle = P.body2;
+    circ(g, -0.2, -0.82, 0.07); g.fill();
+    circ(g, 0.14, -0.98, 0.05); g.fill();
+    circ(g, 0.24, -0.66, 0.08); g.fill();
+    circ(g, -0.34, -0.5, 0.05); g.fill();
+    circ(g, 0.02, -0.6, 0.04); g.fill();
+    shine(g, P, -0.3, -0.25, 0.07, 0.3, 0.05);
+    g.restore();
+    squidMantle(g);
+    strokeOnly(g, P.line);
+
+    eye(g, P, -0.27, 0.0, 0.2, st, 0.5);
+    eye(g, P, 0.27, 0.0, 0.2, st, 0.5);
+    cheek(g, P, -0.42, 0.28, 0.1, 0.07);
+    cheek(g, P, 0.42, 0.28, 0.1, 0.07);
+    mouth(g, P, 0, 0.3, 0.12, st);
+    g.restore();
+  }
+
+  function blueWhaleBody(g) {
+    g.beginPath();
+    g.moveTo(-1.0, -0.05);
+    g.bezierCurveTo(-0.6, -0.6, 0.6, -0.72, 1.15, -0.3);
+    g.bezierCurveTo(1.45, -0.05, 1.4, 0.3, 1.1, 0.42);
+    g.bezierCurveTo(0.5, 0.68, -0.4, 0.5, -1.0, 0.1);
+    g.closePath();
+  }
+
+  function drawShapeBlueWhale(g, P, t, st) {
+    var i;
+    g.rotate(sin(t * 0.9) * 0.025);
+
+    // 尾鳍
+    g.save();
+    g.translate(-0.98, 0.02);
+    g.rotate(sin(t * 1.8) * 0.22);
+    g.beginPath();
+    g.moveTo(0.25, 0);
+    g.quadraticCurveTo(-0.05, -0.1, -0.26, -0.42);
+    g.quadraticCurveTo(-0.5, -0.2, -0.3, 0);
+    g.quadraticCurveTo(-0.5, 0.2, -0.26, 0.42);
+    g.quadraticCurveTo(-0.05, 0.1, 0.25, 0);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+    g.restore();
+
+    // 小背鳍
+    g.beginPath();
+    g.moveTo(-0.42, -0.4);
+    g.quadraticCurveTo(-0.6, -0.62, -0.74, -0.56);
+    g.quadraticCurveTo(-0.66, -0.4, -0.7, -0.26);
+    g.closePath();
+    fillStroke(g, P.shade, P.line);
+
+    // 喷泉一样的水柱
+    if (!P.sil) {
+      var b = sin(t * 2.6) * 0.04;
+      var wl = LW * 0.6;
+      g.beginPath();
+      g.moveTo(0.72, -0.5);
+      g.quadraticCurveTo(0.72, -0.98, 0.46, -1.0 + b);
+      g.moveTo(0.72, -0.5);
+      g.lineTo(0.72, -1.08 - b);
+      g.moveTo(0.72, -0.5);
+      g.quadraticCurveTo(0.72, -0.98, 0.98, -1.0 - b);
+      tube(g, 0.08, '#d8f4ff', '#6fbfe8', wl);
+      for (i = 0; i < 4; i++) {
+        var dph = ((t * 0.7 + i * 0.25) % 1 + 1) % 1;
+        var dx = 0.72 + (i - 1.5) * 0.2 * (0.6 + dph);
+        var dy = -1.12 + dph * dph * 0.3 - (1 - dph) * 0.06;
+        circ(g, dx, dy, 0.045 * (1.2 - dph * 0.5));
+        fillStroke(g, '#d8f4ff', '#6fbfe8', wl);
+      }
+    }
+
+    // 身体
+    blueWhaleBody(g);
+    g.fillStyle = P.body;
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0.5, 0.64, 1.15, 0.44);
+    g.fillStyle = P.body2;
+    g.fill();
+    // 腹部褶沟
+    g.beginPath();
+    for (i = 0; i < 5; i++) {
+      g.moveTo(1.05 - i * 0.05, 0.26 + i * 0.065);
+      g.quadraticCurveTo(0.5, 0.36 + i * 0.07, -0.1 + i * 0.1, 0.33 + i * 0.05);
+    }
+    g.lineCap = 'round';
+    strokeOnly(g, P.shade2, LW * 0.7);
+    // 背上的浅色斑点
+    g.fillStyle = P.light;
+    if (!P.sil) g.globalAlpha *= 0.45;
+    circ(g, -0.1, -0.36, 0.07); g.fill();
+    circ(g, -0.34, -0.22, 0.05); g.fill();
+    circ(g, 0.16, -0.26, 0.045); g.fill();
+    circ(g, -0.58, -0.1, 0.04); g.fill();
+    g.restore();
+    g.save();
+    blueWhaleBody(g);
+    g.clip();
+    shine(g, P, 0.3, -0.47, 0.5, 0.06, 0.03);
+    g.restore();
+    blueWhaleBody(g);
+    strokeOnly(g, P.line);
+
+    // 胸鳍
+    g.save();
+    g.translate(0.36, 0.4);
+    g.rotate(0.5 + sin(t * 1.5) * 0.2);
+    ell(g, -0.22, 0.1, 0.34, 0.11);
+    fillStroke(g, P.shade, P.line);
+    g.restore();
+
+    eye(g, P, 0.7, -0.12, 0.15, st, 1);
+    cheek(g, P, 0.62, 0.12, 0.1, 0.06);
+    if (!P.sil) {
+      if (st === 2) {
+        mouth(g, P, 1.02, 0.1, 0.14, 2);
+      } else {
+        g.beginPath();
+        g.moveTo(1.3, 0.06);
+        g.quadraticCurveTo(1.05, 0.24, 0.8, 0.1);
+        g.lineCap = 'round';
+        strokeOnly(g, INK, LW * 0.9);
+      }
+    }
+  }
+
   var SHAPES = {
     fish: drawShapeFish,
     puffer: drawShapePuffer,
@@ -901,7 +1255,11 @@
     turtle: drawShapeTurtle,
     starfish: drawShapeStarfish,
     whale: drawShapeWhale,
-    rainbow: drawShapeRainbow
+    rainbow: drawShapeRainbow,
+    shark: drawShapeShark,
+    manta: drawShapeManta,
+    squid: drawShapeSquid,
+    bluewhale: drawShapeBlueWhale
   };
 
   function paintCreature(g, fn, P, x, y, r, dir, t, st, seedInt) {
@@ -953,7 +1311,7 @@
         var ext = r * 1.75;
         var sc = ctxScale(ctx);
         var need = Math.ceil(ext * 2 * sc);
-        if (need > 1024) { sc = sc * 1024 / need; need = 1024; }
+        if (need > 2048) { sc = sc * 2048 / need; need = 2048; }  // 超大时降一点分辨率，不会出错
         if (need >= 2) {
           if (!fishLayer) {
             fishLayer = makeCanvas(Math.max(need, 256), Math.max(need, 256));
@@ -1005,41 +1363,73 @@
       ctx.translate(x, y);
       ctx.scale(1 + wob, 1 - wob);
 
+      // 线条粗细随 r 增长但有上限斜率：r 很大（250px 以上）时不会变成粗笨的圈
+      var edgeW = Math.min(r * 0.06, 2.5 + r * 0.012);
+      var sheenW = Math.min(r * 0.05, 2 + r * 0.02);
+      var hiW = Math.min(r * 0.1, 4 + r * 0.035);
+      var rim = Math.min(r * 0.08, 6 + r * 0.03) / r;   // 边缘亮圈的相对宽度
+      var big = r > 120;
+
       var grad = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.1, 0, 0, r);
       grad.addColorStop(0, 'rgba(255,255,255,0.10)');
-      grad.addColorStop(0.7, 'rgba(200,240,255,0.16)');
-      grad.addColorStop(0.92, 'rgba(170,228,255,0.42)');
+      grad.addColorStop(Math.max(0.3, 1 - rim * 3.5), 'rgba(200,240,255,0.16)');
+      grad.addColorStop(1 - rim, 'rgba(170,228,255,0.42)');
       grad.addColorStop(1, 'rgba(255,255,255,0.75)');
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, TAU);
       ctx.fillStyle = grad;
       ctx.fill();
-      ctx.lineWidth = Math.max(1, r * 0.06);
+      ctx.lineWidth = Math.max(1, edgeW);
       ctx.strokeStyle = 'rgba(255,255,255,0.85)';
       ctx.stroke();
 
-      // 一点点彩虹光泽
+      // 一点点彩虹光泽（大泡泡多几道，缓慢流动）
       ctx.lineCap = 'round';
-      ctx.lineWidth = Math.max(1, r * 0.05);
+      ctx.lineWidth = Math.max(1, sheenW);
+      var drift = big ? sin(t * 0.8) * 0.06 : 0;
       ctx.strokeStyle = 'rgba(255,170,220,0.45)';
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.82, PI * 0.15, PI * 0.45);
+      ctx.arc(0, 0, r - sheenW * 3.2, PI * (0.15 + drift), PI * (0.45 + drift));
       ctx.stroke();
       ctx.strokeStyle = 'rgba(160,255,220,0.4)';
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.74, PI * 0.2, PI * 0.4);
+      ctx.arc(0, 0, r - sheenW * 5, PI * (0.2 + drift), PI * (0.4 + drift));
       ctx.stroke();
+      if (big) {
+        ctx.strokeStyle = 'rgba(255,240,150,0.4)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r - sheenW * 6.8, PI * (0.24 + drift), PI * (0.36 + drift));
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(190,170,255,0.4)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r - sheenW * 3.2, PI * (0.62 - drift), PI * (0.8 - drift));
+        ctx.stroke();
+      }
 
       // 高光
+      var hiR = r - hiW * 2.6;
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-      ctx.lineWidth = Math.max(1, r * 0.1);
+      ctx.lineWidth = Math.max(1, hiW);
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.72, PI * 1.12, PI * 1.38);
+      ctx.arc(0, 0, hiR, PI * 1.12, PI * 1.38);
       ctx.stroke();
       ctx.fillStyle = 'rgba(255,255,255,0.9)';
       ctx.beginPath();
-      ctx.arc(-r * 0.3, -r * 0.62, Math.max(0.5, r * 0.07), 0, TAU);
+      ctx.arc(cos(PI * 1.47) * hiR, sin(PI * 1.47) * hiR, Math.max(0.5, hiW * 0.62), 0, TAU);
       ctx.fill();
+      if (big) {
+        // 大泡泡：内侧再加一道淡淡的弧光和右下角的反光，避免显得空
+        ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+        ctx.lineWidth = Math.max(1, hiW * 0.55);
+        ctx.beginPath();
+        ctx.arc(0, 0, hiR - hiW * 1.6, PI * 1.16, PI * 1.32);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = Math.max(1, hiW * 0.7);
+        ctx.beginPath();
+        ctx.arc(0, 0, hiR, PI * 0.08, PI * 0.2);
+        ctx.stroke();
+      }
     } catch (e) { /* ignore */ }
     ctx.restore();
   }

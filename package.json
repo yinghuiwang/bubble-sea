@@ -1,0 +1,12 @@
+{
+  "name": "bubble-sea",
+  "private": true,
+  "version": "1.0.0",
+  "description": "泡泡海洋 · 小小渔夫 —— 面向低龄儿童的原创捕鱼类 Canvas 游戏",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

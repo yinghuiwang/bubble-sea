@@ -13,7 +13,10 @@
   var MAX_FLY_TIME = 0.45;      // 泡泡飞行时间上限（高屏上按 BUBBLE_SPEED*s 会太慢，鱼早游走了）
   var GROW_TIME = 0.25;         // 泡泡膨胀时长
   var HOLD_TIME = 0.4;          // 没包到鱼时停留多久再温柔破裂
-  var MAX_PARTICLES = 260;
+  var MAX_PARTICLES = 400;      // 粒子总数硬上限（满了就原地复用旧的闪光粒子）
+  var HOP_TIME = 0.5;           // 小鱼"开心跳一下"的时长
+  var BIG_HOLD = 0.9;           // 大鱼被完全包住后，先停留并轻轻转一下的时长
+  var BIG_HINT_IDLE = 4;        // 大鱼在场却这么久没被点到 → 引导优先指向它
   var HINT_FIRST = 3;           // 进入 play 后首次引导的等待秒数
   var HINT_AGAIN = 8;           // 之后每次无操作多久再出现
   var SPARKLE_COLORS = ['#ffffff', '#fff3a0', '#aee9ff', '#ffc2e0'];
@@ -42,10 +45,10 @@
     catch (err) { warnOnce('Art.' + name, err); return false; }
   }
 
-  function playSound(name) {
+  function playSound(name, opts) {
     var A = Game.Audio;
     if (!A || typeof A.play !== 'function') return;
-    try { A.play(name); } catch (err) { warnOnce('Audio.play', err); }
+    try { if (opts) A.play(name, opts); else A.play(name); } catch (err) { warnOnce('Audio.play', err); }
   }
 
   function notifyCatch(type, x, y) {
@@ -87,10 +90,23 @@
 
   /* ───────────── 鱼 ───────────── */
 
-  function pickType() {
-    var types = cfg().FISH_TYPES;
-    if (!types || !types.length) return null;
-    var total = 0, i;
+  /** 按 weight 加权随机。big=false 只在普通鱼里选，big=true 只在大家伙里选（尽量避开 avoidId）。 */
+  function pickType(big, avoidId) {
+    var all = cfg().FISH_TYPES;
+    if (!all || !all.length) return null;
+    var types = [], i;
+    for (i = 0; i < all.length; i++) {
+      if (!all[i] || !!all[i].big !== !!big) continue;
+      if (big && !(num(all[i].weight, 1) > 0)) continue;
+      types.push(all[i]);
+    }
+    if (big && types.length > 1 && avoidId !== undefined && avoidId !== null) {
+      var rest = [];
+      for (i = 0; i < types.length; i++) if (types[i].id !== avoidId) rest.push(types[i]);
+      if (rest.length) types = rest;
+    }
+    if (!types.length) return null;
+    var total = 0;
     for (i = 0; i < types.length; i++) total += Math.max(0, num(types[i].weight, 1));
     if (total <= 0) return types[0];
     var roll = Math.random() * total;
@@ -102,7 +118,7 @@
   }
 
   function spawnFish(world, view, onScreen) {
-    var type = pickType();
+    var type = pickType(false);
     if (!type) return null;
     var motion = type.motion;
     var f = {
@@ -116,6 +132,7 @@
       age: 0,
       rise: 0,          // float 从底部进入时尚未升完的距离（px）
       trail: 0,
+      hop: HOP_TIME,    // < HOP_TIME 时正在（或即将）开心地跳一下
       x: 0, y: 0, r: 0,
       // caught 状态用
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
@@ -130,7 +147,7 @@
         var crowded = false;
         for (var i = 0; i < world.fishes.length; i++) {
           var o = world.fishes[i];
-          if (o.state === 'swim' && o.type.motion !== 'crawl' && Math.abs(o.fy - f.fy) < 0.12) { crowded = true; break; }
+          if (o.state === 'swim' && !o.big && o.type.motion !== 'crawl' && Math.abs(o.fy - f.fy) < 0.12) { crowded = true; break; }
         }
         if (!crowded) break;
         f.fy = Math.random();
@@ -155,7 +172,9 @@
   function updateFish(world, f, dt, view) {
     var s = view.s;
     f.age += dt;
+    var oldR = f.r;
     f.r = fishRadius(f, view);
+    if (f.big) return updateBigFish(world, f, dt, view, oldR);
 
     if (f.state === 'caught') {
       // 被泡泡包着，轻轻摇晃着向上飘
@@ -179,6 +198,12 @@
     if (f.type.motion === 'crawl') bob = -Math.abs(bob);   // 小碎步：只往上颠
     f.y = fishBaseY(f, view, f.r) + bob + f.rise;
 
+    // 大家伙被捕获时，附近的小鱼开心地跳一下
+    if (f.hop < HOP_TIME) {
+      f.hop += dt;
+      if (f.hop > 0 && f.hop < HOP_TIME) f.y -= Math.sin(f.hop / HOP_TIME * Math.PI) * 34 * s;
+    }
+
     // 稀有鱼的闪光拖尾
     if (f.type.rare) {
       f.trail -= dt;
@@ -199,17 +224,251 @@
     return true;
   }
 
+  /** 自由游动的普通鱼数量（大家伙不占名额）。 */
   function countSwimming(world) {
     var n = 0;
-    for (var i = 0; i < world.fishes.length; i++) if (world.fishes[i].state === 'swim') n++;
+    for (var i = 0; i < world.fishes.length; i++) if (world.fishes[i].state === 'swim' && !world.fishes[i].big) n++;
     return n;
+  }
+
+  /* ───────────── 大家伙（big:true）：多个泡泡逐渐合成大泡泡 ───────────── */
+
+  function countBig(world) {
+    var n = 0;
+    for (var i = 0; i < world.fishes.length; i++) if (world.fishes[i].big && world.fishes[i].state === 'swim') n++;
+    return n;
+  }
+
+  /** 契约公式：融合 k 个后泡泡半径 = r * lerp(BIG_BUBBLE_MIN, BIG_BUBBLE_FULL, k / bubbles)。 */
+  function bigTarget(f) {
+    var lo = num(cfg().BIG_BUBBLE_MIN, 0.5), hi = num(cfg().BIG_BUBBLE_FULL, 1.5);
+    return f.r * (lo + (hi - lo) * clamp(f.merged / f.need, 0, 1));
+  }
+
+  function spawnBigFish(world, view) {
+    var type = pickType(true, world.lastBigId);
+    if (!type) return null;
+    var f = {
+      type: type,
+      big: true,
+      state: 'swim',
+      need: Math.max(1, Math.round(num(type.bubbles, 3))),
+      merged: 0,
+      bR: 0, bV: 0, bT: 0,     // 身上泡泡的实际半径 / 弹簧速度 / 目标半径
+      mergeT: 99,              // 距上次融合过了多久（进度图标弹跳用）
+      idleT: 0,                // 在屏幕里却没被点到的时长（引导用）
+      rk: 1, sk: 1,
+      dir: Math.random() < 0.5 ? 1 : -1,
+      fy: rand(0.35, 0.65),    // 中部安全区域
+      phase: rand(0, TAU),
+      amp: 8, freq: rand(0.7, 1.0),
+      age: 0, rise: 0, trail: 0, hop: HOP_TIME,
+      x: 0, y: 0, r: 0,
+      ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
+    };
+    var r = (f.r = fishRadius(f, view));
+    f.x = f.dir > 0 ? -r * 2.4 : view.w + r * 2.4;
+    f.y = fishBaseY(f, view, r);
+    world.lastBigId = type.id;
+    world.fishes.push(f);
+    return f;
+  }
+
+  /** 大家伙单独调度：只在 play 场景累计时间；同屏不超过 BIG_MAX_ON_SCREEN。 */
+  function updateBigSpawn(world, dt, view) {
+    var st = Game.state;
+    var scene = st ? st.scene : 'play';
+    if (world.bigTimer === null) world.bigTimer = Math.max(0, num(cfg().BIG_FIRST_DELAY, 10));
+    if (scene !== 'play' || (st && st.restReminder)) return;
+    world.bigTimer = Math.max(0, world.bigTimer - dt);
+    if (world.bigTimer > 0) return;
+    if (countBig(world) >= Math.max(0, Math.round(num(cfg().BIG_MAX_ON_SCREEN, 1)))) return;
+    if (spawnBigFish(world, view)) world.bigTimer = Math.max(0, num(cfg().BIG_INTERVAL, 20));
+  }
+
+  function bigGone(world) {
+    world.bigTimer = Math.max(0, num(cfg().BIG_INTERVAL, 20));
+  }
+
+  function updateBigFish(world, f, dt, view, oldR) {
+    var s = view.s, w = view.w;
+    if (oldR > 0 && oldR !== f.r) f.bR *= f.r / oldR;   // resize：泡泡跟着鱼一起缩放
+    f.mergeT += dt;
+
+    // 泡泡半径：欠阻尼弹簧追目标，融合瞬间"咕咚"弹一下
+    if (f.merged > 0) {
+      f.bT = bigTarget(f);
+      f.bV += ((f.bT - f.bR) * 200 - f.bV * 11) * dt;
+      f.bR += f.bV * dt;
+      if (f.bR < 1) { f.bR = 1; f.bV = 0; }
+    }
+
+    if (f.state === 'caught') {
+      // 完全包住：先停留并轻轻转一下，再带着大泡泡缓缓上浮
+      f.ct += dt;
+      if (f.ct < BIG_HOLD) {
+        f.tilt = Math.sin(f.ct / BIG_HOLD * TAU) * 0.2;
+      } else {
+        var u = f.ct - BIG_HOLD;
+        f.y -= Math.max(110 * s, view.h / 5.5) * Math.min(1, 0.15 + u * 0.8) * dt;
+        f.x += Math.cos(u * 2.4) * 14 * s * dt;
+        f.tilt = Math.sin(u * 2.4) * 0.1;
+      }
+      f.bubbleR = f.bR;
+      return f.y > -f.bR - f.r;
+    }
+
+    // 身上已有泡泡 → 到边缘掉头，绝不游出去（进度永不作废）
+    var margin = Math.min(f.r, w * 0.35);
+    if (f.merged > 0) {
+      if (f.x < margin) f.dir = 1;
+      else if (f.x > w - margin) f.dir = -1;
+    }
+
+    // 泡泡越大游得越慢（但不停）；身体还在屏幕外时快一些，别让孩子干等
+    var speed = num(f.type.speed, 40) * s * (1 - 0.45 * f.merged / f.need);
+    var out = Math.max(margin - f.x, f.x - (w - margin), 0) / (2 * f.r);
+    speed *= 1 + 2.5 * clamp(out, 0, 1);
+    f.x += f.dir * speed * dt;
+    f.y = fishBaseY(f, view, f.r) + Math.sin(f.age * f.freq + f.phase) * f.amp * s;
+
+    if (f.x > 0 && f.x < w) f.idleT += dt; else f.idleT = 0;
+
+    var m = f.r * 2.6;
+    if (f.merged === 0 && (f.dir > 0 ? f.x > w + m : f.x < -m)) { bigGone(world); return false; }
+    return true;
+  }
+
+  /** 一个泡泡融合进大家伙身上的泡泡。融合满则捕获。 */
+  function mergeInto(world, b, f, view) {
+    var s = view.s;
+    if (f.merged === 0) { f.bR = Math.max(b.r * 0.6, f.r * 0.2); f.bV = 0; }
+    f.merged = Math.min(f.need, f.merged + 1);
+    f.bT = bigTarget(f);
+    f.bV += f.r * 1.8;            // "咕咚"长大一圈
+    f.mergeT = 0;
+    f.idleT = 0;
+    if (world.hintFish === f) world.hintFish = null;
+
+    // 融合点：小泡泡 + 闪光
+    var dx = b.x - f.x, dy = b.y - f.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+    var reach = Math.min(d, Math.max(f.bT, f.r * 0.5));
+    var px = f.x + dx / d * reach, py = f.y + dy / d * reach;
+    for (var i = 0; i < 7; i++) {
+      var a = rand(0, TAU), v = rand(60, 190) * s;
+      addParticle(world, {
+        kind: 'bub', x: px, y: py,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60 * s, g: -220 * s,
+        r: rand(5, 11) * s, color: '#ffffff',
+        age: 0, life: rand(0.5, 0.9)
+      });
+    }
+    burstSparkles(world, px, py, 8, view, 230);
+    playSound('merge', { progress: f.merged / f.need });
+
+    if (f.merged >= f.need) captureBig(world, f, view);
+  }
+
+  function captureBig(world, f, view) {
+    f.state = 'caught';
+    f.ct = 0;
+    f.ox = 0; f.oy = 0;
+    f.bubbleR = f.bR;
+    if (world.hintFish === f) world.hintFish = null;
+    bigGone(world);
+    bigCatchFx(world, f, view);
+    notifyCatch(f.type, f.x, f.y);
+  }
+
+  /** 捕获大家伙时的世界内特效：冲击波光环、彩虹闪光、小烟花、流星般的一串星星、小鱼跳一下、轻微晃动。 */
+  function bigCatchFx(world, f, view) {
+    var s = view.s, i, a, v;
+    var ringColors = ['#ffffff', '#fff36d', '#ff9ecb', '#8fe3ff'];
+    var far = Math.max(view.w, view.h);
+    for (i = 0; i < 4; i++) {
+      addParticle(world, {
+        kind: 'ring', x: f.x, y: f.y,
+        r0: f.r * 0.8, r1: Math.min(far, f.r * (2.4 + i * 0.9)),
+        lw: Math.max(3, (12 - i * 2) * s), color: ringColors[i],
+        age: -i * 0.14, life: 0.95
+      });
+    }
+    for (i = 0; i < 56; i++) {
+      a = rand(0, TAU); v = rand(0.35, 1) * 640 * s;
+      addParticle(world, {
+        kind: 'sparkle', x: f.x + Math.cos(a) * f.r * 0.5, y: f.y + Math.sin(a) * f.r * 0.5,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 90 * s,
+        r: rand(8, 17) * s, color: pick(RAINBOW_COLORS),
+        age: 0, life: rand(0.7, 1.3)
+      });
+    }
+    for (i = 0; i < 5; i++) {
+      world.timers.push({
+        t: 0.25 + i * 0.24,
+        // 位置存成屏幕比例，等待期间 resize 也不会跑偏
+        fx: clamp(f.x + rand(-1, 1) * f.r * 2.4, 50 * s, view.w - 50 * s) / view.w,
+        fy: clamp(f.y + rand(-1.7, 0.5) * f.r, 70 * s, Math.max(80 * s, view.h - 220 * s)) / view.h
+      });
+    }
+    // 星星分批出发，像一串流星
+    var n = clamp(Math.round(num(f.type.stars, 10)), 1, 24);
+    for (i = 0; i < n; i++) {
+      a = rand(0, TAU);
+      var sx = f.x + Math.cos(a) * f.r * rand(0.1, 0.7), sy = f.y + Math.sin(a) * f.r * rand(0.1, 0.7);
+      var ca = -Math.PI / 2 + rand(-1.3, 1.3), cd = rand(140, 260) * s;
+      addParticle(world, {
+        kind: 'star', trail: true, tt: 0,
+        x: sx, y: sy, x0: sx, y0: sy,
+        cx: sx + Math.cos(ca) * cd, cy: sy + Math.sin(ca) * cd,
+        r: rand(17, 23) * s, rot: rand(0, TAU), spin: rand(-6, 6),
+        age: -0.15 - i * 0.09, life: rand(1.0, 1.25)
+      });
+    }
+    // 附近的小鱼像波纹一样依次跳一下
+    for (i = 0; i < world.fishes.length; i++) {
+      var o = world.fishes[i];
+      if (o.big || o.state !== 'swim') continue;
+      var d = Math.sqrt((o.x - f.x) * (o.x - f.x) + (o.y - f.y) * (o.y - f.y));
+      if (d < 620 * s) o.hop = -d / (1500 * s);
+    }
+    world.shake = 0.3;
+  }
+
+  function firework(world, x, y, view) {
+    var s = view.s, color = pick(RAINBOW_COLORS), n = 16, v = rand(210, 300) * s, a0 = rand(0, TAU);
+    for (var i = 0; i < n; i++) {
+      var a = a0 + i / n * TAU;
+      addParticle(world, {
+        kind: 'sparkle', x: x, y: y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 150 * s,
+        r: rand(8, 13) * s, color: i % 4 === 0 ? '#ffffff' : color,
+        age: 0, life: rand(0.6, 0.9)
+      });
+    }
+    addParticle(world, { kind: 'ring', x: x, y: y, r0: 6 * s, r1: 90 * s, lw: Math.max(2, 5 * s), color: color, age: 0, life: 0.5 });
+  }
+
+  function updateTimers(world, dt, view) {
+    var ts = world.timers, w = 0;
+    for (var i = 0; i < ts.length; i++) {
+      ts[i].t -= dt;
+      if (ts[i].t <= 0) firework(world, ts[i].fx * view.w, ts[i].fy * view.h, view);
+      else ts[w++] = ts[i];
+    }
+    ts.length = w;
+    if (world.shake > 0) world.shake = Math.max(0, world.shake - dt);
   }
 
   /* ───────────── 粒子 ───────────── */
 
+  /** 加入粒子；到达上限时原地复用最旧的闪光粒子（星星尽量保留），数组长度永不超过 MAX_PARTICLES。 */
   function addParticle(world, p) {
-    if (world.particles.length >= MAX_PARTICLES) world.particles.shift();
-    world.particles.push(p);
+    var ps = world.particles;
+    if (ps.length < MAX_PARTICLES) { ps.push(p); return; }
+    for (var i = 0; i < ps.length; i++) {
+      if (ps[i].kind !== 'star') { ps[i] = p; return; }
+    }
+    if (p.kind === 'star') ps[0] = p;
   }
 
   function burstSparkles(world, x, y, n, view, power) {
@@ -242,7 +501,7 @@
   }
 
   function updateParticles(world, dt, view) {
-    var ps = world.particles, target = starTarget(view), w = 0;
+    var ps = world.particles, target = starTarget(view), w = 0, trails = null;
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
       p.age += dt;
@@ -254,7 +513,13 @@
           p.x = q * q * p.x0 + 2 * q * e * p.cx + e * e * target.x;
           p.y = q * q * p.y0 + 2 * q * e * p.cy + e * e * target.y;
           p.rot += p.spin * dt;
+          if (p.trail) {
+            p.tt -= dt;
+            if (p.tt <= 0) { p.tt = 0.08; (trails = trails || []).push(p.x, p.y); }
+          }
         }
+      } else if (p.kind === 'ring') {
+        // 光环只随时间扩散，位置不动
       } else {
         p.vy += p.g * dt;
         p.x += p.vx * dt;
@@ -263,6 +528,17 @@
       ps[w++] = p;
     }
     ps.length = w;
+    if (trails) {
+      // 流星尾巴
+      for (i = 0; i < trails.length; i += 2) {
+        addParticle(world, {
+          kind: 'sparkle', x: trails[i], y: trails[i + 1],
+          vx: rand(-20, 20) * view.s, vy: rand(-20, 20) * view.s, g: 40 * view.s,
+          r: rand(6, 10) * view.s, color: pick(SPARKLE_COLORS),
+          age: 0, life: 0.32
+        });
+      }
+    }
   }
 
   /* ───────────── 泡泡 ───────────── */
@@ -270,12 +546,12 @@
   function flyRadius(view) { return 15 * view.s; }
   function fullRadius(view) { return num(cfg().BUBBLE_RADIUS, 70) * view.s; }
 
-  /** 与泡泡圆相交的、最近的一只自由的鱼。 */
-  function findHit(world, b) {
+  /** 与泡泡圆相交的、最近的一只自由的鱼（含大家伙；谁的中心近就算谁的）。 */
+  function findHit(world, b, bigOnly) {
     var hs = num(cfg().HIT_SCALE, 1.35), best = null, bestD = Infinity;
     for (var i = 0; i < world.fishes.length; i++) {
       var f = world.fishes[i];
-      if (f.state !== 'swim') continue;
+      if (f.state !== 'swim' || (bigOnly && !f.big)) continue;
       var dx = f.x - b.x, dy = f.y - b.y, d = Math.sqrt(dx * dx + dy * dy);
       if (d <= b.r + f.r * hs && d < bestD) { best = f; bestD = d; }
     }
@@ -293,6 +569,12 @@
     burstStars(world, f.x, f.y, f.type.stars, view);
     burstSparkles(world, f.x, f.y, 10, view, 260);
     notifyCatch(f.type, f.x, f.y);
+  }
+
+  /** 泡泡碰到了鱼：大家伙 → 融合（只融合这一次，泡泡随即消失）；普通鱼 → 直接包住。二者只居其一。 */
+  function hit(world, b, f, view) {
+    if (f.big) mergeInto(world, b, f, view);
+    else capture(world, b, f, view);
   }
 
   function popBubble(world, b, view) {
@@ -317,7 +599,8 @@
         var sx = dx / dist * step / n, sy = dy / dist * step / n;
         for (var i = 0; i < n; i++) {
           b.x += sx; b.y += sy;
-          if (findHit(world, b)) { b.state = 'grow'; b.time = 0; break; }
+          // 瞄着大家伙点的泡泡，飞行途中不会被路过的小鱼截走（到达后仍按"最近的目标"判定）
+          if (findHit(world, b, b.aimBig)) { b.state = 'grow'; b.time = 0; break; }
         }
       }
       if (b.state === 'fly') return true;
@@ -329,7 +612,7 @@
       var e = 1 - (1 - u) * (1 - u);
       b.r = flyRadius(view) + (fullRadius(view) - flyRadius(view)) * e;
       f = findHit(world, b);
-      if (f) { capture(world, b, f, view); return false; }
+      if (f) { hit(world, b, f, view); return false; }
       if (u >= 1) { b.state = 'hold'; b.time = 0; }
       return true;
     }
@@ -338,7 +621,7 @@
     b.time += dt;
     b.r = fullRadius(view) * (1 + Math.sin(b.time * 14) * 0.03);
     f = findHit(world, b);
-    if (f) { capture(world, b, f, view); return false; }
+    if (f) { hit(world, b, f, view); return false; }
     if (b.time >= HOLD_TIME) { popBubble(world, b, view); return false; }
     return true;
   }
@@ -346,8 +629,9 @@
   /* ───────────── 新手引导 ───────────── */
 
   function hintUsable(f, view) {
-    return !!f && f.state === 'swim' && f.rise <= 0 &&
-      f.x > f.r && f.x < view.w - f.r && f.y > 0 && f.y < view.h;
+    if (!f || f.state !== 'swim' || f.rise > 0 || f.y <= 0 || f.y >= view.h) return false;
+    var m = f.big ? Math.min(f.r, view.w * 0.3) : f.r;   // 大家伙可能比窄屏还宽，中心进屏就算
+    return f.x > m && f.x < view.w - m;
   }
 
   function updateHint(world, dt, view) {
@@ -364,6 +648,20 @@
       return;
     }
     world.idle += dt;
+
+    // 大家伙在场、还没包满、4 秒没被点到 → 优先指向它
+    var bigOne = null, i, f;
+    for (i = 0; i < world.fishes.length; i++) {
+      f = world.fishes[i];
+      if (f.big && f.idleT >= BIG_HINT_IDLE && hintUsable(f, view) && (!bigOne || f.idleT > bigOne.idleT)) bigOne = f;
+    }
+    if (bigOne) {
+      if (world.hintFish !== bigOne) { world.hintFish = bigOne; world.hintAlpha = 0; }
+      world.hintAlpha = Math.min(1, world.hintAlpha + dt * 2.5);
+      return;
+    }
+    if (world.hintFish && world.hintFish.big) { world.hintFish = null; world.hintAlpha = 0; }
+
     if (world.idle < world.hintDelay) {
       world.hintAlpha = Math.max(0, world.hintAlpha - dt * 4);
       if (world.hintAlpha <= 0) world.hintFish = null;
@@ -372,9 +670,9 @@
     if (!hintUsable(world.hintFish, view)) {
       // 选一只离屏幕中心最近、完全在屏幕内的鱼
       var best = null, bestD = Infinity;
-      for (var i = 0; i < world.fishes.length; i++) {
-        var f = world.fishes[i];
-        if (!hintUsable(f, view)) continue;
+      for (i = 0; i < world.fishes.length; i++) {
+        f = world.fishes[i];
+        if (f.big || !hintUsable(f, view)) continue;
         var dx = f.x - view.w / 2, dy = f.y - view.h / 2, d = dx * dx + dy * dy;
         if (d < bestD) { best = f; bestD = d; }
       }
@@ -402,7 +700,7 @@
     ctx.save();
     try {
       // 脉动光圈
-      var rr = f.r * (1.45 + 0.2 * pulse);
+      var rr = (f.big ? Math.max(f.r * 1.15, f.bR * 1.08) : f.r * 1.45) + f.r * 0.2 * pulse;
       ctx.globalAlpha = a * (0.55 + 0.35 * pulse);
       ctx.lineWidth = Math.max(3, 7 * s);
       ctx.strokeStyle = '#fff6a8';
@@ -416,7 +714,7 @@
       var u = Math.max(26, 40 * s);
       var off = (1 - pulse) * u * 0.35;
       ctx.globalAlpha = a;
-      ctx.translate(f.x + u * 0.45 + off, f.y + u * 0.55 + off);
+      ctx.translate(clamp(f.x + u * 0.45, u, view.w - u * 1.5) + off, f.y + u * 0.55 + off);
       ctx.rotate(-0.6);
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(2, u * 0.09);
@@ -446,7 +744,20 @@
 
   function paintFish(ctx, f, x, y, t, opts) {
     if (art('drawFish', ctx, f.type, x, y, f.r, f.dir, t, opts)) return;
-    fbCircle(ctx, x, y, f.r, f.type.color || '#ff9a3c', null, 1);
+    var col = f.type.color || '#ff9a3c';
+    ctx.save();
+    try {   // 兜底：圆身体 + 三角尾巴（大家伙也用它，只是更大）
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.moveTo(x - f.dir * f.r * 0.7, y);
+      ctx.lineTo(x - f.dir * f.r * 1.6, y - f.r * 0.6);
+      ctx.lineTo(x - f.dir * f.r * 1.6, y + f.r * 0.6);
+      ctx.closePath();
+      ctx.fill();
+    } catch (_) { /* ignore */ }
+    ctx.restore();
+    fbCircle(ctx, x, y, f.r, col, null, 1);
+    if (opts && opts.happy) fbCircle(ctx, x + f.dir * f.r * 0.3, y + f.r * 0.3, f.r * 0.22, '#ffffff', null, 0.9);
     fbCircle(ctx, x + f.dir * f.r * 0.4, y - f.r * 0.2, f.r * 0.2, '#ffffff', null, 1);
     fbCircle(ctx, x + f.dir * f.r * 0.45, y - f.r * 0.2, f.r * 0.1, '#222222', null, 1);
   }
@@ -456,17 +767,79 @@
     fbCircle(ctx, x, y, r, 'rgba(255,255,255,0.22)', 'rgba(255,255,255,0.85)', 1);
   }
 
-  function paintParticle(ctx, p) {
+  function paintParticle(ctx, p, t) {
     var u = clamp(p.age / p.life, 0, 1);
     if (p.kind === 'star') {
       if (p.age <= 0) return;
       var a = u > 0.85 ? (1 - u) / 0.15 : 1;
       var r = p.r * (1 - 0.35 * u);
       if (!art('drawStar', ctx, p.x, p.y, r, p.rot, a)) fbCircle(ctx, p.x, p.y, r * 0.7, '#ffd84d', '#f2a400', a);
+    } else if (p.kind === 'ring') {
+      if (p.age <= 0) return;
+      var e = 1 - (1 - u) * (1 - u);
+      ctx.save();
+      try {
+        ctx.globalAlpha = (1 - u) * 0.85;
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1, p.lw * (1 - 0.6 * u));
+        ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.r0 + (p.r1 - p.r0) * e), 0, TAU); ctx.stroke();
+      } catch (_) { /* ignore */ }
+      ctx.restore();
+    } else if (p.kind === 'bub') {
+      paintBubble(ctx, p.x, p.y, Math.max(0.5, p.r * (1 - 0.6 * u)), t);
     } else {
       var alpha = 1 - u, rr = p.r * (1 - 0.5 * u);
       if (!art('drawSparkle', ctx, p.x, p.y, rr, p.color, alpha)) fbCircle(ctx, p.x, p.y, rr * 0.45, p.color, null, alpha);
     }
+  }
+
+  /** 大家伙头顶的进度图标：共 need 个小泡泡，已融合的实心亮色，未融合的空心淡色，最新的那个弹一下。 */
+  function drawPips(ctx, f, view) {
+    var s = view.s, n = f.need;
+    var alpha = Math.min(1, f.age * 1.5);
+    if (f.state === 'caught') alpha = clamp(1 - (f.ct - 0.5) / 0.5, 0, 1);
+    if (alpha <= 0.01 || f.x < -f.r || f.x > view.w + f.r) return;
+
+    var edge = 8 * s + 4;
+    var pr = Math.max(8, 13 * s), gap = pr * 2.7;
+    var maxGap = (view.w - 2 * edge - 2 * pr * 1.6) / Math.max(1, n - 1);
+    if (gap > maxGap) { gap = Math.max(pr * 1.2, maxGap); pr = Math.min(pr, gap / 2.2); }
+    var half = (n - 1) * gap / 2, padX = pr * 1.6, padY = pr * 1.5;
+    var cx = clamp(f.x, edge + half + padX, Math.max(edge + half + padX, view.w - edge - half - padX));
+    var cy = f.y - Math.max(f.r * 1.05, f.bR * 1.03) - pr * 2.4;
+    cy = clamp(cy, Math.min(100 * s, view.h * 0.3) + padY, view.h - padY - edge);
+
+    ctx.save();
+    try {
+      ctx.globalAlpha = alpha * 0.3;
+      ctx.fillStyle = '#0b3f7a';
+      roundRectPath(ctx, cx - half - padX, cy - padY, 2 * (half + padX), 2 * padY, padY);
+      ctx.fill();
+      for (var i = 0; i < n; i++) {
+        var x = cx - half + i * gap, y = cy, r = pr;
+        if (i < f.merged) {
+          if (i === f.merged - 1 && f.mergeT < 0.9) {
+            var k = Math.exp(-f.mergeT * 4.5) * Math.abs(Math.cos(f.mergeT * 11));
+            r *= 1 + 0.7 * k;
+            y -= pr * 1.1 * k;
+          }
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = '#7fe3ff';
+          ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+          ctx.lineWidth = Math.max(1.5, r * 0.2);
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(x - r * 0.32, y - r * 0.32, r * 0.26, 0, TAU); ctx.fill();
+        } else {
+          ctx.globalAlpha = alpha * 0.6;
+          ctx.lineWidth = Math.max(1.5, r * 0.16);
+          ctx.strokeStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(x, y, r * 0.86, 0, TAU); ctx.stroke();
+        }
+      }
+    } catch (err) { warnOnce('drawPips', err); }
+    ctx.restore();
   }
 
   /* ───────────── 对外接口 ───────────── */
@@ -488,6 +861,12 @@
         else f.rise *= ky;
         m = f.type.size * view.s * 3;
         f.x = clamp(f.x, -m, view.w + m);
+        if (f.big && f.merged > 0) {
+          // 身上有泡泡的大家伙必须留在屏幕里
+          m = Math.min(f.type.size * view.s, view.w * 0.35);
+          f.x = clamp(f.x, m, view.w - m);
+          if (f.state === 'caught') f.y = clamp(f.y, -m, view.h - 60 * view.s);
+        }
       }
       for (i = 0; i < world.bubbles.length; i++) {
         var b = world.bubbles[i];
@@ -523,7 +902,11 @@
         idle: 0,
         hintDelay: HINT_FIRST,
         hintFish: null,
-        hintAlpha: 0
+        hintAlpha: 0,
+        bigTimer: null,     // 距下一只大家伙出场的秒数（只在 play 场景里走）
+        lastBigId: null,
+        timers: [],         // 延迟的小烟花
+        shake: 0
       };
     },
 
@@ -565,6 +948,8 @@
         if (n < lim.max) spawnFish(world, view, false);
       }
 
+      updateBigSpawn(world, dt, view);
+      updateTimers(world, dt, view);
       updateParticles(world, dt, view);
       updateHint(world, dt, view);
     },
@@ -594,8 +979,15 @@
       var mouth = 46 * s;
       var bx = L.x + Math.cos(angle) * mouth, by = L.y + Math.sin(angle) * mouth;
       var far = Math.sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by));
+      var aimBig = false, hs = num(cfg().HIT_SCALE, 1.35);
+      for (var i = 0; i < world.fishes.length; i++) {
+        var bf = world.fishes[i];
+        if (!bf.big || bf.state !== 'swim') continue;
+        if ((tx - bf.x) * (tx - bf.x) + (ty - bf.y) * (ty - bf.y) <= bf.r * hs * bf.r * hs) { aimBig = true; break; }
+      }
       world.bubbles.push({
         state: 'fly',
+        aimBig: aimBig,
         x: bx,
         y: by,
         tx: tx, ty: ty,
@@ -610,10 +1002,26 @@
       if (!ctx || !world || !validView(view)) return;
       var i, f, b, L = world.launcher;
 
-      // 自由游动的鱼
+      // 捕获大家伙后的极轻微镜头晃动（≤ 6*s 像素、0.3 秒）
+      var shaking = world.shake > 0;
+      if (shaking) {
+        var amp = Math.min(6 * view.s, 6) * (world.shake / 0.3);
+        ctx.save();
+        try { ctx.translate(Math.sin(t * 70) * amp, Math.cos(t * 83) * amp); } catch (_) { /* ignore */ }
+      }
+
+      // 自由游动的普通鱼
       for (i = 0; i < world.fishes.length; i++) {
         f = world.fishes[i];
-        if (f.state === 'swim') paintFish(ctx, f, f.x, f.y, t, null);
+        if (f.state === 'swim' && !f.big) paintFish(ctx, f, f.x, f.y, t, null);
+      }
+
+      // 大家伙 + 它身上正在长大的泡泡（没包满时头尾会露在外面）
+      for (i = 0; i < world.fishes.length; i++) {
+        f = world.fishes[i];
+        if (f.state !== 'swim' || !f.big) continue;
+        paintFish(ctx, f, f.x, f.y, t, null);
+        if (f.merged > 0) paintBubble(ctx, f.x, f.y, Math.max(1, f.bR * (1 + 0.025 * Math.sin(t * 2.3))), t);
       }
 
       // 发射器（标题页不画，避免被开始按钮压住）
@@ -645,9 +1053,15 @@
       }
 
       // 粒子
-      for (i = 0; i < world.particles.length; i++) paintParticle(ctx, world.particles[i]);
+      for (i = 0; i < world.particles.length; i++) paintParticle(ctx, world.particles[i], t);
+
+      // 大家伙的进度图标
+      for (i = 0; i < world.fishes.length; i++) {
+        if (world.fishes[i].big) drawPips(ctx, world.fishes[i], view);
+      }
 
       drawHint(ctx, world, view, t);
+      if (shaking) ctx.restore();
     }
   };
 

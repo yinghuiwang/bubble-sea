@@ -9,7 +9,7 @@
  *   音乐 → musicBus┘
  *
  * 对外接口（与 config.js 契约一致）：
- *   unlock() / play(name) / startMusic() / stopMusic() / setMuted(bool) / isMuted()
+ *   unlock() / play(name, opts) / startMusic() / stopMusic() / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
  */
 (function () {
@@ -219,14 +219,21 @@
   }
 
   /* ───────────── 音效定义 ─────────────
-   * 每个音效：gap = 同名音效最小触发间隔(秒)；make(t, k) 在时间 t 排好声音，
-   * k 为叠加衰减系数(0~1)，返回该音效的总时长(秒)。
+   * 每个音效：gap = 同名音效最小触发间隔(秒)；make(t, k, opts) 在时间 t 排好声音，
+   * k 为叠加衰减系数(0~1)，opts 为 play 的第二个参数（可能为任意值），返回该音效的总时长(秒)。
    */
 
   var N = { // 常用音高(Hz)
-    G4: 392.0, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880.0,
-    C6: 1046.5, D6: 1174.66, E6: 1318.51, G6: 1567.98
+    G3: 196.0, C4: 261.63, G4: 392.0, A4: 440.0, C5: 523.25, D5: 587.33, E5: 659.25, G5: 783.99, A5: 880.0,
+    C6: 1046.5, D6: 1174.66, E6: 1318.51, G6: 1567.98, C7: 2093.0
   };
+
+  // merge 用的五声音阶阶梯：progress 0→1 对应从低到高
+  var MERGE_LADDER = [N.G4, N.A4, N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
+
+  function clamp01(v) {
+    return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+  }
 
   var SFX = {
     // 轻柔的界面点击：短促的小木琴一点
@@ -332,6 +339,80 @@
       }
     },
 
+    // 泡泡融合："咕噜"上滑 + 一个随 progress 沿五声音阶升高的音
+    merge: {
+      gap: 0.07,
+      make: function (t, k, opts) {
+        var p = clamp01(opts && typeof opts === 'object' ? opts.progress : 0);
+        var last = MERGE_LADDER.length - 1;
+        var idx = Math.round(p * last);
+        var f = MERGE_LADDER[idx];
+
+        // 咕噜：低处滑到目标音
+        tone(sfxBus, 'sine', f * 0.55, f, t, 0.11, 0.26 * k, 0.012);
+        // 落在音阶上的"啵"
+        tone(sfxBus, 'triangle', f, 0, t + 0.05, 0.22, 0.16 * k, 0.01);
+        tone(sfxBus, 'sine', f * 2, 0, t + 0.05, 0.12, 0.03 * k, 0.01);
+
+        if (p >= 1) {
+          // 融合完成：补一个高八度的小闪光，把话"说完"
+          tone(sfxBus, 'sine', f * 2, 0, t + 0.13, 0.3, 0.08 * k, 0.006);
+          return 0.45;
+        }
+        if (p >= 0.6) {
+          // 快满了：再往上"问"一声并悬在那里，越接近越明显 —— 期待感
+          var a = 0.5 + (p - 0.6) / 0.4 * 0.5; // 0.5~1
+          var up = MERGE_LADDER[Math.min(last, idx + 1)];
+          tone(sfxBus, 'sine', f, up, t + 0.15, 0.1, 0.12 * a * k, 0.015);
+          tone(sfxBus, 'sine', up, up * 1.03, t + 0.25, 0.3, 0.1 * a * k, 0.03);
+          return 0.57;
+        }
+        return 0.29;
+      }
+    },
+
+    // 捕获大家伙：上行琶音 → 号角式和弦"哒-哒 哒——" → 结尾高音闪光（约 2.2 秒）
+    bigCatch: {
+      gap: 1.5,
+      make: function (t, k) {
+        var i;
+        // 1) 低音铺底，慢慢鼓起来
+        tone(sfxBus, 'sine', N.C4 / 2, 0, t, 0.6, 0.16 * k, 0.15);
+        tone(sfxBus, 'sine', N.G3, 0, t, 0.6, 0.1 * k, 0.15);
+
+        // 2) 上行琶音
+        var arp = [N.G4, N.C5, N.E5, N.G5, N.A5, N.C6, N.E6];
+        var step = 0.07;
+        for (i = 0; i < arp.length; i++) {
+          var st = t + i * step;
+          tone(sfxBus, 'triangle', arp[i], 0, st, 0.3, 0.14 * k, 0.006);
+          tone(sfxBus, 'sine', arp[i] * 2, 0, st, 0.16, 0.025 * k, 0.006);
+        }
+
+        // 3) 号角式和弦：两个短的(A 小调色彩) + 一个明亮的长 C 大和弦
+        var horn = function (freqs, st, d, v) {
+          for (var j = 0; j < freqs.length; j++) {
+            tone(sfxBus, 'triangle', freqs[j], 0, st, d, v * k, 0.02);
+            tone(sfxBus, 'sine', freqs[j] / 2, 0, st, d, v * 0.45 * k, 0.02);
+          }
+        };
+        horn([N.A4, N.C5, N.E5], t + 0.56, 0.12, 0.11);
+        horn([N.A4, N.D5, N.G5], t + 0.72, 0.12, 0.11);
+        horn([N.C5, N.E5, N.G5, N.C6], t + 0.9, 1.0, 0.11);
+        tone(sfxBus, 'sine', N.C4, 0, t + 0.9, 1.0, 0.14 * k, 0.03);
+        tone(sfxBus, 'sine', N.G3, 0, t + 0.9, 1.0, 0.08 * k, 0.03);
+
+        // 4) 结尾闪亮的高音点缀
+        var tw = [[N.E6, 1.3], [N.G6, 1.42], [N.E6, 1.54], [N.C7, 1.66]];
+        for (i = 0; i < tw.length; i++) {
+          tone(sfxBus, 'sine', tw[i][0], 0, t + tw[i][1], 0.3, 0.055 * k, 0.005);
+        }
+        tone(sfxBus, 'sine', N.G6, 0, t + 1.8, 0.45, 0.04 * k, 0.01);
+        tone(sfxBus, 'sine', N.C7, 0, t + 1.8, 0.45, 0.03 * k, 0.01);
+        return 2.25;
+      }
+    },
+
     // 翻页：柔和的"唰"
     page: {
       gap: 0.15,
@@ -353,7 +434,7 @@
     return nowMs() - lastUnlockAt < 400;
   }
 
-  function playSfx(name) {
+  function playSfx(name, opts) {
     if (muted || typeof name !== 'string') return;
     if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
     if (!canScheduleNow()) return;
@@ -372,7 +453,7 @@
     }
     var k = 1 / (1 + active * 0.8);
 
-    var dur = def.make(now + 0.005, k);
+    var dur = def.make(now + 0.005, k, opts);
     alive.push(now + dur);
     st.ends = alive;
     st.last = now;
@@ -538,9 +619,9 @@
     } catch (e) { /* ignore */ }
   }
 
-  function play(name) {
+  function play(name, opts) {
     try {
-      playSfx(name);
+      playSfx(name, opts);
     } catch (e) { /* ignore */ }
   }
 

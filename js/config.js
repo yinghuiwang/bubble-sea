@@ -64,6 +64,28 @@
  *   }
  *   每帧绘制顺序：Art.drawBackground → Entities.draw → UI.draw
  *   存档 key：localStorage('bubbleSea.save')，内容 { stars, caught }
+ *
+ * ───────────── 大型鱼扩展（v2） ─────────────
+ *
+ * FISH_TYPES 中 big:true 的是"大家伙"，一个泡泡包不住，需要 type.bubbles 个泡泡逐渐合成一个大泡泡：
+ *   - 每个打中大鱼的泡泡都会"融合"进它身上的泡泡，泡泡随之长大一圈；
+ *     第 k 个泡泡融合后半径 = r * lerp(BIG_BUBBLE_MIN, BIG_BUBBLE_FULL, k / type.bubbles)，r 为鱼的身体半径
+ *     → 体型越大的鱼，最终需要的泡泡越大、需要的泡泡个数也越多
+ *   - 融合满 type.bubbles 个时大泡泡完全包住大鱼 → 捕获，调用 Game.actions.onCatch(type, x, y)
+ *   - 进度永不倒退、不衰减；身上已有泡泡的大鱼不会游出屏幕（到边缘掉头），保证孩子一定能完成
+ *   - 大鱼不参与普通加权生成：同屏最多 BIG_MAX_ON_SCREEN 只，按 BIG_FIRST_DELAY / BIG_INTERVAL 单独出场
+ *
+ * Art.drawFish 新增 shape：'shark' | 'manta' | 'squid' | 'bluewhale'（同样要可爱、友善，不能吓人）
+ * Art.drawBubble(ctx, x, y, r, t) 要能画得很大（r 可达 250px 以上）仍然好看
+ *
+ * Audio.play 新增：
+ *   play('merge', { progress })   泡泡融合声，progress 0~1（已融合数/所需数），音高随 progress 逐级升高；opts 可省略
+ *   play('bigCatch')              捕获大家伙的华丽号角 + 琶音，比 'rare' 和 'cheer' 更隆重（约 2 秒）
+ *
+ * Game.state.celebration 新增 kind:'bigCatch'：
+ *   { kind:'bigCatch', type:FishType, isNew:boolean(该物种首次捕获), time, duration }
+ *   捕获大鱼时一律播放 bigCatch（优先级高于 newFriend / milestone，不再另播 newFriend；跨过的里程碑仍在其后补播）
+ *   UI 负责全屏的绚丽庆祝层；Entities 负责捕获点处的世界内特效（冲击波光环、烟花、彩虹闪光、大量星星）
  */
 (function () {
   'use strict';
@@ -85,6 +107,13 @@
     MILESTONE_EVERY: 20,         // 每累计多少颗星触发一次大庆祝
     REST_REMINDER_MINUTES: 15,   // 护眼休息提醒
 
+    // 大型鱼（big:true）相关
+    BIG_FIRST_DELAY: 10,         // 进入游戏后多少秒出现第一只大家伙
+    BIG_INTERVAL: 20,            // 上一只大家伙离场/被捕获后，隔多少秒再来一只
+    BIG_MAX_ON_SCREEN: 1,        // 同屏最多几只大家伙
+    BIG_BUBBLE_MIN: 0.5,         // 融合进度为 0 时泡泡半径（× 鱼身体半径 r）
+    BIG_BUBBLE_FULL: 1.5,        // 融合满时泡泡半径（× r），此时完全包住大鱼
+
     /*
      * shape：决定 Art.drawFish 的造型分支
      * size：身体半径（需乘 view.s）；speed：px/s（需乘 view.s）；stars：捕获得星；weight：出现权重
@@ -102,7 +131,13 @@
       { id: 'turtle',   name: '海龟',   shape: 'turtle',   color: '#5fcf80', color2: '#c8f2a8', size: 56, speed: 45,  stars: 3, weight: 4,  motion: 'swim'  },
       { id: 'starfish', name: '海星',   shape: 'starfish', color: '#ffa94d', color2: '#ffe0b0', size: 40, speed: 25,  stars: 3, weight: 3,  motion: 'crawl' },
       { id: 'whale',    name: '小鲸鱼', shape: 'whale',    color: '#6aa9ff', color2: '#e6f2ff', size: 78, speed: 50,  stars: 5, weight: 2,  motion: 'swim'  },
-      { id: 'rainbow',  name: '彩虹鱼', shape: 'rainbow',  color: '#ff6fa5', color2: '#ffffff', size: 48, speed: 140, stars: 8, weight: 1,  motion: 'swim', rare: true }
+      { id: 'rainbow',  name: '彩虹鱼', shape: 'rainbow',  color: '#ff6fa5', color2: '#ffffff', size: 48, speed: 140, stars: 8, weight: 1,  motion: 'swim', rare: true },
+
+      // ── 大家伙：big:true，需要 bubbles 个泡泡合成大泡泡才能捕获；weight 仅用于大鱼之间的相对出场概率 ──
+      { id: 'shark',     name: '大鲨鱼', shape: 'shark',     color: '#8fb4d9', color2: '#f2f8ff', size: 96,  speed: 55, stars: 10, weight: 4, motion: 'swim', big: true, bubbles: 3 },
+      { id: 'manta',     name: '魔鬼鱼', shape: 'manta',     color: '#5b7fd6', color2: '#eef3ff', size: 108, speed: 45, stars: 12, weight: 3, motion: 'swim', big: true, bubbles: 4 },
+      { id: 'squid',     name: '大乌贼', shape: 'squid',     color: '#ff8a70', color2: '#ffe1d6', size: 120, speed: 40, stars: 15, weight: 3, motion: 'swim', big: true, bubbles: 5 },
+      { id: 'bluewhale', name: '大蓝鲸', shape: 'bluewhale', color: '#3f7fd9', color2: '#dcecff', size: 150, speed: 32, stars: 20, weight: 2, motion: 'swim', big: true, bubbles: 6 }
     ]
   };
 })();

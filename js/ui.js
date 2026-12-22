@@ -675,20 +675,34 @@
       var got = count > 0;
       var ccx = x + cw / 2;
 
-      ctx.fillStyle = got ? '#fff6d8' : '#cfe4f5';
+      var big = !!type.big;
+      ctx.fillStyle = got ? (big ? '#fff0b8' : '#fff6d8') : (big ? '#d9e2f7' : '#cfe4f5');
       rr(ctx, x + cellPad, y + cellPad, cw - cellPad * 2, chh - cellPad * 2, Math.max(18 * s, 10));
       ctx.fill();
-      ctx.lineWidth = Math.max(2, 4 * s);
-      ctx.strokeStyle = got ? '#ffc94d' : '#a9c8e2';
-      ctx.stroke();
+      if (big) {
+        // 大家伙：加粗金色双层边框 + 左上角小皇冠
+        ctx.lineWidth = Math.max(4, 8 * s);
+        ctx.strokeStyle = got ? '#f5a700' : '#c9a548';
+        ctx.stroke();
+        ctx.lineWidth = Math.max(1.5, 3 * s);
+        ctx.strokeStyle = '#fff2a8';
+        ctx.stroke();
+        drawCrown(ctx, x + cellPad + cw * 0.15, y + cellPad + chh * 0.1, Math.max(cw * 0.1, 9), got);
+      } else {
+        ctx.lineWidth = Math.max(2, 4 * s);
+        ctx.strokeStyle = got ? '#ffc94d' : '#a9c8e2';
+        ctx.stroke();
+      }
+      // 半径只取决于格子大小（不用 type.size）；大家伙造型更长，再收一点
+      var cr = big ? fr * 0.88 : fr;
 
       if (got) {
         var bob = Math.sin(t * 2 + i) * chh * 0.015;
-        artFish(ctx, type, ccx, y + chh * 0.36 + bob, fr, 1, t + i * 0.7, OPT_NORMAL);
+        artFish(ctx, type, ccx, y + chh * 0.36 + bob, cr, 1, t + i * 0.7, OPT_NORMAL);
         txt(ctx, String(type.name || ''), ccx, y + chh * 0.69, nameSize, '#7a4a00', '#ffffff', 0.28);
         txt(ctx, '×' + count, ccx, y + chh * 0.86, nameSize * 0.92, '#ff7a1a', '#ffffff', 0.28);
       } else {
-        artFish(ctx, type, ccx, y + chh * 0.36, fr, 1, 0, OPT_SIL);
+        artFish(ctx, type, ccx, y + chh * 0.36, cr, 1, 0, OPT_SIL);
         txt(ctx, '？', ccx, y + chh * 0.77, nameSize * 1.5, '#ffffff', '#6f94b8', 0.26);
       }
     }
@@ -729,6 +743,33 @@
     R(ctx);
   }
 
+  function drawCrown(ctx, x, y, r, bright) {
+    S(ctx);
+    ctx.translate(x, y);
+    ctx.rotate(-0.22);
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-r, r * 0.6);
+    ctx.lineTo(-r, -r * 0.45);
+    ctx.lineTo(-r * 0.45, r * 0.05);
+    ctx.lineTo(0, -r * 0.75);
+    ctx.lineTo(r * 0.45, r * 0.05);
+    ctx.lineTo(r, -r * 0.45);
+    ctx.lineTo(r, r * 0.6);
+    ctx.closePath();
+    ctx.lineWidth = Math.max(1.5, r * 0.36);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1, r * 0.14);
+    ctx.strokeStyle = bright ? '#d98a00' : '#a88a3a';
+    ctx.fillStyle = bright ? '#ffd23d' : '#e6cf7a';
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = bright ? '#ff6b6b' : '#c9a548';
+    ctx.beginPath(); ctx.arc(0, r * 0.22, r * 0.17, 0, TAU); ctx.fill();
+    R(ctx);
+  }
+
   function tapAlbum(x, y, view) {
     var L = albumLayout(view);
     if (inCircle(x, y, L.closeX, L.closeY, L.closeR * 1.3)) {
@@ -739,6 +780,243 @@
     return true;
   }
 
+  // ───────────── 捕获大家伙：全游戏最隆重的庆祝层 ─────────────
+  var RAINBOW = ['#ff6b6b', '#ffa94d', '#ffd84d', '#5fcf80', '#4db8ff', '#8f7bff', '#ff8fb8'];
+  var BIG_TITLE = '哇！大家伙！';
+  var BL = { T: 0, r: 0, nm: 0, sr: 0, titleY: 0, fishY: 0, nameY: 0, starY: 0 };
+  var plusCacheN = -1, plusCacheS = '';
+
+  function rnd(k) { return frac(Math.sin(k * 12.9898 + 78.233) * 43758.5453); }
+
+  function bigLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8);
+    var T = Math.min(Math.max(84 * s, 34), (w * 0.9) / (BIG_TITLE.length * 1.02), h * 0.16);
+    var nm = T * 0.62, sr = T * 0.72, g = T * 0.2;
+    var fishH = (h - m * 2) - T * 1.3 - nm - sr - g * 3;
+    // 竖向留出环绕星星的空间(×1.3)；横向鱼身可能伸到约 1.8r
+    var r = Math.max(18, Math.min(fishH / 2.6, (w - m * 2) / 4.4, Math.min(w, h) * 0.22));
+    var total = T * 1.3 + g + r * 2.6 + g + nm + g + sr;
+    var top = Math.max(m, (h - total) / 2);
+    BL.T = T; BL.r = r; BL.nm = nm; BL.sr = sr;
+    BL.titleY = top + T * 0.65;
+    BL.fishY = top + T * 1.3 + g + r * 1.3;
+    BL.nameY = BL.fishY + r * 1.3 + g + nm / 2;
+    BL.starY = BL.nameY + nm / 2 + g + sr / 2;
+    return BL;
+  }
+
+  function drawBigCatch(ctx, c, view, t, time, dur) {
+    var w = view.w, h = view.h, s = view.s;
+    var out = clamp((dur - time) / 0.5, 0, 1);          // 结尾整体淡出
+    if (out <= 0) return;
+    var L = bigLayout(view);
+    var cx = w / 2, cy = L.fishY, r = L.r, T = L.T;
+    var type = c.type || null;
+    var fadeIn = clamp(time / 0.3, 0, 1);
+    var i, j, a, p;
+
+    S(ctx);
+
+    // 1) 压暗背景，让庆祝更突出
+    ctx.globalAlpha = out * fadeIn * 0.42;
+    ctx.fillStyle = '#1a1466';
+    ctx.fillRect(0, 0, w, h);
+
+    // 2) 缓慢旋转的彩虹放射光芒
+    var reach = Math.sqrt(w * w + h * h);
+    var RAYS = 14;
+    S(ctx);
+    ctx.translate(cx, cy);
+    ctx.rotate(time * 0.25);
+    ctx.globalAlpha = out * fadeIn * 0.26;
+    for (i = 0; i < RAYS; i++) {
+      ctx.fillStyle = RAINBOW[i % RAINBOW.length];
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      a = TAU / RAYS * 0.5;
+      ctx.lineTo(reach, 0);
+      ctx.lineTo(Math.cos(a) * reach, Math.sin(a) * reach);
+      ctx.closePath();
+      ctx.fill();
+      ctx.rotate(TAU / RAYS);
+    }
+    R(ctx);
+
+    // 3) 中央光晕
+    var glowR = r * 3.2 * easeOutBack(time / 0.6) * (1 + 0.04 * Math.sin(time * 3));
+    if (glowR > 1) {
+      ctx.globalAlpha = out;
+      var g = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowR);
+      if (g && g.addColorStop) {
+        g.addColorStop(0, 'rgba(255,255,230,0.95)');
+        g.addColorStop(0.45, 'rgba(255,236,140,0.5)');
+        g.addColorStop(1, 'rgba(255,236,140,0)');
+        ctx.fillStyle = g;
+      } else {
+        ctx.fillStyle = 'rgba(255,240,160,0.4)';
+      }
+      ctx.beginPath(); ctx.arc(cx, cy, glowR, 0, TAU); ctx.fill();
+    }
+
+    // 4) 依次绽放的烟花（位置由固定种子决定）
+    var FW = 8, FP = 18, life = 1.3;
+    var fwR = Math.min(w, h) * 0.2;
+    for (i = 0; i < FW; i++) {
+      var ft = time - (0.2 + i * 0.42);
+      if (ft < 0 || ft > life) continue;
+      p = ft / life;
+      var bx = w * (0.1 + 0.8 * rnd(i * 3 + 1));
+      var by = h * (0.1 + 0.5 * rnd(i * 3 + 2));
+      var spread = fwR * (0.75 + 0.5 * rnd(i * 3 + 3)) * (1 - (1 - p) * (1 - p) * (1 - p));
+      var fall = p * p * fwR * 0.55;
+      var pr = Math.max(1.5, (7 - 4 * p) * s);
+      ctx.globalAlpha = out * (1 - p * p);
+      var rot0 = rnd(i + 40) * TAU;
+      for (j = 0; j < FP; j++) {
+        a = rot0 + j * TAU / FP;
+        var rad = spread * (j % 2 === 0 ? 1 : 0.62);
+        ctx.fillStyle = (j % 3 === 2) ? '#ffffff' : RAINBOW[(i + (j % 2) * 3) % RAINBOW.length];
+        ctx.beginPath();
+        ctx.arc(bx + Math.cos(a) * rad, by + Math.sin(a) * rad + fall, pr, 0, TAU);
+        ctx.fill();
+      }
+      // 绽放中心的小闪光
+      if (p < 0.35) artSparkle(ctx, bx, by, fwR * 0.22 * (1 - p / 0.35), '#ffffff', out * (1 - p / 0.35));
+    }
+
+    // 5) 上升的泡泡 + 彩带 + 星星雨
+    ctx.globalAlpha = out * fadeIn;
+    for (i = 0; i < 10; i++) {
+      var ub = frac(rnd(i + 70) + time * (0.16 + 0.1 * rnd(i + 80)));
+      artBubble(ctx, w * rnd(i + 90) + Math.sin(time * 1.5 + i) * 14 * s, h * (1.1 - ub * 1.2), (14 + 26 * rnd(i + 100)) * s, t + i);
+    }
+    var N = 56;
+    for (i = 0; i < N; i++) {
+      var ha = rnd(i + 200), hb = rnd(i + 300);
+      var px = ha * w + Math.sin(time * 2 + i) * 26 * s;
+      var py = (frac(hb * 1.7 + time * (0.28 + 0.3 * hb)) * 1.2 - 0.1) * h;
+      if (i % 4 === 0) {
+        artStar(ctx, px, py, (14 + 14 * hb) * s, time * 2 + i, out * fadeIn);
+      } else {
+        S(ctx);
+        ctx.translate(px, py);
+        ctx.rotate(time * (2 + hb * 3) + i);
+        ctx.scale(1, 0.4 + 0.6 * Math.abs(Math.sin(time * 4 + i)));
+        ctx.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+        var cs = (9 + 10 * ha) * s;
+        rr(ctx, -cs, -cs * 0.5, cs * 2, cs, cs * 0.3);
+        ctx.fill();
+        R(ctx);
+      }
+    }
+
+    // 6) 中央大鱼 + 环绕旋转的星星（后半圈在鱼后面，前半圈在鱼前面）
+    ctx.globalAlpha = out;
+    var enter = easeOutBack((time - 0.1) / 0.55);
+    var RING = 10, pass, sn;
+    for (pass = 0; pass < 2; pass++) {
+      if (enter > 0.02) {
+        for (i = 0; i < RING; i++) {
+          a = time * 1.3 + i * TAU / RING;
+          sn = Math.sin(a);
+          if ((pass === 0) !== (sn < 0)) continue;
+          var rs = r * (0.17 + 0.05 * sn) * enter;
+          var rx = cx + Math.cos(a) * Math.min(r * 1.85, w / 2 - rs - 2) * enter;
+          var ry = cy + sn * r * 1.08 * enter;
+          if (i % 3 === 2) artSparkle(ctx, rx, ry, rs * 1.2, '#ffffff', out);
+          else artStar(ctx, rx, ry, rs, a * 1.5, out);
+        }
+      }
+      if (pass === 0 && type && enter > 0.02) {
+        artFish(ctx, type, cx, cy + Math.sin(time * 3) * r * 0.05,
+          r * enter * (1 + 0.04 * Math.sin(time * 5)), 1, t, OPT_HAPPY);
+      }
+    }
+
+    // 7) 标题：逐字彩色弹跳
+    var n = BIG_TITLE.length, step = T * 1.02;
+    var x0 = cx - step * (n - 1) / 2;
+    ctx.font = 'bold ' + Math.round(T) + 'px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (i = 0; i < n; i++) {
+      var ce = easeOutBack((time - 0.15 - i * 0.07) / 0.4);
+      if (ce <= 0.02) continue;
+      var ch = BIG_TITLE.charAt(i);
+      S(ctx);
+      ctx.translate(x0 + i * step, L.titleY - Math.abs(Math.sin(time * 4 - i * 0.55)) * T * 0.1);
+      ctx.scale(ce, ce);
+      ctx.rotate(Math.sin(time * 4 - i * 0.55) * 0.06);
+      ctx.lineWidth = T * 0.3;
+      ctx.strokeStyle = '#5a1f9a';
+      ctx.strokeText(ch, 0, 0);
+      ctx.lineWidth = T * 0.13;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText(ch, 0, 0);
+      ctx.fillStyle = RAINBOW[(i + 1) % RAINBOW.length];
+      ctx.fillText(ch, 0, 0);
+      R(ctx);
+    }
+
+    // 8) 名字
+    var ne = easeOutBack((time - 0.45) / 0.4);
+    if (type && type.name && ne > 0.02) {
+      S(ctx);
+      ctx.translate(cx, L.nameY);
+      ctx.scale(ne, ne);
+      txt(ctx, String(type.name), 0, 0, L.nm, '#ffffff', '#0b4f8a', 0.28);
+      R(ctx);
+    }
+
+    // 9) 本次得到的星星：大星星 + "+N"
+    var stars = type ? Math.floor(num(type.stars, 0)) : 0;
+    var se = easeOutBack((time - 0.7) / 0.4);
+    if (stars > 0 && se > 0.02) {
+      if (stars !== plusCacheN) { plusCacheN = stars; plusCacheS = '+' + stars; }
+      var sr = L.sr;
+      var half = (sr + sr * 0.15 + plusCacheS.length * sr * 0.6) / 2;
+      S(ctx);
+      ctx.translate(cx, L.starY);
+      ctx.scale(se, se);
+      artStar(ctx, -half + sr / 2, 0, sr * 0.5 * (1 + 0.1 * Math.sin(time * 6)), Math.sin(time * 3) * 0.25, out);
+      txt(ctx, plusCacheS, -half + sr * 1.15, sr * 0.03, sr * 0.9, '#ffe066', '#a8480f', 0.24, 'left');
+      R(ctx);
+    }
+
+    // 10) 「新朋友」小徽章（首次捕获）
+    var be = easeOutBack((time - 0.9) / 0.4);
+    if (c.isNew && be > 0.02) {
+      var bf = Math.max(L.nm * 0.72, 14);
+      var bw = bf * 4.1, bh = bf * 1.7;
+      var m = Math.max(12 * s, 8);
+      var bxx = Math.min(cx + r * 1.25, w - m - bw * 0.56);
+      var byy = cy - r * 0.92;
+      S(ctx);
+      ctx.translate(bxx, byy);
+      ctx.rotate(0.2 + Math.sin(time * 3) * 0.05);
+      ctx.scale(be, be);
+      ctx.fillStyle = '#ff5f8f';
+      rr(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2);
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, bf * 0.14);
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      txt(ctx, '新朋友', 0, bf * 0.03, bf, '#ffffff', '#b3204f', 0.2);
+      R(ctx);
+    }
+
+    // 11) 开场一次柔和白闪：峰值 0.45，时长 0.25 秒，只出现一次（不频闪）
+    if (time < 0.25) {
+      ctx.globalAlpha = 0.45 * Math.sin(PI * time / 0.25) * out;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    R(ctx);
+  }
+
   // ───────────── 庆祝层 ─────────────
   function drawCelebration(ctx, state, view, t) {
     var c = state.celebration;
@@ -746,6 +1024,8 @@
     var w = view.w, h = view.h, s = view.s;
     var time = Math.max(0, num(c.time, 0));
     var dur = Math.max(0.1, num(c.duration, 2));
+    if (c.kind === 'bigCatch') { drawBigCatch(ctx, c, view, t, time, dur); return; }
+    if (c.kind !== 'newFriend' && c.kind !== 'milestone') return;   // 未知 kind：什么都不画
     var enter = easeOutBack(time / 0.45);
     var alpha = clamp((dur - time) / 0.4, 0, 1) * clamp(time / 0.12, 0, 1);
     if (alpha <= 0) return;
@@ -815,7 +1095,7 @@
         R(ctx);
       }
     } else {
-      // milestone：彩带 + 星星雨
+      // milestone：彩带 + 星星雨（未知 kind 已在上面返回）
       var N = 44;
       for (i = 0; i < N; i++) {
         var ha = frac(i * 0.6180339 + 0.13);
