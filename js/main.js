@@ -48,8 +48,19 @@
     caught: {},
     celebration: null,
     restReminder: false,
-    muted: false
+    muted: false,
+    lang: (Game.i18n && Game.i18n.lang) || 'en'
   });
+
+  /** 让页面标题和 <html lang> 跟随当前语言。 */
+  function applyDocLang() {
+    try {
+      if (!Game.i18n || typeof document === 'undefined') return;
+      document.title = Game.i18n.t('docTitle');
+      if (document.documentElement) document.documentElement.lang = Game.i18n.t('htmlLang');
+    } catch (e) { warnOnce('applyDocLang', e); }
+  }
+  applyDocLang();
 
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
   var pendingMilestone = false;   // newFriend / bigCatch 播完后接着播的里程碑
@@ -116,6 +127,14 @@
       call('Audio', 'setMuted', next);
       var actual = call('Audio', 'isMuted');
       state.muted = typeof actual === 'boolean' ? actual : next;
+    },
+
+    toggleLang: function () {
+      if (!Game.i18n) return;
+      var next = Game.i18n.lang === 'en' ? 'zh' : 'en';
+      state.lang = call('i18n', 'set', next) || next;
+      call('Audio', 'stopVoice');
+      applyDocLang();
     },
 
     dismissRest: function () {

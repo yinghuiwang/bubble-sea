@@ -11,6 +11,9 @@
   var Game = (window.Game = window.Game || {});
 
   var FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",system-ui,sans-serif';
+  // 英文界面：前面加圆润的无衬线（本机有就用，不加载网络字体）
+  var FONT_EN = '"Nunito","Baloo 2","Arial Rounded MT Bold","Trebuchet MS",' + FONT;
+  var FF = FONT;          // 当前语言的字体栈，每次 draw / handleTap 开头同步
   var PI = Math.PI;
   var TAU = PI * 2;
 
@@ -42,7 +45,9 @@
   var CL = { land: false, x: 0, y: 0, w: 0, h: 0, p: 0, g: 0, H: 0, closeX: 0, closeY: 0, closeR: 0, R1: 0, Ra: 0, btnY: 0,
     replayX: 0, prevX: 0, nextX: 0, nmS: 0, nameH: 0, f0: 0, colW: 0, fishX: 0, fishY: 0, fishR: 0,
     textW: 0, textX: 0, regionTop: 0, regionH: 0, allowedH: 0 };
-  var FIT = { text: null, w: -1, h: -1, f0: -1, font: 16, lines: [] };
+  var FIT = { text: null, w: -1, h: -1, f0: -1, ff: '', cjk: true, font: 16, lines: [] };
+  var digitK = 0.62;      // HUD 数字宽度 / 字号
+  var lastLang = null;    // 用于检测语言切换
 
   // 复用的布局对象
   var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0 };
@@ -123,8 +128,201 @@
     ctx.closePath();
   }
 
+  // ───────────── 文案 / 语言 ─────────────
+  function isCJK() {
+    try {
+      var n = Game.i18n;
+      if (n && typeof n.isCJK === 'function') return !!n.isCJK();
+    } catch (e) { /* 忽略 */ }
+    return true;
+  }
+  function curLang() {
+    var n = Game.i18n;
+    return (n && typeof n.lang === 'string') ? n.lang : 'zh';
+  }
+  function syncLang() { FF = isCJK() ? FONT : FONT_EN; }
+
+  // 界面文案：一律经 Game.i18n；i18n 缺失时回退到原来的中文
+  function tr(key) {
+    try {
+      var n = Game.i18n;
+      if (n && typeof n.t === 'function') {
+        var v = n.t(key);
+        if (v) return String(v);
+      }
+    } catch (e) { /* 忽略 */ }
+    var C = Game.CONFIG || {};
+    switch (key) {
+      case 'title': return String(C.TITLE || '泡泡海洋');
+      case 'subtitle': return String(C.SUBTITLE || '小小渔夫');
+      case 'album': return '我的好朋友';
+      case 'newFriend': return '新朋友！';
+      case 'newBadge': return '新朋友';
+      case 'great': return '太棒了！';
+      case 'bigCatch': return '哇！大家伙！';
+      case 'rest': return '休息一下眼睛吧';
+    }
+    return '';
+  }
+  function nameOf(type) {
+    if (!type) return '';
+    try {
+      var n = Game.i18n;
+      if (n && typeof n.name === 'function') { var v = n.name(type); if (v) return String(v); }
+    } catch (e) { /* 忽略 */ }
+    return String(type.name || '');
+  }
+  function introOf(type) {
+    if (!type) return '';
+    try {
+      var n = Game.i18n;
+      if (n && typeof n.intro === 'function') { var v = n.intro(type); if (v) return String(v); }
+    } catch (e) { /* 忽略 */ }
+    return String(type.intro || '');
+  }
+
+  // 不依赖 ctx 的宽度估算（单位：字号的倍数）。CJK 按 1，空格 0.3，其余按 latin
+  function estW(str, latin) {
+    var u = 0;
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      u += c >= 0x2E80 ? 1 : (c === 32 ? 0.3 : latin);
+    }
+    return u;
+  }
+
+  // 实际宽度：measureText；不可用时回退估算（拉丁字符约 0.55 × 字号）
+  function mw(ctx, str, size) {
+    size = Math.max(8, Math.round(size));
+    var wd = NaN;
+    try {
+      ctx.font = 'bold ' + size + 'px ' + FF;
+      var mt = ctx.measureText(str);
+      wd = mt ? mt.width : NaN;
+    } catch (e) { wd = NaN; }
+    return (typeof wd === 'number' && isFinite(wd) && wd > 0) ? wd : estW(str, 0.55) * size;
+  }
+
+  // 超宽时等比缩小后的字号（整数，向下取整保证不超）
+  function fitSize(ctx, str, size, maxW, minSize) {
+    size = Math.max(8, Math.round(size));
+    var wd = mw(ctx, str, size);
+    if (wd <= maxW) return size;
+    return Math.max(minSize || 8, Math.floor(size * maxW / wd));
+  }
+
+  // 逐字（字母）排版：按 measureText 的实际字宽排字距，超宽等比缩小。结果缓存在 G 里
+  function newGL() { return { str: null, size: 0, maxW: 0, ff: '', fs: 0, total: 0, xs: [] }; }
+  var GL_TITLE = newGL(), GL_BIG = newGL();
+  function glyphs(ctx, G, str, size, maxW, spacing) {
+    size = Math.max(8, Math.round(size)); maxW = Math.round(maxW);
+    if (G.str === str && G.size === size && G.maxW === maxW && G.ff === FF) return G;
+    G.str = str; G.size = size; G.maxW = maxW; G.ff = FF;
+    var fs = size, total = 0, pass, i;
+    for (pass = 0; pass < 2; pass++) {
+      total = 0;
+      G.xs.length = 0;
+      var sp = fs * spacing;
+      for (i = 0; i < str.length; i++) {
+        var ch = str.charAt(i);
+        var wd = ch === ' ' ? fs * 0.32 : mw(ctx, ch, fs);
+        G.xs.push(total + wd / 2);
+        total += wd + sp;
+      }
+      total -= sp;
+      if (total <= maxW || pass === 1) break;
+      fs = Math.max(8, Math.floor(fs * maxW / total));
+    }
+    G.fs = fs; G.total = total;
+    return G;
+  }
+
+  // 名字：放不下先等比缩小（不低于 minSize），仍放不下就在空格处折成两行。结果缓存在 slot 里
+  function newNF() { return { str: null, size0: 0, maxW: 0, ff: '', fs: 0, l1: '', l2: '' }; }
+  var NF_CELLS = [];
+  function fitName(ctx, slot, str, size0, maxW, minSize) {
+    size0 = Math.max(8, Math.round(size0)); maxW = Math.round(maxW);
+    if (slot.str === str && slot.size0 === size0 && slot.maxW === maxW && slot.ff === FF) return slot;
+    slot.str = str; slot.size0 = size0; slot.maxW = maxW; slot.ff = FF;
+    slot.l1 = str; slot.l2 = '';
+    var wd = mw(ctx, str, size0);
+    if (wd <= maxW) { slot.fs = size0; return slot; }
+    var fs = Math.floor(size0 * maxW / wd);
+    if (fs >= minSize || str.indexOf(' ') < 0) { slot.fs = Math.max(8, fs); return slot; }
+    // 在最靠近中间的空格处折行
+    var mid = str.length / 2, best = -1, i;
+    for (i = 0; i < str.length; i++) {
+      if (str.charAt(i) === ' ' && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+    }
+    slot.l1 = str.slice(0, best);
+    slot.l2 = str.slice(best + 1);
+    var s2 = Math.round(size0 * 0.9);
+    var w2 = Math.max(mw(ctx, slot.l1, s2), mw(ctx, slot.l2, s2));
+    slot.fs = w2 <= maxW ? s2 : Math.max(8, Math.floor(s2 * maxW / w2));
+    return slot;
+  }
+
+  // ───────────── 语言切换按钮（胶囊：地球图标 + 文字） ─────────────
+  var LP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 标题页
+  var AP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 图鉴标题栏
+  var CP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 介绍卡片
+
+  function pillRect(P, x, y, hgt) {
+    var label = Game.i18n ? tr('langButton') : '';
+    P.ok = !!label;
+    P.x = x; P.y = y; P.h = hgt;
+    P.w = hgt * 0.94 + estW(label, 0.72) * hgt * 0.42 + hgt * 0.36;
+    return P;
+  }
+  function inPill(P, x, y, pad) {
+    return P.ok && x >= P.x - pad && x <= P.x + P.w + pad && y >= P.y - pad && y <= P.y + P.h + pad;
+  }
+  function drawLangPill(ctx, P, id) {
+    if (!P.ok) return;
+    var label = tr('langButton');
+    var hh = P.h, sc = pressScale(id);
+    S(ctx);
+    ctx.translate(P.x + P.w / 2, P.y + P.h / 2);
+    ctx.scale(sc, sc);
+    ctx.translate(-P.w / 2, -P.h / 2);
+    ctx.fillStyle = '#1f7fc4';
+    rr(ctx, 0, hh * 0.07, P.w, hh, hh / 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    rr(ctx, 0, 0, P.w, hh, hh / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, hh * 0.07);
+    ctx.strokeStyle = '#4db8ff';
+    ctx.stroke();
+    // 地球
+    var gx = hh * 0.5, gy = hh * 0.5, gr = hh * 0.3;
+    ctx.fillStyle = '#4db8ff';
+    ctx.beginPath(); ctx.arc(gx, gy, gr, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(1.2, gr * 0.12);
+    ctx.beginPath(); ctx.ellipse(gx, gy, gr * 0.45, gr, 0, 0, TAU); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(gx - gr, gy); ctx.lineTo(gx + gr, gy);
+    ctx.moveTo(gx - gr * 0.84, gy - gr * 0.5); ctx.lineTo(gx + gr * 0.84, gy - gr * 0.5);
+    ctx.moveTo(gx - gr * 0.84, gy + gr * 0.5); ctx.lineTo(gx + gr * 0.84, gy + gr * 0.5);
+    ctx.stroke();
+    ctx.strokeStyle = '#1f7fc4';
+    ctx.lineWidth = Math.max(1.5, gr * 0.14);
+    ctx.beginPath(); ctx.arc(gx, gy, gr, 0, TAU); ctx.stroke();
+    // 文字
+    var tx0 = hh * 0.94;
+    var fs = fitSize(ctx, label, hh * 0.42, P.w - tx0 - hh * 0.2);
+    txt(ctx, label, tx0, hh * 0.52, fs, '#0b4f8a', null, 0, 'left');
+    R(ctx);
+  }
+  function tapLang(id) {
+    press(id);
+    play('tap');
+    act('toggleLang');   // 介绍卡片开着时，下一帧 draw 检测到语言变化会重新播报
+  }
+
   function txt(ctx, str, x, y, size, fill, stroke, lwRatio, align) {
-    ctx.font = 'bold ' + Math.max(8, Math.round(size)) + 'px ' + FONT;
+    ctx.font = 'bold ' + Math.max(8, Math.round(size)) + 'px ' + FF;
     ctx.textAlign = align || 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
@@ -363,15 +561,31 @@
   // ───────────── 标题页 ─────────────
   function titleLayout(view) {
     var w = view.w, h = view.h, s = view.s;
-    var C = Game.CONFIG || {};
-    var n = Math.max(1, String(C.TITLE || '').length);
+    var ew = Math.max(1, estW(tr('title'), 0.6));
     var m = Math.max(12 * s, 8);
-    var ts = Math.min(150 * s, (w * 0.9) / (n * 1.05), h * 0.2);
+    var ts = Math.min(150 * s, (w * 0.9) / (ew * 1.05), h * 0.2);
     var sub = ts * 0.42;
     var Rb = Math.max(Math.min(110 * s, h * 0.2), 40);
     var g1 = ts * 0.15, g2 = ts * 0.5;
     var total = ts + g1 + sub + g2 + Rb * 2.2;
     var top = Math.max(m, (h - total) / 2);
+    // 左上角语言按钮：标题横向会碰到它时，整组下移；放不下再整体缩小
+    pillRect(LP, m, m, Math.max(72 * s, 56));
+    if (LP.ok) {
+      var gapP = Math.max(12 * s, 8);
+      var halfT = Math.max(ew * ts * 1.05, estW(tr('subtitle'), 0.6) * sub) / 2;
+      if (w / 2 - halfT < LP.x + LP.w + gapP) {
+        var topMin = LP.y + LP.h + gapP * 0.6 + ts * 0.24;   // 标题有起伏和粗描边，多留一点
+        if (top < topMin) {
+          top = topMin;
+          if (top + total > h - m) {
+            var k = Math.max(0.5, (h - m - top) / total);
+            ts *= k; sub *= k; g1 *= k; g2 *= k;
+            Rb = Math.max(Rb * k, 32);
+          }
+        }
+      }
+    }
     TL.cx = w / 2;
     TL.ts = ts;
     TL.titleY = top + ts / 2;
@@ -384,7 +598,6 @@
 
   function drawTitle(ctx, state, view, t) {
     var w = view.w, h = view.h, s = view.s;
-    var C = Game.CONFIG || {};
     var L = titleLayout(view);
     var i;
 
@@ -412,34 +625,39 @@
       artBubble(ctx, w * (0.12 + 0.25 * i) + Math.sin(t + i * 2) * 10 * s, h * (1.05 - bp * 1.1), (14 + i * 5) * s, t);
     }
 
-    // 标题：逐字彩色，轻轻起伏
-    var title = String(C.TITLE || '');
-    var n = title.length;
-    var ts = L.ts;
-    var step = ts * 1.05;
-    var x0 = L.cx - step * (n - 1) / 2;
-    for (i = 0; i < n; i++) {
+    // 标题：逐字（字母）彩色起伏，字距按实际字宽排，超宽等比缩小
+    var title = tr('title');
+    var G = glyphs(ctx, GL_TITLE, title, L.ts, w * 0.9, isCJK() ? 0.05 : 0.03);
+    var ts = G.fs;
+    var x0 = L.cx - G.total / 2;
+    var ci = 0;
+    ctx.font = 'bold ' + ts + 'px ' + FF;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (i = 0; i < title.length; i++) {
       var ch = title.charAt(i);
+      if (ch === ' ') continue;
       var cy = L.titleY + Math.sin(t * 2 + i * 0.8) * ts * 0.05;
-      var cx = x0 + i * step;
-      ctx.font = 'bold ' + Math.round(ts) + 'px ' + FONT;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.lineJoin = 'round';
+      var cx = x0 + G.xs[i];
       ctx.lineWidth = ts * 0.3;
       ctx.strokeStyle = '#0b4f8a';
       ctx.strokeText(ch, cx, cy);
       ctx.lineWidth = ts * 0.14;
       ctx.strokeStyle = '#ffffff';
       ctx.strokeText(ch, cx, cy);
-      ctx.fillStyle = TITLE_COLORS[i % TITLE_COLORS.length];
+      ctx.fillStyle = TITLE_COLORS[ci++ % TITLE_COLORS.length];
       ctx.fillText(ch, cx, cy);
     }
 
     // 副标题
-    if (C.SUBTITLE) {
-      txt(ctx, String(C.SUBTITLE), L.cx, L.subY, L.sub, '#ffffff', '#0b4f8a', 0.26);
+    var subT = tr('subtitle');
+    if (subT) {
+      txt(ctx, subT, L.cx, L.subY, fitSize(ctx, subT, L.sub, w * 0.9), '#ffffff', '#0b4f8a', 0.26);
     }
+
+    // 语言切换
+    drawLangPill(ctx, LP, 'lang');
 
     // 开始按钮：呼吸 + 外圈脉冲
     var breathe = 1 + 0.06 * Math.sin(t * 3);
@@ -460,6 +678,7 @@
 
   function tapTitle(x, y, view) {
     var L = titleLayout(view);
+    if (inPill(LP, x, y, 4)) { tapLang('lang'); return true; }
     if (inCircle(x, y, L.cx, L.btnY, L.R * 1.2)) {
       press('start');
       play('tap');
@@ -491,9 +710,9 @@
     var font = ph * 0.62;
     var starR = ph * 0.36;
     var fixed = ph * 0.22 + starR * 2 + ph * 0.14 + ph * 0.3;
-    var pw = fixed + digits * font * 0.6;
+    var pw = fixed + digits * font * digitK;
     if (pw > avail) {
-      font = Math.max(10, (avail - fixed) / (digits * 0.6));
+      font = Math.max(10, (avail - fixed) / (digits * digitK));
       pw = avail;
     }
     HL.px = m;
@@ -511,6 +730,8 @@
   }
 
   function drawHUD(ctx, state, view, t) {
+    // 数字实际宽度（随字体而变）：量一次，供 hudLayout 估算底板宽度
+    digitK = clamp(mw(ctx, '8', 100) / 100, 0.45, 0.85) + 0.02;
     var L = hudLayout(state, view);
     var stars = Math.max(0, Math.floor(num(state.stars, 0)));
     var C = Game.CONFIG || {};
@@ -612,7 +833,10 @@
     AL.closeR = closeR;
     AL.closeX = px + pw - pad * 0.6 - closeR;
     AL.closeY = py + hh / 2;
-    AL.titleSize = Math.min(Math.max(46 * s, 24), (pw - (closeR * 2 + pad * 1.2) * 2) / 5.4);
+    AL.titleSize = Math.max(46 * s, 24);
+    var band = hh - Math.max(8 * s, 5);
+    var aph = Math.min(band - 8, Math.max(64 * s, 48));
+    pillRect(AP, px + pad * 0.8, py + band / 2 - aph / 2, aph);
 
     AL.gx = px + pad;
     AL.gy = py + hh;
@@ -665,22 +889,35 @@
     R(ctx);
 
     var headY = L.py + (L.hh - Math.max(8 * s, 5)) / 2;
-    txt(ctx, '我的好朋友', L.px + L.pw / 2, headY, L.titleSize, '#ffffff', '#0b4f8a', 0.22);
-
-    // 已收集数量 / 总数：小星星 + "12/32"（左侧放不下就省略）
+    // 已收集数量
     var gotCount = 0;
     for (i = 0; i < types.length; i++) if (num(caught[types[i].id], 0) > 0) gotCount++;
     if (gotCount !== hdrGot || types.length !== hdrTotal) {
       hdrGot = gotCount; hdrTotal = types.length; hdrStr = gotCount + '/' + types.length;
     }
-    var hf = Math.max(L.titleSize * 0.62, 16);
+    // 标题栏：[语言按钮] [★ 12/32] 标题 [✕]；放不下时先省略收集数，再缩小标题
+    var hGap = Math.max(12 * s, 8);
+    var hLeft = AP.ok ? AP.x + AP.w + hGap : L.px + hGap;
+    var hRight = L.closeX - L.closeR - hGap;
+    var albumT = tr('album');
+    var tSize = Math.round(L.titleSize);
+    var tW = mw(ctx, albumT, tSize) * 1.06;            // 含描边余量
+    var hf = Math.max(tSize * 0.62, 16);
     var hsr = hf * 0.6;
-    var hPad = Math.max(12 * s, 8);
-    var hw = hsr * 2 + hf * 0.25 + hdrStr.length * hf * 0.62;
-    if (hw <= (L.pw - L.titleSize * 5.3) / 2 - hPad * 1.5) {
-      artStar(ctx, L.px + hPad + hsr, headY, hsr, 0, 1);
-      txt(ctx, hdrStr, L.px + hPad + hsr * 2 + hf * 0.25, headY + hf * 0.03, hf, '#fff3b0', '#0b4f8a', 0.24, 'left');
+    var cntW = hsr * 2 + hf * 0.25 + mw(ctx, hdrStr, hf) * 1.06;
+    if (tW + hGap + cntW <= hRight - hLeft) {
+      artStar(ctx, hLeft + hsr, headY, hsr, 0, 1);
+      txt(ctx, hdrStr, hLeft + hsr * 2 + hf * 0.25, headY + hf * 0.03, hf, '#fff3b0', '#0b4f8a', 0.24, 'left');
+      hLeft += cntW + hGap;
+    } else if (tW > hRight - hLeft) {
+      tSize = fitSize(ctx, albumT, tSize, (hRight - hLeft) / 1.06, 10);
+      tW = mw(ctx, albumT, tSize) * 1.06;
     }
+    var tCx = L.px + L.pw / 2;
+    if (tCx - tW / 2 < hLeft) tCx = hLeft + tW / 2;
+    if (tCx + tW / 2 > hRight) tCx = hRight - tW / 2;
+    txt(ctx, albumT, tCx, headY, tSize, '#ffffff', '#0b4f8a', 0.22);
+    drawLangPill(ctx, AP, 'albumLang');
 
     // 网格（裁剪 + 滚动）
     S(ctx);
@@ -730,11 +967,19 @@
       if (got) {
         var bob = Math.sin(t * 2 + i) * chh * 0.015;
         artFish(ctx, type, ccx, y + chh * 0.36 + bob, cr, 1, t + i * 0.7, OPT_NORMAL);
-        txt(ctx, String(type.name || ''), ccx, y + chh * 0.69, nameSize, '#7a4a00', '#ffffff', 0.28);
-        txt(ctx, '×' + count, ccx, y + chh * 0.86, nameSize * 0.92, '#ff7a1a', '#ffffff', 0.28);
+        var nf = NF_CELLS[i] || (NF_CELLS[i] = newNF());
+        fitName(ctx, nf, nameOf(type), nameSize, cw - cellPad * 2 - nameSize * 0.7, Math.max(11, nameSize * 0.8));
+        if (nf.l2) {
+          txt(ctx, nf.l1, ccx, y + chh * 0.61, nf.fs, '#7a4a00', '#ffffff', 0.28);
+          txt(ctx, nf.l2, ccx, y + chh * 0.61 + nf.fs * 1.08, nf.fs, '#7a4a00', '#ffffff', 0.28);
+          txt(ctx, '×' + count, ccx, y + chh * 0.89, Math.min(nameSize * 0.85, nf.fs), '#ff7a1a', '#ffffff', 0.28);
+        } else {
+          txt(ctx, nf.l1, ccx, y + chh * 0.69, nf.fs, '#7a4a00', '#ffffff', 0.28);
+          txt(ctx, '×' + count, ccx, y + chh * 0.86, nameSize * 0.92, '#ff7a1a', '#ffffff', 0.28);
+        }
       } else {
         artFish(ctx, type, ccx, y + chh * 0.36, cr, 1, 0, OPT_SIL);
-        txt(ctx, '？', ccx, y + chh * 0.77, nameSize * 1.5, '#ffffff', '#6f94b8', 0.26);
+        txt(ctx, isCJK() ? '？' : '?', ccx, y + chh * 0.77, nameSize * 1.5, '#ffffff', '#6f94b8', 0.26);
       }
     }
     R(ctx);
@@ -869,7 +1114,7 @@
     if (!type) return;
     voiceSay('intro.' + type.id);
     // Audio 没有"是否在说话"的接口：按字数估算说话时长，驱动点头动画
-    speakUntil = lastT + 0.8 + String(type.intro || type.name || '').length * 0.25;
+    speakUntil = lastT + 0.8 + (introOf(type) || nameOf(type)).length * (isCJK() ? 0.25 : 0.075);
   }
 
   function openCard(idx, type) {
@@ -944,27 +1189,22 @@
       CL.textX = x + cw / 2;
       CL.allowedH = H - CL.R1 * 2 - nameH - g * 3 - Math.max(H * 0.34, 90);
     }
+    pillRect(CP, x + p * 0.6, y + p * 0.6, Math.max(60 * s, 48));
     var bgap = Math.max(14 * s, 8);
     CL.prevX = CL.replayX - CL.R1 - bgap - CL.Ra;
     CL.nextX = CL.replayX + CL.R1 + bgap + CL.Ra;
     return CL;
   }
 
-  function measure(ctx, str, f) {
-    var wd = NaN;
-    try { var mt = ctx.measureText(str); wd = mt ? mt.width : NaN; } catch (e) { wd = NaN; }
-    return (typeof wd === 'number' && isFinite(wd) && wd > 0) ? wd : str.length * f;
-  }
-
-  function wrapText(ctx, text, maxW, f) {
+  // 中文：逐字折行，标点不落行首
+  function wrapChars(ctx, text, maxW, f) {
     var lines = FIT.lines;
     lines.length = 0;
-    ctx.font = 'bold ' + f + 'px ' + FONT;
     var line = '';
     for (var i = 0; i < text.length; i++) {
       var ch = text.charAt(i);
       var cand = line + ch;
-      if (line.length > 0 && measure(ctx, cand, f) > maxW) {
+      if (line.length > 0 && mw(ctx, cand, f) > maxW) {
         if (NO_HEAD.indexOf(ch) >= 0 && line.length > 1) {
           // 标点不落行首：把上一行最后一个字带下来
           lines.push(line.slice(0, -1));
@@ -980,14 +1220,38 @@
     if (line) lines.push(line);
   }
 
+  // 英文：按单词折行（标点粘在前一个单词上）；只有单个单词超宽时才在词内强制断开
+  function wrapWords(ctx, text, maxW, f) {
+    var lines = FIT.lines;
+    lines.length = 0;
+    var words = text.split(' ');
+    var line = '';
+    for (var i = 0; i < words.length; i++) {
+      var wd = words[i];
+      if (!wd) continue;
+      var cand = line ? line + ' ' + wd : wd;
+      if (mw(ctx, cand, f) <= maxW) { line = cand; continue; }
+      if (line) lines.push(line);
+      if (mw(ctx, wd, f) <= maxW) { line = wd; continue; }
+      line = '';
+      for (var j = 0; j < wd.length; j++) {
+        var ch = wd.charAt(j);
+        if (line && mw(ctx, line + ch, f) > maxW) { lines.push(line); line = ch; }
+        else line += ch;
+      }
+    }
+    if (line) lines.push(line);
+  }
+
   // 按宽度折行；行数放不下就逐级缩小字号。结果缓存在 FIT 里，只有输入变化才重新计算
   function fitIntro(ctx, text, maxW, allowedH, f0) {
     maxW = Math.round(maxW); allowedH = Math.round(allowedH); f0 = Math.round(f0);
-    if (FIT.text === text && FIT.w === maxW && FIT.h === allowedH && FIT.f0 === f0) return;
-    FIT.text = text; FIT.w = maxW; FIT.h = allowedH; FIT.f0 = f0;
+    var cjk = isCJK();
+    if (FIT.text === text && FIT.w === maxW && FIT.h === allowedH && FIT.f0 === f0 && FIT.ff === FF && FIT.cjk === cjk) return;
+    FIT.text = text; FIT.w = maxW; FIT.h = allowedH; FIT.f0 = f0; FIT.ff = FF; FIT.cjk = cjk;
     var f = f0;
     for (;;) {
-      wrapText(ctx, text, maxW, f);
+      if (cjk) wrapChars(ctx, text, maxW, f); else wrapWords(ctx, text, maxW, f);
       if (FIT.lines.length * f * 1.35 <= allowedH || f <= 10) break;
       f -= 1;
     }
@@ -1008,7 +1272,7 @@
     R(ctx);
 
     // 文字排版（先算，鱼图区域取剩余空间）
-    var intro = String(type.intro || '');
+    var intro = introOf(type);
     S(ctx);
     fitIntro(ctx, intro, L.textW, Math.max(20, L.allowedH), L.f0);
     R(ctx);
@@ -1027,6 +1291,17 @@
       fishR = Math.max(16, Math.min(areaH / 2.5, L.w * 0.23));
       nameY = L.y + L.p + areaH + L.g + L.nameH / 2;
       textTop = nameY + L.nameH / 2 + L.g;
+    }
+
+    // 大图不要压到左上角的语言按钮和右上角的 ✕
+    var dq;
+    if (CP.ok && L.fishX > CP.x + CP.w && fishY > CP.y + CP.h) {
+      dq = Math.sqrt((L.fishX - CP.x - CP.w) * (L.fishX - CP.x - CP.w) + (fishY - CP.y - CP.h) * (fishY - CP.y - CP.h));
+      fishR = Math.max(16, Math.min(fishR, dq * 0.92));
+    }
+    if (!L.land) {
+      dq = Math.sqrt((L.closeX - L.fishX) * (L.closeX - L.fishX) + (L.closeY - fishY) * (L.closeY - fishY)) - L.closeR;
+      fishR = Math.max(16, Math.min(fishR, dq));
     }
 
     var e = easeOutBack((t - cardOpenT) / 0.35);
@@ -1064,17 +1339,22 @@
     if (speaking) ctx.rotate(Math.sin(t * 5) * 0.07);
     artFish(ctx, type, 0, 0, fr2, 1, t, speaking ? OPT_HAPPY : OPT_NORMAL);
     R(ctx);
-    if (big) drawCrown(ctx, L.x + L.p + fishR * 0.3, L.y + L.p + fishR * 0.26, Math.max(fishR * 0.26, 12), true);
+    if (big) {
+      var crR = Math.max(fishR * 0.24, 12);
+      drawCrown(ctx, L.fishX, Math.max(L.y + L.p + crR, fishY - fishR * 1.2), crR, true);
+    }
 
     // 名字 + ×次数（同一行）
     if (count !== cardCountN) { cardCountN = count; cardCountS = '×' + count; }
-    var name = String(type.name || '');
-    var nmS = L.nmS, cS = nmS * 0.68, gapN = nmS * 0.3;
-    var nw = name.length * nmS * 1.02, cwid = cardCountS.length * cS * 0.62;
+    var name = nameOf(type);
+    var nmS = Math.round(L.nmS), cS = Math.round(nmS * 0.68), gapN = nmS * 0.3;
+    var nw = mw(ctx, name, nmS) * 1.04, cwid = mw(ctx, cardCountS, cS) * 1.04;
     var totalW = nw + gapN + cwid;
     if (totalW > L.textW) {
       var k = L.textW / totalW;
-      nmS *= k; cS *= k; gapN *= k; nw *= k; cwid *= k; totalW = L.textW;
+      nmS = Math.max(8, Math.floor(nmS * k)); cS = Math.max(8, Math.floor(cS * k)); gapN *= k;
+      nw = mw(ctx, name, nmS) * 1.04; cwid = mw(ctx, cardCountS, cS) * 1.04;
+      totalW = nw + gapN + cwid;
     }
     var nx = L.textX - totalW / 2;
     txt(ctx, name, nx + nw / 2, nameY, nmS, '#7a4a00', '#ffffff', 0.26);
@@ -1102,6 +1382,9 @@
       R(ctx);
     }
 
+    // 语言切换
+    drawLangPill(ctx, CP, 'cardLang');
+
     // 关闭
     beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('cardClose'));
     iconCross(ctx, L.closeR);
@@ -1113,6 +1396,7 @@
   function tapCard(x, y, state, view) {
     var L = cardLayout(view);
     var types = fishTypes();
+    if (inPill(CP, x, y, 4)) { tapLang('cardLang'); return true; }
     if (inCircle(x, y, L.closeX, L.closeY, L.closeR * 1.2)) {
       press('cardClose');
       play('page');
@@ -1146,6 +1430,7 @@
   function tapAlbum(x, y, state, view) {
     if (cardIdx >= 0) return tapCard(x, y, state, view);
     var L = albumLayout(view);
+    if (inPill(AP, x, y, 5)) { tapLang('albumLang'); return true; }
     if (inCircle(x, y, L.closeX, L.closeY, L.closeR * 1.3)) {
       press('close');
       play('page');
@@ -1177,7 +1462,6 @@
 
   // ───────────── 捕获大家伙：全游戏最隆重的庆祝层 ─────────────
   var RAINBOW = ['#ff6b6b', '#ffa94d', '#ffd84d', '#5fcf80', '#4db8ff', '#8f7bff', '#ff8fb8'];
-  var BIG_TITLE = '哇！大家伙！';
   var BL = { T: 0, r: 0, nm: 0, sr: 0, titleY: 0, fishY: 0, nameY: 0, starY: 0 };
   var plusCacheN = -1, plusCacheS = '';
 
@@ -1186,7 +1470,7 @@
   function bigLayout(view) {
     var w = view.w, h = view.h, s = view.s;
     var m = Math.max(12 * s, 8);
-    var T = Math.min(Math.max(84 * s, 34), (w * 0.9) / (BIG_TITLE.length * 1.02), h * 0.16);
+    var T = Math.min(Math.max(84 * s, 34), (w * 0.9) / (Math.max(1, estW(tr('bigCatch'), 0.6)) * 1.02), h * 0.16);
     var nm = T * 0.62, sr = T * 0.72, g = T * 0.2;
     var fishH = (h - m * 2) - T * 1.3 - nm - sr - g * 3;
     // 竖向留出环绕星星的空间(×1.3)；横向鱼身可能伸到约 1.8r
@@ -1329,19 +1613,26 @@
       }
     }
 
-    // 7) 标题：逐字彩色弹跳
-    var n = BIG_TITLE.length, step = T * 1.02;
-    var x0 = cx - step * (n - 1) / 2;
-    ctx.font = 'bold ' + Math.round(T) + 'px ' + FONT;
+    // 7) 标题：逐字（字母）彩色弹跳，字距按实际字宽排，超宽等比缩小
+    var bigT = tr('bigCatch');
+    var G = glyphs(ctx, GL_BIG, bigT, T, w * 0.9, 0.02);
+    var n = bigT.length;
+    var x0 = cx - G.total / 2;
+    var stepD = Math.min(0.07, 0.42 / Math.max(1, n));
+    var ci = 0;
+    T = G.fs;
+    ctx.font = 'bold ' + T + 'px ' + FF;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     for (i = 0; i < n; i++) {
-      var ce = easeOutBack((time - 0.15 - i * 0.07) / 0.4);
+      var ch = bigT.charAt(i);
+      if (ch === ' ') continue;
+      ci++;
+      var ce = easeOutBack((time - 0.15 - i * stepD) / 0.4);
       if (ce <= 0.02) continue;
-      var ch = BIG_TITLE.charAt(i);
       S(ctx);
-      ctx.translate(x0 + i * step, L.titleY - Math.abs(Math.sin(time * 4 - i * 0.55)) * T * 0.1);
+      ctx.translate(x0 + G.xs[i], L.titleY - Math.abs(Math.sin(time * 4 - i * 0.55)) * T * 0.1);
       ctx.scale(ce, ce);
       ctx.rotate(Math.sin(time * 4 - i * 0.55) * 0.06);
       ctx.lineWidth = T * 0.3;
@@ -1350,18 +1641,20 @@
       ctx.lineWidth = T * 0.13;
       ctx.strokeStyle = '#ffffff';
       ctx.strokeText(ch, 0, 0);
-      ctx.fillStyle = RAINBOW[(i + 1) % RAINBOW.length];
+      ctx.fillStyle = RAINBOW[ci % RAINBOW.length];
       ctx.fillText(ch, 0, 0);
       R(ctx);
     }
 
     // 8) 名字
     var ne = easeOutBack((time - 0.45) / 0.4);
-    if (type && type.name && ne > 0.02) {
+    var bName = nameOf(type);
+    if (bName && ne > 0.02) {
+      var bnS = fitSize(ctx, bName, L.nm, w * 0.88);
       S(ctx);
       ctx.translate(cx, L.nameY);
       ctx.scale(ne, ne);
-      txt(ctx, String(type.name), 0, 0, L.nm, '#ffffff', '#0b4f8a', 0.28);
+      txt(ctx, bName, 0, 0, bnS, '#ffffff', '#0b4f8a', 0.28);
       R(ctx);
     }
 
@@ -1371,7 +1664,7 @@
     if (stars > 0 && se > 0.02) {
       if (stars !== plusCacheN) { plusCacheN = stars; plusCacheS = '+' + stars; }
       var sr = L.sr;
-      var half = (sr + sr * 0.15 + plusCacheS.length * sr * 0.6) / 2;
+      var half = (sr * 1.15 + mw(ctx, plusCacheS, sr * 0.9)) / 2;
       S(ctx);
       ctx.translate(cx, L.starY);
       ctx.scale(se, se);
@@ -1383,8 +1676,9 @@
     // 10) 「新朋友」小徽章（首次捕获）
     var be = easeOutBack((time - 0.9) / 0.4);
     if (c.isNew && be > 0.02) {
-      var bf = Math.max(L.nm * 0.72, 14);
-      var bw = bf * 4.1, bh = bf * 1.7;
+      var badgeT = tr('newBadge');
+      var bf = fitSize(ctx, badgeT, Math.max(L.nm * 0.72, 14), w * 0.42, 10);
+      var bw = mw(ctx, badgeT, bf) + bf * 1.2, bh = bf * 1.7;
       var m = Math.max(12 * s, 8);
       var bxx = Math.min(cx + r * 1.25, w - m - bw * 0.56);
       var byy = cy - r * 0.92;
@@ -1398,7 +1692,7 @@
       ctx.lineWidth = Math.max(2, bf * 0.14);
       ctx.strokeStyle = '#ffffff';
       ctx.stroke();
-      txt(ctx, '新朋友', 0, bf * 0.03, bf, '#ffffff', '#b3204f', 0.2);
+      txt(ctx, badgeT, 0, bf * 0.03, bf, '#ffffff', '#b3204f', 0.2);
       R(ctx);
     }
 
@@ -1475,18 +1769,21 @@
         if (fs > 0.5) artFish(ctx, c.type, cx, cy, fs, 1, t, OPT_HAPPY);
       }
 
-      var big = Math.min(Math.max(60 * s, 28), w * 0.8 / 4.5);
+      var nfT = tr('newFriend');
+      var big0 = Math.min(Math.max(60 * s, 28), w * 0.8 / 4.5);
+      var big = fitSize(ctx, nfT, big0, w * 0.86);
       S(ctx);
       ctx.translate(cx, cy - r * 1.75);
       ctx.scale(enter, enter);
       ctx.rotate(Math.sin(time * 4) * 0.04);
-      txt(ctx, '新朋友！', 0, 0, big, '#ffe066', '#b3421f', 0.24);
+      txt(ctx, nfT, 0, 0, big, '#ffe066', '#b3421f', 0.24);
       R(ctx);
-      if (c.type && c.type.name) {
+      var nfName = nameOf(c.type);
+      if (nfName) {
         S(ctx);
         ctx.translate(cx, cy + r * 1.75);
         ctx.scale(enter, enter);
-        txt(ctx, String(c.type.name), 0, 0, big * 0.85, '#ffffff', '#0b4f8a', 0.26);
+        txt(ctx, nfName, 0, 0, fitSize(ctx, nfName, big0 * 0.85, w * 0.86), '#ffffff', '#0b4f8a', 0.26);
         R(ctx);
       }
     } else {
@@ -1511,25 +1808,26 @@
           R(ctx);
         }
       }
-      var sz = Math.min(Math.max(110 * s, 44), w * 0.85 / 4.5);
+      var greatT = tr('great');
+      var sz = fitSize(ctx, greatT, Math.min(Math.max(110 * s, 44), w * 0.85 / 4.5), w * 0.82);
       // 大星星
       artStar(ctx, cx, cy - sz * 1.05, sz * 0.6 * enter * (1 + 0.06 * Math.sin(time * 6)), Math.sin(time * 3) * 0.2, alpha);
       S(ctx);
       ctx.translate(cx, cy + sz * 0.25);
       ctx.scale(enter, enter);
       ctx.rotate(Math.sin(time * 5) * 0.05);
-      ctx.font = 'bold ' + Math.round(sz) + 'px ' + FONT;
+      ctx.font = 'bold ' + Math.round(sz) + 'px ' + FF;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.lineWidth = sz * 0.3;
       ctx.strokeStyle = '#b3421f';
-      ctx.strokeText('太棒了！', 0, 0);
+      ctx.strokeText(greatT, 0, 0);
       ctx.lineWidth = sz * 0.13;
       ctx.strokeStyle = '#ffffff';
-      ctx.strokeText('太棒了！', 0, 0);
+      ctx.strokeText(greatT, 0, 0);
       ctx.fillStyle = '#ffd84d';
-      ctx.fillText('太棒了！', 0, 0);
+      ctx.fillText(greatT, 0, 0);
       R(ctx);
     }
     R(ctx);
@@ -1622,7 +1920,8 @@
       R(ctx);
     }
 
-    txt(ctx, '休息一下眼睛吧', L.cx, L.textY, L.font, '#ffffff', '#1c2466', 0.24);
+    var restT = tr('rest');
+    txt(ctx, restT, L.cx, L.textY, fitSize(ctx, restT, Math.max(44 * s, 22), L.w * 0.84), '#ffffff', '#1c2466', 0.24);
 
     beginButton(ctx, L.cx, L.btnY, L.btnR, '#5fcf80', '#2f9e55',
       (1 + 0.04 * Math.sin(t * 3)) * pressScale('rest'));
@@ -1654,6 +1953,14 @@
     lastStars = stars;
 
     if (state.scene !== 'album' && cardIdx >= 0) closeCard();   // 图鉴被关闭：卡片随之关闭并停掉语音
+
+    // 语言：每帧同步字体栈；切换时若介绍卡片开着，用新语言重新播报
+    syncLang();
+    var lang = curLang();
+    if (lang !== lastLang) {
+      if (lastLang !== null && cardIdx >= 0 && state.scene === 'album') speakIntro(fishTypes()[cardIdx]);
+      lastLang = lang;
+    }
     if (state.scene !== lastScene) {
       if (state.scene === 'album') { scrollY = 0; cardIdx = -1; }
       lastScene = state.scene;
@@ -1685,6 +1992,7 @@
       var v = getView(view);
       if (!v) return false;
       x = num(x, -1); y = num(y, -1);
+      syncLang();
       if (state.restReminder) return tapRest(x, y, v);
       if (state.scene === 'title') return tapTitle(x, y, v);
       if (state.scene === 'album') return tapAlbum(x, y, state, v);

@@ -1,138 +1,151 @@
-# 泡泡海洋 · 小小渔夫
+# Bubble Sea · Little Fisher
 
-面向 3～6 岁儿童的原创捕鱼类小游戏。点一下屏幕，小贝壳吐出泡泡包住小鱼，小鱼就变成"好朋友"住进图鉴。
+**English** | [简体中文](README.zh-CN.md)
 
-纯 Canvas 2D + WebAudio 实现，不依赖任何第三方运行库，不联网，可以打包成单个 HTML 文件离线玩。
+An original fishing-style game for children aged 3–6. Tap the screen and a little seashell blows a bubble; wrap a sea creature in it and it becomes a friend who moves into your album.
 
-## 为低龄儿童做的设计
+Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no network access, and it can be packed into a single HTML file to play offline.
 
-- **没有失败**：没有倒计时、没有金币消耗，泡泡无限；没打中只有一声温柔的破裂声。
-- **容易命中**：泡泡很大，命中判定故意放宽，适合小手指。
-- **不依赖识字**：按钮都是大号图形图标；长时间不操作会出现光圈指引。
-- **会说话**：小女孩音色播报抓到了什么，图鉴里的生物会自我介绍。
-- **护眼**：连续玩 15 分钟弹出休息提醒；庆祝特效不做频闪。
-- **安全**：无广告、无外链、无网络请求，进度只存在本机浏览器里。
+## Designed for young children
 
-## 怎么玩
+- **No way to fail**: no timer, no coins to spend, unlimited bubbles. A miss is just a gentle pop.
+- **Easy to hit**: bubbles are large and hit detection is deliberately generous, sized for small fingers.
+- **No reading required**: every button is a large icon, and a glowing hint appears after a few idle seconds.
+- **It talks**: a little-girl voice announces what was caught, and creatures in the album introduce themselves.
+- **English and Chinese**: interface text, creature names, introductions and voice all come in both languages, switchable at any time.
+- **Easy on the eyes**: a rest reminder appears after 15 minutes of play, and celebration effects never strobe.
+- **Safe**: no ads, no external links, no network requests. Progress is stored only in the local browser.
 
-| 操作 | 效果 |
+## How to play
+
+| Action | What happens |
 |---|---|
-| 点屏幕任意位置 | 小贝壳朝那里吐一个泡泡，包住小鱼就得到星星 |
-| 连续点"大家伙" | 泡泡一个个融合、越长越大，包满后捕获 |
-| 右上角书本按钮 | 打开图鉴「我的好朋友」 |
-| 在图鉴里点生物 | 弹出介绍卡片，听它自我介绍 |
-| 右上角喇叭按钮 | 静音 / 取消静音 |
+| Tap anywhere | The seashell blows a bubble toward that spot; wrapping a creature earns stars |
+| Keep tapping a "big one" | Bubbles merge and grow one by one until the creature is fully wrapped |
+| Book button (top right) | Opens the album, "My Friends" |
+| Tap a creature in the album | Opens its card and it introduces itself |
+| Speaker button (top right) | Mute / unmute |
+| Language button (top left of the title screen) | Switches between English and Chinese (also in the album header) |
 
-每累计 20 颗星有一次庆祝；第一次抓到某种生物会弹出「新朋友！」。
+The game follows your browser language on first launch: Chinese if the browser's preferred language is Chinese, English otherwise. Once you switch manually, your choice is remembered.
 
-### 大家伙
+Every 20 stars triggers a celebration, and the first catch of each species pops up "New Friend!".
 
-大型鱼一个泡泡包不住，需要多个泡泡逐渐合成一个大泡泡。体型越大，需要的泡泡越多、最终的泡泡也越大。头顶的一排小泡泡图标显示还差几个。
+### Big ones
 
-进度不会倒退：身上已有泡泡的大家伙游到屏幕边缘会掉头，不会游走。
+A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed.
 
-| 大家伙 | 需要的泡泡 | 星星 |
+Progress never goes backwards: once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
+
+| Big one | Bubbles needed | Stars |
 |---|---|---|
-| 大鲨鱼、大海龟 | 3 | 10 |
-| 魔鬼鱼、独角鲸 | 4 | 12 |
-| 大乌贼 | 5 | 15 |
-| 虎鲸 | 5 | 16 |
-| 大蓝鲸 | 6 | 20 |
+| Shark, Giant Turtle | 3 | 10 |
+| Manta Ray, Narwhal | 4 | 12 |
+| Giant Squid | 5 | 15 |
+| Orca | 5 | 16 |
+| Blue Whale | 6 | 20 |
 
-### 全部 32 种生物
+### All 32 creatures
 
-- **小伙伴（25 种）**：小橙鱼、小蓝鱼、粉粉鱼、河豚、水母、小螃蟹、海马、小章鱼、海龟、海星、小鲸鱼、小丑鱼、小虾、神仙鱼、海螺、寄居蟹、小龙虾、小海鳗、灯笼鱼、小企鹅、小海豹、小剑鱼、小海豚，以及稀有的彩虹鱼和金闪闪。
-- **大家伙（7 种）**：大鲨鱼、魔鬼鱼、大乌贼、大蓝鲸、大海龟、独角鲸、虎鲸。
+- **Little friends (25)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, plus the rare Rainbow Fish and Goldie.
+- **Big ones (7)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca.
 
-## 运行
+## Running it
 
-直接用浏览器打开 `index.html` 即可，不需要服务器，也不需要安装任何东西。
+Open `index.html` in a browser. No server and nothing to install.
 
-手机和平板上横屏、竖屏都能玩。
+It works in both landscape and portrait on phones and tablets.
 
-## 打包成单个文件
+## Building a single file
 
 ```bash
-npm install      # 只装一个开发期依赖 esbuild，用于压缩
+npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-生成 `dist/泡泡海洋.html`（约 1 MB）：全部脚本、样式和语音都压缩后内联在这一个文件里，没有任何外部资源引用，可以直接发给别人或拷到平板上。
+This produces `dist/BubbleSea.html` (about 1.8 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
-文件名取自 `js/config.js` 里的 `TITLE`。每次构建会先清空 `dist/`。
+The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
-## 项目结构
+## Project layout
 
 ```
-index.html            页面入口
+index.html            Page entry
 js/
-  config.js           玩法参数、生物列表、语音文案，以及各模块之间的接口约定（文件顶部注释）
-  voice-data.js       预合成的语音数据（自动生成，不要手改）
-  art.js              绘制：海底背景、32 种生物、泡泡、小贝壳
-  audio.js            声音：合成音效、背景旋律、语音播放
-  ui.js               界面：标题页、星星计数、图鉴、介绍卡片、庆祝层、休息提醒
-  entities.js         玩法：生物的生成与游动、泡泡、碰撞、大家伙的泡泡融合、粒子特效
-  main.js             启动、画布、输入、主循环、存档
-tools/gen-voice.mjs   生成语音数据
-build.mjs             单文件打包脚本
+  config.js           Gameplay parameters, creature list, voice lines, and the interface
+                      contract between modules (the comment block at the top, in Chinese)
+  voice-data.js       Pre-synthesised voice clips in both languages (generated; do not edit)
+  i18n.js             Interface strings in both languages, current language and switching
+  art.js              Drawing: seabed background, 32 creatures, bubbles, the seashell
+  audio.js            Sound: synthesised effects, background melody, voice playback
+  ui.js               Interface: title screen, star counter, album, creature cards,
+                      celebrations, rest reminder
+  entities.js         Gameplay: spawning and swimming, bubbles, collisions, bubble merging
+                      for big ones, particle effects
+  main.js             Startup, canvas, input, main loop, save data
+tools/gen-voice.mjs   Generates the voice data
+build.mjs             Single-file build script
 ```
 
-所有模块都是普通脚本，挂在全局 `window.Game` 上，没有使用 ES module，所以用 `file://` 直接打开也能运行。
+Every module is a plain script attached to the global `window.Game`. No ES modules are used, so the game also runs when opened straight from `file://`.
 
-## 调整游戏
+Code comments are written in Chinese.
 
-玩法参数都集中在 `js/config.js`：
+## Tuning the game
 
-| 想改什么 | 改哪里 |
+Gameplay parameters live in `js/config.js`:
+
+| To change | Edit |
 |---|---|
-| 同屏生物数量 | `MAX_FISH`、`MIN_FISH` |
-| 泡泡大小、命中宽松程度 | `BUBBLE_RADIUS`、`HIT_SCALE` |
-| 庆祝间隔 | `MILESTONE_EVERY` |
-| 休息提醒的分钟数 | `REST_REMINDER_MINUTES` |
-| 大家伙出场节奏 | `BIG_FIRST_DELAY`、`BIG_INTERVAL` |
-| 生物的大小、速度、星星、出现概率、所需泡泡数 | `FISH_TYPES` 里的 `size`、`speed`、`stars`、`weight`、`bubbles` |
-| 生物的自我介绍 | `FISH_TYPES` 里的 `intro`（改完需重新生成语音） |
-| 播报用语、界面语音 | `VOICE_PHRASE`、`VOICE_PHRASE_BIG`、`UI_VOICE`（改完需重新生成语音） |
+| Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
+| Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
+| Celebration interval | `MILESTONE_EVERY` |
+| Minutes before the rest reminder | `REST_REMINDER_MINUTES` |
+| How often big ones appear | `BIG_FIRST_DELAY`, `BIG_INTERVAL` |
+| A creature's size, speed, stars, spawn weight, bubbles needed | `size`, `speed`, `stars`, `weight`, `bubbles` in `FISH_TYPES` |
+| Creature names and introductions | `nameEn` / `introEn` (English) and `name` / `intro` (Chinese) in `FISH_TYPES`; regenerate the voice afterwards |
+| Catch phrases and interface voice lines | `VOICE_PHRASE*`, `UI_VOICE_EN`, `UI_VOICE`; regenerate the voice afterwards |
+| Interface text and the fallback language | `STR` and `DEFAULT_LANG` in `js/i18n.js` |
 
-新增一种生物需要三步：在 `FISH_TYPES` 里加一项，在 `js/art.js` 里给它的 `shape` 加一个造型分支，然后重新生成语音。
+Adding a creature takes three steps: add an entry to `FISH_TYPES` with names and introductions in both languages, add a drawing branch for its `shape` in `js/art.js`, then regenerate the voice.
 
-## 重新生成语音
+## Regenerating the voice
 
-语音是预先合成好的 70 段 MP3（32 句捕获播报、32 句自我介绍、6 句界面语音），以 base64 形式存放在 `js/voice-data.js` 里。
+The voice is pre-synthesised MP3, 70 clips per language (32 catch announcements, 32 self-introductions, 6 interface lines), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs
 npm run build
 ```
 
-需要 macOS（使用系统自带的 `say`）和 [ffmpeg](https://ffmpeg.org/)。
+This needs macOS (it uses the built-in `say` command) and [ffmpeg](https://ffmpeg.org/).
 
-童声的做法是：用系统中文女声合成，再把音高和共振峰一起抬高。可以用环境变量调整：
+The child-like voice is made by synthesising with a system female voice (Samantha for English, Tingting for Chinese) and then raising pitch and formants together. Environment variables adjust it:
 
-| 变量 | 默认值 | 作用 |
+| Variable | Default | Effect |
 |---|---|---|
-| `VOICE` | `Tingting` | 系统语音 |
-| `PITCH` | `1.35` | 音高上移倍数；越大越像小小孩，过大会像花栗鼠 |
-| `RATE` | `150` | 合成语速 |
-| `TEMPO` | `0.92` | 变调后的语速修正，小于 1 更慢 |
+| `VOICE_EN` / `VOICE_ZH` | `Samantha` / `Tingting` | System voice |
+| `PITCH` (or `PITCH_EN` / `PITCH_ZH`) | `1.35` | Pitch multiplier. Higher sounds younger; too high sounds like a chipmunk |
+| `RATE` (or `RATE_EN` / `RATE_ZH`) | `165` / `150` | Synthesis speaking rate |
+| `TEMPO` | `0.92` | Speed correction after pitch shifting; below 1 is slower |
 
-例如：`PITCH=1.25 node tools/gen-voice.mjs`
+For example: `PITCH=1.25 node tools/gen-voice.mjs`
 
-如果某段语音数据缺失，游戏会回退到浏览器自带的语音朗读。
+If a clip is missing, the game falls back to the browser's built-in speech synthesis.
 
-## 已知情况
+## Good to know
 
-- **语音授权**：仓库里的语音由 macOS 系统语音合成后变调得到。系统语音的输出能否用于公开或商业发布，请自行确认苹果的许可条款；对外发布前建议换成有明确授权的配音。
-- **存档**：星星和图鉴保存在浏览器的 `localStorage` 里，换浏览器或清除网站数据会丢失。
-- **iOS 静音键**：侧边静音键打开时，游戏没有声音，这是系统行为。
-- **窄屏手机竖屏**：所有尺寸按屏幕短边缩放，小屏上生物偏小；觉得难点可以调大 `FISH_TYPES` 里的 `size`。
+- **Voice licensing**: the clips in this repository are synthesised with macOS system voices and then pitch-shifted. Whether system voice output may be used for public or commercial distribution is governed by Apple's licence terms; check them yourself, or replace the clips with voice work you have clear rights to before publishing.
+- **Save data**: stars and the album are kept in the browser's `localStorage`. Switching browsers or clearing site data loses them.
+- **iOS silent switch**: with the side switch set to silent the game makes no sound. That is system behaviour.
+- **Narrow phones in portrait**: everything scales with the shorter screen edge, so creatures are small on small screens. Increase `size` in `FISH_TYPES` if they are hard to tap.
 
-## 许可
+## License
 
-代码以 [MIT 许可](LICENSE) 发布。
+The code is released under the [MIT License](LICENSE).
 
-`js/voice-data.js` 里的语音由 macOS 系统语音合成，其使用还受苹果系统语音许可条款的约束（见上文"语音授权"），二次分发或商用前请自行确认，或用 `tools/gen-voice.mjs` 换成你有授权的配音。
+The voice clips in `js/voice-data.js` are synthesised with macOS system voices, and their use is additionally subject to Apple's system voice licence terms (see "Voice licensing" above). Check those terms before redistributing or using them commercially, or use `tools/gen-voice.mjs` to replace them with voice work you are licensed to use.
 
-## 关于
+## About
 
-这是一款原创游戏：玩法属于捕鱼类，但名称、角色、美术、音乐和语音都是为本项目单独制作的。
+This is an original game. The mechanics belong to the fishing-game genre, but the name, characters, artwork, music and voice were all made for this project.

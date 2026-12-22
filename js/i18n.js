@@ -1,0 +1,98 @@
+/*
+ * 泡泡海洋 —— 中英文双语。契约见 js/config.js 顶部注释「中英文双语（v5）」。
+ */
+(function () {
+  'use strict';
+
+  var Game = (window.Game = window.Game || {});
+  var KEY = 'bubbleSea.lang';
+  var DEFAULT_LANG = 'en';
+
+  var STR = {
+    en: {
+      title: 'Bubble Sea',
+      subtitle: 'Little Fisher',
+      album: 'My Friends',
+      newFriend: 'New Friend!',
+      newBadge: 'New Friend',
+      great: 'Awesome!',
+      bigCatch: 'Wow! A Big One!',
+      rest: 'Time to rest your eyes',
+      langButton: '中文',
+      docTitle: 'Bubble Sea · Little Fisher',
+      htmlLang: 'en'
+    },
+    zh: {
+      title: '泡泡海洋',
+      subtitle: '小小渔夫',
+      album: '我的好朋友',
+      newFriend: '新朋友！',
+      newBadge: '新朋友',
+      great: '太棒了！',
+      bigCatch: '哇！大家伙！',
+      rest: '休息一下眼睛吧',
+      langButton: 'EN',
+      docTitle: '泡泡海洋 · 小小渔夫',
+      htmlLang: 'zh-CN'
+    }
+  };
+
+  function valid(lang) { return lang === 'en' || lang === 'zh'; }
+
+  /** 按浏览器语言判断：首选语言是中文（zh、zh-CN、zh-TW…）用中文，其余一律用默认的英文。 */
+  function detect() {
+    try {
+      var nav = window.navigator || {};
+      var first = (nav.languages && nav.languages.length ? nav.languages[0] : nav.language || nav.userLanguage) || '';
+      if (/^zh\b/i.test(String(first))) return 'zh';
+    } catch (e) { /* 读不到浏览器语言时用默认语言 */ }
+    return DEFAULT_LANG;
+  }
+
+  /** 用户手动切换过就用保存的选择，否则跟随浏览器语言。 */
+  function load() {
+    try {
+      var v = window.localStorage.getItem(KEY);
+      if (valid(v)) return v;
+    } catch (e) { /* 存储不可用时跟随浏览器语言 */ }
+    return detect();
+  }
+
+  var i18n = (Game.i18n = {
+    lang: DEFAULT_LANG,
+
+    /** 切换语言。persist 为 false 时不保存（启动时自动判断的语言不算用户的选择）。 */
+    set: function (lang, persist) {
+      if (!valid(lang)) lang = DEFAULT_LANG;
+      i18n.lang = lang;
+      var all = Game.VOICE_ALL && Game.VOICE_ALL[lang];
+      Game.VOICE_DATA = (all && all.data) || {};
+      Game.VOICE_TEXT = (all && all.text) || {};
+      if (persist !== false) {
+        try { window.localStorage.setItem(KEY, lang); } catch (e) { /* 忽略 */ }
+      }
+      return lang;
+    },
+
+    t: function (key) {
+      var table = STR[i18n.lang] || STR[DEFAULT_LANG];
+      var v = table[key];
+      if (v === undefined) v = STR[DEFAULT_LANG][key];
+      return v === undefined ? '' : v;
+    },
+
+    name: function (type) {
+      if (!type) return '';
+      return (i18n.lang === 'en' ? type.nameEn : type.name) || type.name || type.nameEn || '';
+    },
+
+    intro: function (type) {
+      if (!type) return '';
+      return (i18n.lang === 'en' ? type.introEn : type.intro) || type.intro || type.introEn || '';
+    },
+
+    isCJK: function () { return i18n.lang === 'zh'; }
+  });
+
+  i18n.set(load(), false);
+})();

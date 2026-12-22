@@ -1,4 +1,4 @@
-// 构建：把 index.html 引用的全部 JS 和内联 CSS 压缩后打进单个 dist/<游戏名>.html（无任何外部依赖资源）
+// 构建：把 index.html 引用的全部 JS 和内联 CSS 压缩后打进单个 dist/<游戏名>.html（如 dist/BubbleSea.html）（无任何外部依赖资源）
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,10 +35,11 @@ html = html.replace('</body>', () => `<script>${minJs}</script></body>`);
 const external = html.match(/<(?:script|link|img|audio|video|source|iframe)\b[^>]*\b(?:src|href)=/gi);
 if (external) throw new Error('产物中仍有外部资源引用：' + external.join(', '));
 
-// 6. 产物以游戏名命名（取自 js/config.js 的 CONFIG.TITLE）
+// 6. 产物以游戏名命名（取默认语言的游戏名，即 js/i18n.js 里的英文 title，去掉空格）
 globalThis.window = {};
 await import(path.join(root, 'js/config.js'));
-const outName = window.Game.CONFIG.TITLE.replace(/[\\/:*?"<>|]/g, '') + '.html';
+await import(path.join(root, 'js/i18n.js'));
+const outName = window.Game.i18n.t('title').replace(/[\\/:*?"<>|\s]/g, '') + '.html';
 fs.rmSync(path.join(root, 'dist'), { recursive: true, force: true });
 fs.mkdirSync(path.join(root, 'dist'), { recursive: true });
 fs.writeFileSync(path.join(root, 'dist', outName), html);

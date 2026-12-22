@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>泡泡海洋 · 小小渔夫</title>
+<title>Bubble Sea · Little Fisher</title>
 <style>
   html, body {
     margin: 0; padding: 0; width: 100%; height: 100%;
@@ -18,9 +18,10 @@
 </head>
 <body>
 <canvas id="stage"></canvas>
-<!-- 加载顺序固定：config → voice-data → art → audio → ui → entities → main -->
+<!-- 加载顺序固定：config → voice-data → i18n → art → audio → ui → entities → main -->
 <script src="js/config.js"></script>
 <script src="js/voice-data.js"></script>
+<script src="js/i18n.js"></script>
 <script src="js/art.js"></script>
 <script src="js/audio.js"></script>
 <script src="js/ui.js"></script>
