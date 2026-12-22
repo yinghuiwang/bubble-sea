@@ -51,6 +51,8 @@
 | 虎鲸 | 5 | 16 |
 | 大蓝鲸 | 6 | 20 |
 
+每种生物有自己的游法：水母一缩一放地向上窜再慢慢下沉，小虾倒着一弹一弹，螃蟹横着急走急停，海鳗游出大波浪，企鹅走之字，海豚一路跃起弧线，剑鱼直线冲刺，海龟和鲸慢慢滑行，海马在原地轻轻浮动。泡泡瞄准生物时会带一点提前量，所以点在它身上仍然打得中。
+
 ### 难度
 
 点齿轮按钮打开设置。难度切换后立即生效，不需要重新开始，并且会被记住。任何难度下都没有失败。
@@ -157,6 +159,7 @@ build.mjs             单文件打包脚本
 | 同屏生物数量 | `MAX_FISH`、`MIN_FISH` |
 | 泡泡大小、命中宽松程度 | `BUBBLE_RADIUS`、`HIT_SCALE` |
 | 庆祝间隔 | `MILESTONE_EVERY` |
+| 生物的游动方式 | `FISH_TYPES` 里的 `move` 和 `moveOpts`；十二种方式及默认参数在 `MOVE_STYLES` |
 | 各档难度 | `DIFFICULTY.levels`（速度、命中范围、泡泡大小、大家伙所需泡泡、星星、道具掉落） |
 | 道具掉落概率和存放上限 | `ITEM_DROP_BIG`、`ITEM_DROP_RARE`、`ITEM_DROP_SPECIAL`、`ITEM_MAX_STACK` |
 | 道具时长和强度 | `ITEMS` 里的 `duration`、`bubbleScale`、`speedMul`、`starMul`、`count` |

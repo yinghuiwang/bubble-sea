@@ -10,6 +10,7 @@
   var TAU = Math.PI * 2;
 
   var MAX_ACTIVE_BUBBLES = 4;   // 同时存在的（未包住鱼的）泡泡上限，超出则静默忽略
+  var LAG_TIME = 0.35;          // 点在生物身后这么多秒的路程以内，也算点在它身上（小手指总是慢半拍）
   var MAX_FLY_TIME = 0.45;      // 泡泡飞行时间上限（高屏上按 BUBBLE_SPEED*s 会太慢，鱼早游走了）
   var GROW_TIME = 0.25;         // 泡泡膨胀时长
   var HOLD_TIME = 0.4;          // 没包到鱼时停留多久再温柔破裂
@@ -127,6 +128,202 @@
     return { x: sf.left + 64 * view.s, y: sf.top + 56 * view.s };
   }
 
+  /* ───────────── 游动方式（v8） ─────────────
+   *
+   * 每条鱼有一个自己的"动作时钟" f.mt（出场时随机，所以同种的几条不同步）。时钟按 world.spd（难度 × 冰雪花）
+   * 以及大家伙的泡泡减速来走快走慢 —— 也就是整套动作等比例地快放 / 慢放，一个周期里前进的距离不变。
+   * 每种方式给出两条周期曲线：
+   *   k(u)  瞬时速度 ÷ 平均速度。一个周期内的平均值为 1（所以 speed 就是平均前进速度），最大值不超过 maxBoost
+   *   y(u)  竖向偏移（-1 ~ 1，乘振幅 A）。A = bob × 身体半径；zigzag 的 A 由 slope 推出
+   * 竖向偏移是围绕"基准高度"的有界曲线，基准高度先被夹到离上下界至少 A 的地方（放不下就把 A 缩小），
+   * 所以再大的起伏也不会出界，到边界是顺着曲线自然折返，不会贴边滑行。
+   */
+
+  var MOVE_FALLBACK = { swim: 'cruise', float: 'hover', crawl: 'creep' };
+  var PULSE_STYLES = { dart: 1, sprint: 1, glide: 1, pulse: 1, backflick: 1 };   // 冲一下、滑一会儿
+  var RUN_STYLES = { hover: 1, scuttle: 1 };                                    // 停一会儿、走一段
+  var PITCH_STYLES = { wave: 1, leap: 1, zigzag: 1 };                           // 身体跟着路线抬头低头
+  var BOB_PERIOD = { dart: 2.4, sprint: 3.2, backflick: 2.0 };                  // 这些方式的轻微起伏另有自己的节奏
+  var RUN_EDGE = 0.2;           // "走一段"两头各用多少比例来起步 / 刹车
+  var MV = { k: 1, e: 0 };      // styleK 的输出（复用，避免每帧分配）
+
+  function frac(v) { return v - Math.floor(v); }
+  function smooth01(v) { v = clamp(v, 0, 1); return v * v * (3 - 2 * v); }
+
+  /** 冲刺曲线 0~1：前 b 段迅速加到 1，其余时间平方衰减到 0。平均值 = b·2/π + (1-b)/3。 */
+  function pulseShape(u, b) {
+    if (u < b) return Math.sin(Math.PI / 2 * u / b);
+    var q = 1 - (u - b) / (1 - b);
+    return q * q;
+  }
+
+  /** 走停曲线 0~1：前 pause 段为 0（停），之后是两头带缓动的平台（走）。平均值 = (1-pause)(1-RUN_EDGE)。 */
+  function runShape(u, pause) {
+    if (u < pause) return 0;
+    var v = (u - pause) / (1 - pause);
+    if (v < RUN_EDGE) return smooth01(v / RUN_EDGE);
+    if (v > 1 - RUN_EDGE) return smooth01((1 - v) / RUN_EDGE);
+    return 1;
+  }
+
+  /** 合并 MOVE_STYLES[move] 与 type.moveOpts，并解出速度曲线的高低两档（保证平均 ≈ 1、最大 ≤ maxBoost）。 */
+  function buildMove(type) {
+    var S = cfg().MOVE_STYLES || {};
+    var name = type.move;
+    if (typeof name !== 'string' || !(S[name] || PULSE_STYLES[name] || RUN_STYLES[name] || PITCH_STYLES[name] || name === 'cruise' || name === 'creep')) {
+      name = MOVE_FALLBACK[type.motion] || 'cruise';   // 缺失或未知：按水层回退
+    }
+    var d = S[name] || {}, o = type.moveOpts || {};
+    var get = function (key, def) { return num(o[key], num(d[key], def)); };
+    var m = {
+      name: name,
+      period: Math.max(0.4, get('period', 2.6)),
+      bob: Math.max(0, get('bob', name === 'cruise' ? 0.18 : 0)),
+      burst: clamp(get('burst', 0.25), 0.08, 0.6),
+      pause: clamp(get('pause', 0.5), 0.1, 0.85),
+      slope: clamp(get('slope', 0.55), 0, 1.2),
+      turn: clamp(get('turn', 0.3), 0, 1),
+      maxBoost: Math.max(1, get('maxBoost', 1.2)),
+      vertical: !!(o.vertical !== undefined ? o.vertical : d.vertical),
+      back: name === 'backflick',
+      pitch: !!PITCH_STYLES[name],
+      prof: null, lo: 1, hi: 1
+    };
+    m.bobPeriod = name === 'hover' ? m.period * 0.5 : (BOB_PERIOD[name] || m.period);
+    if (PULSE_STYLES[name] && !(name === 'pulse' && m.vertical)) m.prof = 'pulse';
+    else if (RUN_STYLES[name]) m.prof = 'run';
+    if (m.prof) {
+      // k = lo + (hi - lo)·shape，平均 = lo + (hi - lo)·mean
+      var mean = m.prof === 'pulse' ? (m.burst * 2 / Math.PI + (1 - m.burst) / 3) : (1 - m.pause) * (1 - RUN_EDGE);
+      var loMin = m.prof === 'run' ? 0.05 : 0.1;
+      var hi = m.maxBoost, lo = (1 - hi * mean) / (1 - mean);
+      // maxBoost 太小、停得不像停：允许平均速度低到 0.88（契约容差 ±15% 之内），换来更明显的停顿
+      if (m.prof === 'run' && lo > 0.3) lo = Math.max(loMin, (0.88 - hi * mean) / (1 - mean));
+      if (lo < loMin) { lo = loMin; hi = Math.min(hi, (1 - lo * (1 - mean)) / mean); }   // maxBoost 用不完：降一点峰值保平均
+      m.lo = lo; m.hi = hi;
+    }
+    return m;
+  }
+
+  /** 周期位置 u（0~1）处的 瞬时速度 ÷ 平均速度，结果放在 MV.k，用力程度放在 MV.e。 */
+  function styleK(m, u) {
+    var p;
+    if (m.prof === 'pulse') { p = pulseShape(u, m.burst); MV.k = m.lo + (m.hi - m.lo) * p; MV.e = p; return; }
+    if (m.prof === 'run') { p = runShape(u, m.pause); MV.k = m.lo + (m.hi - m.lo) * p; MV.e = p; return; }
+    switch (m.name) {
+      case 'cruise':
+        MV.k = 1 + Math.min(0.1, m.maxBoost - 1) * Math.sin(TAU * u); MV.e = 0.4; return;
+      case 'wave':
+        // 过中线时快一点，到波峰波谷时慢一点
+        MV.k = 1 + Math.min(0.15, m.maxBoost - 1) * Math.cos(2 * TAU * u); MV.e = 0.5 + 0.2 * Math.cos(2 * TAU * u); return;
+      case 'leap':
+        // 在弧线底部蹬一下最快，到最高点最慢。|sin| 的平均值是 2/π
+        p = Math.abs(Math.sin(Math.PI * u));
+        MV.k = 1 + Math.min(0.5, m.maxBoost - 1) * (Math.PI / 2) * (2 / Math.PI - p);
+        MV.e = 1 - p; return;
+      case 'zigzag':
+        MV.k = 1; MV.e = 0.65; return;
+      case 'pulse':   // 竖向喷射（水母）：水平只是匀速漂
+        MV.k = 1; MV.e = pulseShape(u, m.burst); return;
+      default:        // creep 等
+        MV.k = 1; MV.e = 0.12;
+    }
+  }
+
+  /** 动作时钟为 mt 时的竖向偏移（-1 ~ 1；负数向上）。 */
+  function styleY(f, m, mt) {
+    var u = frac(mt / m.period);
+    switch (m.name) {
+      case 'zigzag': return u < 0.5 ? 1 - 4 * u : 4 * u - 3;                       // 三角波：斜上、斜下，转折干脆
+      case 'wave':   return Math.sin(TAU * u);
+      case 'leap':   return 1 - 2 * Math.abs(Math.sin(Math.PI * u));               // 一个个跃起的弧线，底部是尖的
+      case 'pulse':  return 1 - 2 * pulseShape(u, m.burst);                        // 收缩时向上窜，然后慢慢沉下来
+      case 'scuttle':
+      case 'creep':  return 0;
+      default:       return Math.sin(TAU * mt / m.bobPeriod + f.phase);            // 轻微起伏，各有各的相位
+    }
+  }
+
+  /** 竖向振幅（px）。 */
+  function moveAmp(f, m, view) {
+    if (m.name === 'zigzag') return m.slope * num(f.type.speed, 60) * view.s * f.sk * m.period / 4 + m.bob * f.r;
+    return m.bob * f.r;
+  }
+
+  var YB = { base: 0, amp: 0 };
+
+  /** 基准高度与实际可用振幅：保证 base ± amp 落在活动范围内（结果放在 YB）。 */
+  function moveBand(f, view, amp) {
+    var r = f.r;
+    if (f.type.motion === 'crawl') { YB.base = fishBaseY(f, view, r); YB.amp = amp; return; }
+    var top = bandTop(view, r), bot = bandBottom(view, r);
+    if (bot <= top) { YB.base = (top + bot) / 2; YB.amp = 0; return; }
+    var a = Math.min(amp, (bot - top) / 2);
+    YB.base = clamp(top + f.fy * (bot - top), top + a, bot - a);
+    YB.amp = a;
+  }
+
+  /** 贴底爬行的只往上颠，不会钻进沙子里。 */
+  function moveYOffset(f, m, mt) {
+    var y = styleY(f, m, mt);
+    return f.type.motion === 'crawl' ? -Math.abs(y) : y;
+  }
+
+  /**
+   * 推进一条自由游动的鱼的动作：返回这一帧的水平速度（px/s，已含 scale），并更新 f.yo / f.effort / f.pitch / f.face。
+   * scale：这条鱼的时间倍率（难度 × 冰雪花 ×（大家伙）泡泡减速）。
+   */
+  function stepMove(f, dt, view, scale) {
+    var m = f.mv, s = view.s;
+    f.mt += dt * scale;
+    var cyc = Math.floor(f.mt / m.period);
+    if (cyc !== f.cyc) {
+      f.cyc = cyc;
+      // scuttle：每次停顿开始时可能掉头（只在屏幕里、且最多 3 次，保证它迟早会走出去，不会来回占着位置）
+      if (m.name === 'scuttle' && !f.big && f.turns < 3 && f.x > f.r * 1.5 && f.x < view.w - f.r * 1.5 && Math.random() < m.turn) {
+        f.dir = -f.dir;
+        f.turns++;
+      }
+    }
+    styleK(m, frac(f.mt / m.period));
+    var v0 = num(f.type.speed, 60) * s * f.sk;
+    var speed = v0 * scale * MV.k;
+    f.k = MV.k;
+    f.effort = MV.e;
+    f.vavg = v0 * scale;
+
+    moveBand(f, view, moveAmp(f, m, view));
+    var yo = moveYOffset(f, m, f.mt) * YB.amp;
+    if (m.pitch && dt > 0) {
+      var target = clamp(Math.atan2((yo - f.yo) / dt, Math.max(speed, 20 * s)) * 0.8, -0.5, 0.5);
+      f.pitch += (target - f.pitch) * Math.min(1, dt * 12);
+    }
+    f.yo = yo;
+    f.ybase = YB.base;
+    return speed;
+  }
+
+  /** 预测 T 秒后这条鱼在哪里（泡泡的提前量用）。结果放在 PRED。 */
+  var PRED = { x: 0, y: 0 };
+  function predictFish(world, f, T, view) {
+    var m = f.mv;
+    var scale = world.spd * (f.big ? (1 - 0.45 * f.merged / f.need) : 1);
+    PRED.x = f.x + f.dir * num(f.vavg, 0) * (0.5 + 0.5 * num(f.k, 1)) * T;
+    moveBand(f, view, moveAmp(f, m, view));
+    PRED.y = YB.base + moveYOffset(f, m, f.mt + T * scale) * YB.amp + (f.rise > 0 ? f.rise : 0);
+  }
+
+  function initMove(f) {
+    f.mv = buildMove(f.type);
+    f.mt = rand(0, f.mv.period * 8);   // 随机相位
+    f.cyc = Math.floor(f.mt / f.mv.period);
+    f.turns = 0;
+    f.yo = 0; f.ybase = 0; f.k = 1; f.vavg = 0;
+    f.effort = 0; f.pitch = 0;
+    f.face = f.mv.back ? -f.dir : f.dir;
+    f.opts = { effort: 0 };            // 传给 Art.drawFish 的 opts（复用）
+  }
+
   /* ───────────── 鱼 ───────────── */
 
   /** 按 weight 加权随机。big=false 只在普通鱼里选，big=true 只在大家伙里选（尽量避开 avoidId）。 */
@@ -179,9 +376,6 @@
       // caught 状态用
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
     };
-    if (motion === 'float') { f.amp = rand(14, 22); f.freq = rand(0.9, 1.3); }
-    else if (motion === 'crawl') { f.amp = rand(2, 4); f.freq = rand(5, 7); }
-    else { f.amp = rand(10, 20); f.freq = rand(1.2, 2.0); }
 
     // 尽量别和已有的鱼挤在同一高度
     if (motion !== 'crawl') {
@@ -211,7 +405,11 @@
     } else {
       f.x = f.dir > 0 ? -r * 2 : view.w + r * 2;
     }
-    f.y = fishBaseY(f, view, r) + f.rise;
+    initMove(f);
+    moveBand(f, view, moveAmp(f, f.mv, view));
+    f.yo = moveYOffset(f, f.mv, f.mt) * YB.amp;
+    f.ybase = YB.base;
+    f.y = f.ybase + f.yo + f.rise;
     world.fishes.push(f);
     return f;
   }
@@ -237,7 +435,7 @@
       return f.y > -f.bubbleR * 1.5 - f.r;
     }
 
-    var speed = num(f.type.speed, 60) * s * f.sk * world.spd;
+    var speed = stepMove(f, dt, view, world.spd);   // 按各自的游动方式（v8）
     if (f.boost) {
       // 被小鱼饵引来的：还在屏幕外时快快游进来，进屏后恢复正常速度
       if (f.x > f.r && f.x < view.w - f.r) f.boost = 0;
@@ -246,9 +444,8 @@
     f.x += f.dir * speed * dt;
     if (f.rise > 0) f.rise = Math.max(0, f.rise - Math.max(speed * 1.6, 70 * s) * dt);
 
-    var bob = Math.sin(f.age * f.freq + f.phase) * f.amp * s;
-    if (f.type.motion === 'crawl') bob = -Math.abs(bob);   // 小碎步：只往上颠
-    f.y = fishBaseY(f, view, f.r) + bob + f.rise;
+    f.y = f.ybase + f.yo + f.rise;
+    f.face = f.mv.back ? -f.dir : f.dir;   // 朝向跟随实际运动方向；backflick 是倒着弹，朝向相反
 
     // 大家伙被捕获时，附近的小鱼开心地跳一下
     if (f.hop < HOP_TIME) {
@@ -313,7 +510,6 @@
       dir: Math.random() < 0.5 ? 1 : -1,
       fy: rand(0.35, 0.65),    // 中部安全区域
       phase: rand(0, TAU),
-      amp: 8, freq: rand(0.7, 1.0),
       age: 0, rise: 0, trail: 0, hop: HOP_TIME,
       x: 0, y: 0, r: 0,
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
@@ -322,7 +518,11 @@
     try { if (Game.Audio && typeof Game.Audio.say === 'function') Game.Audio.say('ui.big', { priority: 1, delay: 1.5 }); } catch (err) { warnOnce('Audio.say', err); }
     var r = (f.r = fishRadius(f, view));
     f.x = f.dir > 0 ? -r * 2.4 : view.w + r * 2.4;
-    f.y = fishBaseY(f, view, r);
+    initMove(f);
+    moveBand(f, view, moveAmp(f, f.mv, view));
+    f.yo = moveYOffset(f, f.mv, f.mt) * YB.amp;
+    f.ybase = YB.base;
+    f.y = f.ybase + f.yo;
     world.lastBigId = type.id;
     world.fishes.push(f);
     return f;
@@ -381,11 +581,13 @@
     }
 
     // 泡泡越大游得越慢（但不停）；身体还在屏幕外时快一些，别让孩子干等
-    var speed = num(f.type.speed, 40) * s * (1 - 0.45 * f.merged / f.need) * world.spd;
+    // 动作本身按它自己的游动方式（v8），整体随泡泡减速等比例放慢
+    var speed = stepMove(f, dt, view, world.spd * (1 - 0.45 * f.merged / f.need));
     var out = Math.max(sl + margin - f.x, f.x - (w - sr - margin), 0) / (2 * f.r);
     speed *= 1 + 2.5 * clamp(out, 0, 1);
     f.x += f.dir * speed * dt;
-    f.y = fishBaseY(f, view, f.r) + Math.sin(f.age * f.freq + f.phase) * f.amp * s;
+    f.y = f.ybase + f.yo;
+    f.face = f.mv.back ? -f.dir : f.dir;
 
     if (f.x > sl && f.x < w - sr) f.idleT += dt; else f.idleT = 0;
 
@@ -620,6 +822,23 @@
     return best;
   }
 
+  /**
+   * 泡泡膨胀 / 停留时包住谁：孩子点的是哪一只（b.aim / 磁铁和泡泡雨的 b.target / 点在大家伙身上的 aimBig）
+   * 就优先包哪一只，只要泡泡碰得到它；否则按"最近的目标"。
+   */
+  function findCatch(world, b) {
+    var want = b.target || b.aim;
+    if (want && want.state === 'swim') {
+      var f = findHit(world, b, false, want);
+      if (f) return f;
+    }
+    if (b.aimBig) {
+      var big = findHit(world, b, true);
+      if (big) return big;
+    }
+    return findHit(world, b);
+  }
+
   function capture(world, b, f, view) {
     f.state = 'caught';
     f.ct = 0;
@@ -649,6 +868,7 @@
     var f;
     if (b.state === 'fly') {
       b.r = flyRadius(view);
+      if (b.aim && b.aim.state !== 'swim') b.aim = null;   // 它已经被别的泡泡包走了：恢复"碰到谁算谁"
       if (b.target) {
         // 磁铁 / 泡泡雨：持续追踪锁定的生物；它被别人包走了就飞向最后的位置
         if (b.target.state === 'swim') {
@@ -671,7 +891,7 @@
         for (var i = 0; i < n; i++) {
           b.x += sx; b.y += sy;
           // 瞄着大家伙点的泡泡，飞行途中不会被路过的小鱼截走（到达后仍按"最近的目标"判定）
-          if (findHit(world, b, b.aimBig, b.target)) { b.state = 'grow'; b.time = 0; break; }
+          if (findHit(world, b, b.aimBig, b.target || b.aim)) { b.state = 'grow'; b.time = 0; break; }
         }
       }
       if (b.state === 'fly') return true;
@@ -682,7 +902,7 @@
       var u = clamp(b.time / GROW_TIME, 0, 1);
       var e = 1 - (1 - u) * (1 - u);
       b.r = flyRadius(view) + (fullRadius(view) - flyRadius(view)) * e;
-      f = findHit(world, b);
+      f = findCatch(world, b);
       if (f) { hit(world, b, f, view); return false; }
       if (u >= 1) { b.state = 'hold'; b.time = 0; }
       return true;
@@ -691,7 +911,7 @@
     // hold：停留片刻（期间游进来的鱼也算包住），然后温柔破裂
     b.time += dt;
     b.r = fullRadius(view) * (1 + Math.sin(b.time * 14) * 0.03);
-    f = findHit(world, b);
+    f = findCatch(world, b);
     if (f) { hit(world, b, f, view); return false; }
     if (b.time >= HOLD_TIME) { popBubble(world, b, view); return false; }
     return true;
@@ -930,24 +1150,42 @@
     ctx.restore();
   }
 
+  var HAPPY_OPTS = { happy: true, effort: 0.25 };
+
+  /** 画一条自由游动的鱼：带 effort；wave / leap / zigzag 让身体跟着路线抬头低头。 */
+  function paintSwimmer(ctx, f, t) {
+    var o = f.opts || null;
+    if (o) o.effort = clamp(num(f.effort, 0), 0, 1);
+    var rot = f.pitch ? f.pitch * (f.face || f.dir) : 0;
+    if (Math.abs(rot) < 0.02) { paintFish(ctx, f, f.x, f.y, t, o); return; }
+    ctx.save();
+    try {
+      ctx.translate(f.x, f.y);
+      ctx.rotate(rot);
+      paintFish(ctx, f, 0, 0, t, o);
+    } catch (err) { warnOnce('paintSwimmer', err); }
+    ctx.restore();
+  }
+
   function paintFish(ctx, f, x, y, t, opts) {
-    if (art('drawFish', ctx, f.type, x, y, f.r, f.dir, t, opts)) return;
+    var face = f.face || f.dir;
+    if (art('drawFish', ctx, f.type, x, y, f.r, face, t, opts)) return;
     var col = f.type.color || '#ff9a3c';
     ctx.save();
     try {   // 兜底：圆身体 + 三角尾巴（大家伙也用它，只是更大）
       ctx.fillStyle = col;
       ctx.beginPath();
-      ctx.moveTo(x - f.dir * f.r * 0.7, y);
-      ctx.lineTo(x - f.dir * f.r * 1.6, y - f.r * 0.6);
-      ctx.lineTo(x - f.dir * f.r * 1.6, y + f.r * 0.6);
+      ctx.moveTo(x - face * f.r * 0.7, y);
+      ctx.lineTo(x - face * f.r * 1.6, y - f.r * 0.6);
+      ctx.lineTo(x - face * f.r * 1.6, y + f.r * 0.6);
       ctx.closePath();
       ctx.fill();
     } catch (_) { /* ignore */ }
     ctx.restore();
     fbCircle(ctx, x, y, f.r, col, null, 1);
-    if (opts && opts.happy) fbCircle(ctx, x + f.dir * f.r * 0.3, y + f.r * 0.3, f.r * 0.22, '#ffffff', null, 0.9);
-    fbCircle(ctx, x + f.dir * f.r * 0.4, y - f.r * 0.2, f.r * 0.2, '#ffffff', null, 1);
-    fbCircle(ctx, x + f.dir * f.r * 0.45, y - f.r * 0.2, f.r * 0.1, '#222222', null, 1);
+    if (opts && opts.happy) fbCircle(ctx, x + face * f.r * 0.3, y + f.r * 0.3, f.r * 0.22, '#ffffff', null, 0.9);
+    fbCircle(ctx, x + face * f.r * 0.4, y - f.r * 0.2, f.r * 0.2, '#ffffff', null, 1);
+    fbCircle(ctx, x + face * f.r * 0.45, y - f.r * 0.2, f.r * 0.1, '#222222', null, 1);
   }
 
   function paintBubble(ctx, x, y, r, t) {
@@ -1181,6 +1419,47 @@
       // 小磁铁：点哪里都自动瞄准离点击处最近的生物；没有生物就照常飞向点击处
       var target = fx('magnet') ? nearestFish(world, tx, ty, view) : null;
       if (target) { tx = clamp(target.x, 0, view.w); ty = clamp(target.y, 0, view.h); }
+      // 提前量：点在一条小鱼身上时，泡泡飞向它在泡泡到达那一刻所在的位置（起伏再大、游得再快也点得中）
+      var lagK = num(diff().hit, 1); lagK *= lagK;
+      var hs = hitScale(), lead = null, leadD = Infinity, bigUnder = false, i2, lf, ld, lagged = false, leadLag = false;
+      if (!target) {
+        for (i2 = 0; i2 < world.fishes.length; i2++) {
+          lf = world.fishes[i2];
+          if (lf.state !== 'swim') continue;
+          ld = Math.sqrt((tx - lf.x) * (tx - lf.x) + (ty - lf.y) * (ty - lf.y));
+          if (lf.big) { if (ld <= lf.r * hs) bigUnder = true; continue; }
+          if (ld > lf.r * hs) {
+            // 手指慢半拍：点在它刚刚游过的地方（身后 LAG_TIME 秒的路程以内）也算点在它身上
+            // 沿它刚才的实际路线（含起伏）往回找几个点；越难的难度，容许的"慢半拍"越短
+            if (!lf.mv) continue;
+            var lagMax = LAG_TIME * lagK, best = Infinity, bestBack = 0;
+            for (var q = 1; q <= 5; q++) {
+              predictFish(world, lf, -lagMax * q / 5, view);
+              var dq = Math.sqrt((tx - PRED.x) * (tx - PRED.x) + (ty - PRED.y) * (ty - PRED.y));
+              if (dq < best) { best = dq; bestBack = Math.abs(PRED.x - lf.x); }
+            }
+            if (best > lf.r * hs) continue;
+            ld = best + bestBack + lf.r;      // 真正点在身上的优先
+            lagged = true;
+          } else {
+            lagged = false;
+          }
+          if (ld < leadD) { lead = lf; leadD = ld; leadLag = lagged; }
+        }
+        if (lead && !bigUnder && lead.mv) {
+          var mouth0 = 46 * s;
+          var d0 = Math.max(0, Math.sqrt((tx - L.x) * (tx - L.x) + (ty - L.y) * (ty - L.y)) - mouth0);
+          var T = Math.min(MAX_FLY_TIME, d0 / (num(cfg().BUBBLE_SPEED, 900) * s)) + 0.06;
+          predictFish(world, lead, T, view);
+          if (leadLag) {
+            tx = clamp(PRED.x, 0, view.w);                   // 点在身后：直接飞向它届时的位置
+            ty = clamp(PRED.y, 0, view.h);
+          } else {
+            tx = clamp(tx + (PRED.x - lead.x), 0, view.w);   // 保留手指相对鱼的偏移，只加上鱼的位移
+            ty = clamp(ty + (PRED.y - lead.y), 0, view.h);
+          }
+        }
+      }
       var angle = Math.atan2(ty - L.y, tx - L.x);
       // 贝壳只朝上半圈转；点在它下方时泡泡仍然飞到手指处
       if (angle > -0.15) angle = (tx >= L.x) ? -0.15 : -Math.PI + 0.15;
@@ -1191,7 +1470,7 @@
       var mouth = 46 * s;
       var bx = L.x + Math.cos(angle) * mouth, by = L.y + Math.sin(angle) * mouth;
       var far = Math.sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by));
-      var aimBig = false, hs = hitScale();
+      var aimBig = false;
       for (i = 0; i < world.fishes.length; i++) {
         var bf = world.fishes[i];
         if (!bf.big || bf.state !== 'swim') continue;
@@ -1201,6 +1480,8 @@
         state: 'fly',
         aimBig: aimBig,
         target: target,
+        aim: (lead && !bigUnder) ? lead : null,   // 点在哪条鱼身上就去包哪条：飞行途中不被路过的别的鱼截走
+
         x: bx,
         y: by,
         tx: tx, ty: ty,
@@ -1247,14 +1528,14 @@
       // 自由游动的普通鱼
       for (i = 0; i < world.fishes.length; i++) {
         f = world.fishes[i];
-        if (f.state === 'swim' && !f.big) paintFish(ctx, f, f.x, f.y, t, null);
+        if (f.state === 'swim' && !f.big) paintSwimmer(ctx, f, t);
       }
 
       // 大家伙 + 它身上正在长大的泡泡（没包满时头尾会露在外面）
       for (i = 0; i < world.fishes.length; i++) {
         f = world.fishes[i];
         if (f.state !== 'swim' || !f.big) continue;
-        paintFish(ctx, f, f.x, f.y, t, null);
+        paintSwimmer(ctx, f, t);
         if (f.merged > 0) paintBubble(ctx, f.x, f.y, Math.max(1, f.bR * (1 + 0.025 * Math.sin(t * 2.3))), t);
       }
 
@@ -1284,7 +1565,7 @@
         try {
           ctx.translate(f.x, f.y);
           ctx.rotate(f.tilt);
-          paintFish(ctx, f, 0, 0, t, { happy: true });
+          paintFish(ctx, f, 0, 0, t, HAPPY_OPTS);
         } catch (err) { warnOnce('drawCaught', err); }
         ctx.restore();
         paintBubble(ctx, f.x + f.ox, f.y + f.oy, f.bubbleR, t);

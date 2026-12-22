@@ -79,6 +79,8 @@ Catching a big one (60%), a rare creature (80%) or another creature worth 5 star
 - **Little friends (25)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, plus the rare Rainbow Fish and Goldie.
 - **Big ones (7)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca.
 
+Each creature moves in its own way: the jellyfish pulses upward and sinks, the shrimp flicks itself backwards, crabs scuttle and stop, the eel swims in big waves, the penguin zigzags, the dolphin leaps in arcs, the swordfish sprints in a straight line, turtles and whales glide slowly, and the seahorse hovers in place. A bubble aimed at a creature leads it slightly, so a tap on the creature still lands.
+
 ## Install on a phone or tablet
 
 The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea/ once, add it to the home screen, and it runs full screen like an app and works offline.
@@ -165,6 +167,7 @@ Gameplay parameters live in `js/config.js`:
 | Minutes before the rest reminder | `REST_REMINDER_MINUTES` |
 | How often big ones appear | `BIG_FIRST_DELAY`, `BIG_INTERVAL` |
 | A creature's size, speed, stars, spawn weight, bubbles needed | `size`, `speed`, `stars`, `weight`, `bubbles` in `FISH_TYPES` |
+| How a creature swims | `move` and `moveOpts` in `FISH_TYPES`; the twelve styles and their defaults are in `MOVE_STYLES` |
 | Creature names and introductions | `nameEn` / `introEn` (English) and `name` / `intro` (Chinese) in `FISH_TYPES`; regenerate the voice afterwards |
 | Difficulty levels | `DIFFICULTY.levels` (speed, hit area, bubble size, bubbles for big ones, stars, item drops) |
 | Item drop chances and stack limit | `ITEM_DROP_BIG`, `ITEM_DROP_RARE`, `ITEM_DROP_SPECIAL`, `ITEM_MAX_STACK` |
