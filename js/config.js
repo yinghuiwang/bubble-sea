@@ -163,6 +163,88 @@
  *       左右各让出 safe.left / safe.right，顶部让出 safe.top，底部让出 safe.bottom
  *   - 发射器底座上移 safe.bottom；贴底爬行的生物、鱼的活动范围的上下界也相应让出 safe.top / safe.bottom
  *   - Game.view.safe 缺失时按全 0 处理
+ *
+ * ───────────── 游戏设置、难度与道具（v7） ─────────────
+ *
+ * 仍然没有失败、没有倒计时惩罚。难度只改变"好不好抓"，道具只带来额外的惊喜。
+ *
+ * 【难度】CONFIG.DIFFICULTY = { default, order:[id...], levels:{ [id]: 等级 } }
+ *   Game.difficulty() 返回当前等级对象（读 Game.state.difficulty，缺省用 default），字段：
+ *     id          'easy' | 'normal' | 'hard'
+ *     speed       生物游动速度倍率（小型和大型都乘）
+ *     hit         命中半径倍率：命中半径 = r * HIT_SCALE * hit
+ *     bubble      泡泡半径倍率：BUBBLE_RADIUS * bubble
+ *     bigBubbles  大家伙所需泡泡数的增减：need = clamp(type.bubbles + bigBubbles, 2, 9)（只对之后出场的大家伙生效）
+ *     starMul     得星倍率（main 在 onCatch 里结算，向上取整）
+ *     itemDrop    道具掉落概率倍率
+ *   Entities 每次用到这些量时都现取 Game.difficulty()，切换难度后立即生效，不需要重开。
+ *
+ * 【道具】CONFIG.ITEMS = [{ id, name, nameEn, color, weight, duration?, ...参数 }]；Game.itemById(id) 取定义
+ *   有 duration 的是"持续型"，没有的是"立即型"。六种：
+ *     giant   超级泡泡（持续）：泡泡半径再 × item.bubbleScale；打中大家伙一次算 item.mergeCount 个泡泡
+ *     freeze  冰雪花（持续）：所有生物速度 × item.speedMul，世界里飘雪花/冰晶
+ *     magnet  小磁铁（持续）：点哪里都自动瞄准离点击处最近的生物，泡泡飞行中持续追踪它
+ *     double  双倍星星（持续）：得星 × item.starMul（main 结算；Entities 的星星特效可以更多）
+ *     rain    泡泡雨（立即）：item.count 个泡泡在约 1.5 秒内从上方落下，逐个对准屏幕上的生物
+ *             （先小型生物，多余的落到大家伙身上各算一次融合），照常经 onCatch 捕获
+ *     bait    小鱼饵（立即）：马上从两侧游进 item.count 只小型生物（可暂时超过 MAX_FISH），其中至少 item.rare 只稀有生物
+ *
+ * Game.state 新增（main 维护）：
+ *   difficulty: 'easy' | 'normal' | 'hard'      存 localStorage('bubbleSea.settings') = { difficulty }
+ *   settingsOpen: boolean                        设置面板是否打开（任何 scene 都可以打开；打开时世界暂停更新）
+ *   items: { [itemId]: number }                  道具库存（每种最多 ITEM_MAX_STACK），随存档保存（save 里加 items）
+ *   effects: { [itemId]: { left, total } }       正在生效的持续型道具，left 为剩余秒数；到 0 即删除该键
+ *                                                只在 scene === 'play' 且未暂停、设置未打开时倒计时
+ *   itemDrop: null | { item, x, y, time, duration }   刚爆出的道具（用于"弹出 → 飞进道具栏"动画），time 由 main 推进，播完置 null
+ * Game.actions 新增（main 实现）：
+ *   openSettings() / closeSettings()
+ *   setDifficulty(id)        更新 state.difficulty、保存、Audio.play('tap')、Audio.say('ui.diff.' + id, { priority: 1 })
+ *   useItem(id)              仅 scene === 'play' 且库存 > 0 时有效，返回是否使用成功：库存 -1；
+ *                            持续型 → effects[id] = { left: duration, total: duration }（已在生效则重新计满）；
+ *                            然后 Entities.useItem(world, item, view)、Audio.play('itemUse', { id })、
+ *                            Audio.say('item.' + id, { priority: 1 })、存档
+ * 道具掉落（main.onCatch 内结算，在加星之后）：
+ *   概率 = 基础概率 × Game.difficulty().itemDrop，上限 1；基础概率：大家伙 ITEM_DROP_BIG、稀有 ITEM_DROP_RARE、
+ *   stars ≥ ITEM_DROP_SPECIAL_STARS 的其他生物 ITEM_DROP_SPECIAL，其余为 0。
+ *   存档里从未掉过道具时，第一只大家伙或稀有生物必掉（让孩子尽早发现这个玩法）。
+ *   掉落时按 item.weight 加权随机（已满 ITEM_MAX_STACK 的不参与；全满则不掉）→ items[id] += 1 →
+ *   state.itemDrop = { item, x, y, time: 0, duration: ITEM_DROP_ANIM } → Audio.play('itemDrop') →
+ *   本次打开游戏后的第一次掉落再说一句 Audio.say('ui.item', { priority: 0, delay: 2.2 }) → 存档
+ *
+ * Entities 新增：
+ *   useItem(world, item, view)   立即型道具在这里生效（rain / bait）；所有道具都在发射器处放一圈使用特效
+ *   持续型效果由 Entities 在 update / shoot / draw 中自行读取 Game.state.effects[id] 是否存在
+ *
+ * Art 新增：
+ *   drawItemIcon(ctx, itemId, x, y, r, t, opts)   画道具图标，(x,y) 中心，r 为外接半径；圆润、鲜艳、一眼能认出，
+ *                                                 不带底板（底板由 UI 画）；opts 可选 { alpha }；未知 id 画一个礼物盒
+ *   drawGear(ctx, x, y, r, color)                 设置按钮用的圆润齿轮
+ *   drawSnow(ctx, w, h, t, alpha)                 冰雪花生效时盖在世界上的飘雪层（很淡，不遮挡生物）
+ *
+ * Audio.play 新增：
+ *   'itemDrop'                道具爆出的清脆"叮铃"上行音（约 0.6 秒）
+ *   'itemUse', { id }         使用道具，六种各不相同、符合各自气质（giant 厚实的"啵嗡"，freeze 冰晶叮咚，
+ *                             magnet 嗡嗡上滑，double 闪亮双音，rain 一串下落的泡泡声，bait 俏皮的"咕噜"）；id 缺省时用通用音
+ *   'effectEnd'               持续型道具结束时的轻柔提示音（main 在效果到期时播放）
+ *
+ * UI 新增：
+ *   设置按钮（齿轮）：标题页放在语言按钮右侧；游戏中放在右上角按钮组里 → Game.actions.openSettings()
+ *   设置面板（state.settingsOpen 时画在最上层，带半透明遮罩，点遮罩或关闭按钮 → closeSettings()）：
+ *     标题 i18n.t('settings')；
+ *     难度：CONFIG.DIFFICULTY.order 的三个大按钮并排，当前项高亮，每项用图形表达难度（如 1 / 2 / 3 条小鱼或星星）
+ *           + i18n.t('diff.' + id) 文字，下方一行 i18n.t('diffHint.' + state.difficulty) 说明 → setDifficulty(id)
+ *     声音：开关 → toggleMute()；语言：按钮 → toggleLang()
+ *   道具栏（仅 scene === 'play'）：库存 > 0 或正在生效的道具各显示一个圆形按钮（Art.drawItemIcon + 数量角标），
+ *     放在左下角、发射器左侧的安全区内横向排开，放不下时向上折行；按钮直径不小于 56px，方便小手指。
+ *     点击 → Game.actions.useItem(id)（handleTap 返回 true，不发射泡泡）。
+ *     正在生效的道具：按钮外圈画剩余时间的环形进度（effects[id].left / total），并轻轻发光。
+ *     库存为 0 且未生效的道具不显示。
+ *   道具爆出动画（state.itemDrop 非空时，画在庆祝层之上）：图标在 (x,y) 处放大弹出、带光芒和 i18n.t('itemGet')
+ *     与 Game.i18n.itemName(item)，随后沿弧线飞进道具栏里它的位置，落位时按钮弹一下。
+ *
+ * i18n 新增：t('settings' | 'difficulty' | 'diff.easy' | 'diff.normal' | 'diff.hard' | 'diffHint.easy' | 'diffHint.normal'
+ *   | 'diffHint.hard' | 'sound' | 'language' | 'on' | 'off' | 'itemGet' | 'close')；Game.i18n.itemName(item)
+ * 语音新增 key（已在 UI_VOICE / UI_VOICE_EN 中）：'ui.item'、'ui.diff.easy|normal|hard'、'item.' + itemId
  */
 (function () {
   'use strict';
@@ -198,7 +280,18 @@
       'ui.unknown': "We haven't found this friend yet. Let's look for it in the sea!",
       'ui.great':   "Awesome! You're amazing!",
       'ui.big':     'Here comes a big one! Blow lots of bubbles to wrap it up!',
-      'ui.rest':    "You've played for a while. Time to rest your eyes!"
+      'ui.rest':    "You've played for a while. Time to rest your eyes!",
+      // v7：道具与难度
+      'ui.item':        'Wow, a magic item! Tap it to try it out!',
+      'ui.diff.easy':   'Easy mode. The fish swim nice and slow.',
+      'ui.diff.normal': "Normal mode. Let's go!",
+      'ui.diff.hard':   'Challenge mode. The fish are fast, so watch closely!',
+      'item.giant':     'Super bubble! Our bubbles are huge!',
+      'item.freeze':    'Snowflake! Everyone is swimming slowly.',
+      'item.magnet':    'Magnet! The bubbles find the fish by themselves.',
+      'item.double':    'Double stars! Twice as many stars!',
+      'item.rain':      "Bubble rain! Here come lots of bubbles!",
+      'item.bait':      'Yummy fish treats! Here come more friends!'
     },
 
     // 界面语音（v4）：key 即 Game.VOICE_DATA / Audio.say 用的 key
@@ -208,7 +301,18 @@
       'ui.unknown': '这个朋友还没找到，快去大海里找找吧！',
       'ui.great':   '太棒了！你真厉害！',
       'ui.big':     '大家伙来啦！多吐几个泡泡，把它包起来！',
-      'ui.rest':    '玩了好久啦，休息一下眼睛吧！'
+      'ui.rest':    '玩了好久啦，休息一下眼睛吧！',
+      // v7：道具与难度
+      'ui.item':        '哇，得到神奇道具啦！点一点，试试看！',
+      'ui.diff.easy':   '简单模式，小鱼游得慢慢的。',
+      'ui.diff.normal': '普通模式，出发吧！',
+      'ui.diff.hard':   '挑战模式，小鱼游得很快，要看准哦！',
+      'item.giant':     '超级泡泡！泡泡变得好大好大！',
+      'item.freeze':    '冰雪花！大家都游得慢慢的。',
+      'item.magnet':    '小磁铁！泡泡自己会找小鱼。',
+      'item.double':    '双倍星星！星星变成两倍啦！',
+      'item.rain':      '泡泡雨！好多好多泡泡来啦！',
+      'item.bait':      '香香的小鱼饵！更多朋友游过来啦！'
     },
 
     // 大型鱼（big:true）相关
@@ -217,6 +321,33 @@
     BIG_MAX_ON_SCREEN: 1,        // 同屏最多几只大家伙
     BIG_BUBBLE_MIN: 0.5,         // 融合进度为 0 时泡泡半径（× 鱼身体半径 r）
     BIG_BUBBLE_FULL: 1.5,        // 融合满时泡泡半径（× r），此时完全包住大鱼
+
+    // ── 难度（v7）：字段含义见顶部契约 ──
+    DIFFICULTY: {
+      default: 'normal',
+      order: ['easy', 'normal', 'hard'],
+      levels: {
+        easy:   { id: 'easy',   speed: 0.65, hit: 1.25, bubble: 1.2,  bigBubbles: -1, starMul: 1,   itemDrop: 1.3 },
+        normal: { id: 'normal', speed: 1,    hit: 1,    bubble: 1,    bigBubbles: 0,  starMul: 1,   itemDrop: 1   },
+        hard:   { id: 'hard',   speed: 1.5,  hit: 0.8,  bubble: 0.78, bigBubbles: 2,  starMul: 1.5, itemDrop: 0.85 }
+      }
+    },
+
+    // ── 道具（v7）──
+    ITEM_DROP_BIG: 0.6,          // 捕获大家伙时爆出道具的基础概率
+    ITEM_DROP_RARE: 0.8,         // 捕获稀有生物（rare:true）时
+    ITEM_DROP_SPECIAL: 0.15,     // 捕获 stars ≥ ITEM_DROP_SPECIAL_STARS 的其他生物时
+    ITEM_DROP_SPECIAL_STARS: 5,
+    ITEM_MAX_STACK: 9,           // 每种道具最多存几个
+    ITEM_DROP_ANIM: 2.2,         // 道具爆出动画时长（秒）
+    ITEMS: [
+      { id: 'giant',  name: '超级泡泡', nameEn: 'Super Bubble', color: '#5ec8ff', weight: 5, duration: 12, bubbleScale: 2, mergeCount: 2 },
+      { id: 'freeze', name: '冰雪花',   nameEn: 'Snowflake',    color: '#9fe3ff', weight: 4, duration: 10, speedMul: 0.25 },
+      { id: 'magnet', name: '小磁铁',   nameEn: 'Magnet',       color: '#ff6b6b', weight: 4, duration: 12 },
+      { id: 'double', name: '双倍星星', nameEn: 'Double Stars', color: '#ffd23f', weight: 4, duration: 20, starMul: 2 },
+      { id: 'rain',   name: '泡泡雨',   nameEn: 'Bubble Rain',  color: '#7fb6ff', weight: 3, count: 12 },
+      { id: 'bait',   name: '小鱼饵',   nameEn: 'Fish Treats',  color: '#ff9f43', weight: 3, count: 8, rare: 1 }
+    ],
 
     /*
      * shape：决定 Art.drawFish 的造型分支
@@ -261,5 +392,19 @@
       { id: 'narwhal',   name: '独角鲸', intro: '我是独角鲸，我头上有一根长长的角，其实那是我的牙齿。', nameEn: "Narwhal", introEn: "I'm a narwhal. I have a long horn on my head. It's really a tooth!", shape: 'narwhal',   color: '#9fb8e8', color2: '#f5f8ff', size: 112, speed: 48, stars: 12, weight: 3, motion: 'swim', big: true, bubbles: 4 },
       { id: 'orca',      name: '虎鲸', intro: '我是虎鲸，我的身上黑白相间，像穿了一件礼服。', nameEn: "Orca", introEn: "I'm an orca. I'm black and white, like I'm wearing a fancy suit.",   shape: 'orca',      color: '#2f3a52', color2: '#ffffff', size: 128, speed: 42, stars: 16, weight: 3, motion: 'swim', big: true, bubbles: 5 }
     ]
+  };
+
+  /** 当前难度等级对象（v7）。 */
+  Game.difficulty = function () {
+    var D = Game.CONFIG.DIFFICULTY;
+    var id = Game.state && Game.state.difficulty;
+    return D.levels[id] || D.levels[D.default];
+  };
+
+  /** 按 id 取道具定义（v7），没有则返回 null。 */
+  Game.itemById = function (id) {
+    var list = Game.CONFIG.ITEMS;
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
   };
 })();

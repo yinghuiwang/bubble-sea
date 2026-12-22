@@ -51,7 +51,7 @@
 
   // 复用的布局对象
   var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0 };
-  var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
+  var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, gearX: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
   var AL = { px: 0, py: 0, pw: 0, ph: 0, hh: 0, gx: 0, gy: 0, gw: 0, gh: 0, cols: 1, rows: 1, cellW: 0, cellH: 0, contentH: 0, maxScroll: 0, closeX: 0, closeY: 0, closeR: 0, titleSize: 0 };
   var RL = { x: 0, y: 0, w: 0, h: 0, cx: 0, iconY: 0, u: 0, textY: 0, font: 0, btnY: 0, btnR: 0 };
 
@@ -108,10 +108,10 @@
     } catch (e) { /* 忽略 */ }
   }
 
-  function act(name) {
+  function act(name, arg) {
     try {
       var a = Game.actions;
-      if (a && typeof a[name] === 'function') a[name]();
+      if (a && typeof a[name] === 'function') a[name](arg);
     } catch (e) { /* 忽略 */ }
   }
 
@@ -174,6 +174,15 @@
       case 'great': return '太棒了！';
       case 'bigCatch': return '哇！大家伙！';
       case 'rest': return '休息一下眼睛吧';
+      case 'settings': return '设置';
+      case 'difficulty': return '难度';
+      case 'diff.easy': return '简单';
+      case 'diff.normal': return '普通';
+      case 'diff.hard': return '挑战';
+      case 'diffHint.easy': return '小鱼游得慢，泡泡大，道具多';
+      case 'diffHint.normal': return '适合大多数小朋友';
+      case 'diffHint.hard': return '小鱼游得快，泡泡小，星星多';
+      case 'itemGet': return '得到道具！';
     }
     return '';
   }
@@ -584,11 +593,18 @@
     var top = Math.max(m, (h - total) / 2);
     // 左上角语言按钮：标题横向会碰到它时，整组下移；放不下再整体缩小
     pillRect(LP, m, m, Math.max(72 * s, 56));
-    if (LP.ok) {
+    // 设置按钮（齿轮）紧跟在语言按钮右侧，同一行同样高度；窄屏上收紧间距，两者总宽不超过屏宽的 56%（320 宽 → 180）
+    var gH = LP.h;
+    var gGap = LP.ok ? Math.max(4, Math.min(Math.max(12 * s, 8), w * 0.5625 - LP.w - gH)) : 0;
+    TG.r = gH / 2;
+    TG.x = (LP.ok ? LP.x + LP.w + gGap : m) + gH / 2;
+    TG.y = m + gH / 2;
+    TG.pad = LP.ok ? Math.min(4, gGap / 2) : 4;
+    {
       var gapP = Math.max(12 * s, 8);
       var halfT = Math.max(ew * ts * 1.05, estW(tr('subtitle'), 0.6) * sub) / 2;
-      if (w / 2 - halfT < LP.x + LP.w + gapP) {
-        var topMin = LP.y + LP.h + gapP * 0.6 + ts * 0.24;   // 标题有起伏和粗描边，多留一点
+      if (w / 2 - halfT < TG.x + TG.r + gapP) {
+        var topMin = m + gH + gapP * 0.6 + ts * 0.24;   // 标题有起伏和粗描边，多留一点
         if (top < topMin) {
           top = topMin;
           if (top + total > h - m) {
@@ -671,6 +687,10 @@
 
     // 语言切换
     drawLangPill(ctx, LP, 'lang');
+    // 设置
+    beginButton(ctx, TG.x, TG.y, TG.r, '#9b8cff', '#6a5acd', pressScale('gear'));
+    artGear(ctx, 0, 0, TG.r * 0.58, '#ffffff');
+    R(ctx);
 
     // 开始按钮：呼吸 + 外圈脉冲
     var breathe = 1 + 0.06 * Math.sin(t * 3);
@@ -691,7 +711,8 @@
 
   function tapTitle(x, y, view) {
     var L = titleLayout(view);
-    if (inPill(LP, x, y, 4)) { tapLang('lang'); return true; }
+    if (inPill(LP, x, y, TG.pad)) { tapLang('lang'); return true; }
+    if (inCircle(x, y, TG.x, TG.y, TG.r + TG.pad)) { tapGear(); return true; }
     if (inCircle(x, y, L.cx, L.btnY, L.R * 1.2)) {
       press('start');
       play('tap');
@@ -711,8 +732,9 @@
     HL.br = br;
     HL.pad = gap / 2;                    // 命中区比视觉大的量（两按钮之间不重叠）
     HL.by = m + br;
-    HL.muteX = w - m - br;
-    HL.albumX = w - m - bd - gap - br;
+    HL.gearX = w - m - br;
+    HL.muteX = HL.gearX - bd - gap;
+    HL.albumX = HL.muteX - bd - gap;
 
     var stars = Math.max(0, Math.floor(num(state.stars, 0)));
     var digits = 1, v = stars;
@@ -806,11 +828,19 @@
     beginButton(ctx, L.muteX, L.by, L.br, muted ? '#9fb3c8' : '#5fcf80', muted ? '#6f8296' : '#2f9e55', pressScale('mute'));
     iconSpeaker(ctx, L.br, muted);
     R(ctx);
+
+    beginButton(ctx, L.gearX, L.by, L.br, '#9b8cff', '#6a5acd', pressScale('gear'));
+    artGear(ctx, 0, 0, L.br * 0.58, '#ffffff');
+    R(ctx);
+
+    drawItemBar(ctx, state, view, t);
   }
 
   function tapHUD(x, y, state, view) {
     var L = hudLayout(state, view);
     var hr = L.br + L.pad;
+    if (inCircle(x, y, L.gearX, L.by, hr)) { tapGear(); return true; }
+    if (tapItemBar(x, y, state, view)) return true;
     if (inCircle(x, y, L.albumX, L.by, hr)) {
       press('album');
       play('page');
@@ -829,6 +859,529 @@
       return true;
     }
     return false;
+  }
+
+  // ───────────── v7：齿轮 / 道具图标的安全封装 ─────────────
+  var TG = { x: 0, y: 0, r: 0, pad: 4 };   // 标题页的设置按钮
+
+  function tapGear() {
+    press('gear');
+    play('tap');
+    act('openSettings');
+  }
+
+  function artGear(ctx, x, y, r, color) {
+    var A = Game.Art;
+    if (A && typeof A.drawGear === 'function') {
+      var d = saveDepth;
+      try { A.drawGear(ctx, x, y, r, color); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
+    for (var i = 0; i < 8; i++) {
+      rr(ctx, -r * 0.19, -r, r * 0.38, r * 0.5, r * 0.1);
+      ctx.fill();
+      ctx.rotate(PI / 4);
+    }
+    ctx.lineWidth = r * 0.36;
+    ctx.beginPath(); ctx.arc(0, 0, r * 0.52, 0, TAU); ctx.stroke();
+    R(ctx);
+  }
+
+  function artItem(ctx, item, x, y, r, t) {
+    var A = Game.Art;
+    if (A && typeof A.drawItemIcon === 'function') {
+      var d = saveDepth;
+      try { A.drawItemIcon(ctx, item.id, x, y, r, t); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    ctx.fillStyle = item.color || '#ffb347';
+    ctx.beginPath(); ctx.arc(x, y, r * 0.9, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.12);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    R(ctx);
+    artSparkle(ctx, x, y, r * 0.6, '#ffffff', 1);
+  }
+
+  function itemDefs() {
+    var c = Game.CONFIG;
+    return (c && c.ITEMS && c.ITEMS.length) ? c.ITEMS : EMPTY;
+  }
+  function itemNameOf(item) {
+    if (!item) return '';
+    try {
+      var n = Game.i18n;
+      if (n && typeof n.itemName === 'function') { var v = n.itemName(item); if (v) return String(v); }
+    } catch (e) { /* 忽略 */ }
+    return String(item.name || '');
+  }
+  function itemCount(state, id) {
+    var it = state.items;
+    return it ? Math.max(0, Math.floor(num(it[id], 0))) : 0;
+  }
+  function itemEffect(state, id) {
+    var e = state.effects, o = e ? e[id] : null;
+    return (o && num(o.left, 0) > 0) ? o : null;
+  }
+  // 当前爆出动画里的道具定义（没有则 null）
+  function dropItem(state) {
+    var dr = state.itemDrop;
+    if (!dr) return null;
+    var it = dr.item;
+    if (typeof it === 'string') {
+      var defs = itemDefs();
+      for (var i = 0; i < defs.length; i++) if (defs[i].id === it) return defs[i];
+      return null;
+    }
+    return (it && it.id) ? it : null;
+  }
+
+  // ───────────── v7：道具栏（仅 play） ─────────────
+  // 左下角、发射器左侧，从左到右排；一行放不下就向上折行。发射器在安全矩形水平中点、底座距底 60*s。
+  var IB = { d: 0, gap: 0, per: 1, per2: 1, x0: 0, y0: 0 };
+  var DIG = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+  var DROP_LAND = 0.3;      // 爆出动画最后 0.3 秒是"落位弹一下"
+
+  function itemLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8);
+    IB.d = Math.max(76 * s, 56);
+    IB.gap = Math.max(10 * s, 6);
+    var limit = w / 2 - Math.max(100 * s, 60);         // 发射器左缘（含余量）
+    IB.per = Math.max(1, Math.floor((limit - m + IB.gap) / (IB.d + IB.gap)));
+    IB.x0 = m + IB.d / 2;
+    IB.y0 = h - m - IB.d / 2;
+    // 极小的视口上，全部道具按"发射器左侧一列"向上折行会顶到 HUD：
+    // 这时第二行起（已在发射器上方）改用整行宽度
+    IB.per2 = IB.per;
+    var n = itemDefs().length;
+    var hudBottom = m + Math.max(84 * s, 56) + Math.max(8 * s, 5) + Math.max(20 * s, 12) + IB.gap;
+    var maxRows = Math.max(1, Math.floor((h - m - hudBottom + IB.gap) / (IB.d + IB.gap)));
+    if (Math.ceil(n / IB.per) > maxRows) {
+      IB.per2 = Math.max(IB.per, Math.floor((w - m * 2 + IB.gap) / (IB.d + IB.gap)));
+    }
+    return IB;
+  }
+  function itemShown(state, item, dropId) {
+    return itemCount(state, item.id) > 0 || !!itemEffect(state, item.id) || item.id === dropId;
+  }
+  // 道具在栏里的序号（只数显示出来的）；不显示返回 -1
+  function slotIndex(state, id, dropId) {
+    var defs = itemDefs(), k = 0;
+    for (var i = 0; i < defs.length; i++) {
+      if (!itemShown(state, defs[i], dropId)) continue;
+      if (defs[i].id === id) return k;
+      k++;
+    }
+    return -1;
+  }
+  function slotX(k) {
+    var col = k < IB.per ? k : (k - IB.per) % IB.per2;
+    return IB.x0 + col * (IB.d + IB.gap);
+  }
+  function slotY(k) {
+    var row = k < IB.per ? 0 : 1 + Math.floor((k - IB.per) / IB.per2);
+    return IB.y0 - row * (IB.d + IB.gap);
+  }
+
+  function drawItemBar(ctx, state, view, t) {
+    var defs = itemDefs();
+    if (!defs.length) return;
+    var L = itemLayout(view);
+    var di = dropItem(state), dropId = di ? di.id : null;
+    var dTime = 0, dDur = 1;
+    if (di) {
+      dTime = Math.max(0, num(state.itemDrop.time, 0));
+      dDur = Math.max(0.6, num(state.itemDrop.duration, 2.2));
+    }
+    var k = 0, r = L.d / 2;
+    for (var i = 0; i < defs.length; i++) {
+      var item = defs[i];
+      if (!itemShown(state, item, dropId)) continue;
+      var x = slotX(k), y = slotY(k);
+      k++;
+      var count = itemCount(state, item.id);
+      var eff = itemEffect(state, item.id);
+      var sc = pressScale('item.' + item.id), alpha = 1;
+      if (item.id === dropId) {
+        if (dTime < dDur - DROP_LAND) {
+          // 图标还在飞：先按"还没到手"画
+          count = Math.max(0, count - 1);
+          if (count === 0 && !eff) alpha = 0.3;
+        } else {
+          sc *= 1 + 0.28 * Math.sin(PI * clamp((dTime - (dDur - DROP_LAND)) / DROP_LAND, 0, 1));
+        }
+      }
+      S(ctx);
+      ctx.globalAlpha = alpha;
+      ctx.translate(x, y);
+      ctx.scale(sc, sc);
+      // 生效中：柔和的呼吸光圈（慢速，不频闪）
+      if (eff) {
+        ctx.globalAlpha = alpha * (0.4 + 0.15 * Math.sin(t * 2.2));
+        ctx.fillStyle = item.color || '#ffd84d';
+        ctx.beginPath(); ctx.arc(0, 0, r * 1.16, 0, TAU); ctx.fill();
+        ctx.globalAlpha = alpha;
+      }
+      // 底板
+      ctx.fillStyle = 'rgba(10,50,110,0.35)';
+      ctx.beginPath(); ctx.arc(0, r * 0.08, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = eff ? '#fffbe6' : '#ffffff';
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      var lw = Math.max(3, r * 0.16);
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = eff ? 'rgba(120,130,160,0.35)' : (item.color || '#ffb347');
+      ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, 0, TAU); ctx.stroke();
+      // 生效中：环形剩余时间
+      if (eff) {
+        var fr = clamp(num(eff.left, 0) / Math.max(0.001, num(eff.total, 1)), 0, 1);
+        ctx.strokeStyle = '#ff9a3c';
+        ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, -PI / 2, -PI / 2 + TAU * fr); ctx.stroke();
+      }
+      artItem(ctx, item, 0, 0, r * 0.62, t);
+      // 数量角标（1 也显示；库存 0 只是在生效时不显示）
+      if (count > 0) {
+        var br = Math.max(r * 0.36, 10);
+        var bx = r * 0.68, by = r * 0.68;
+        ctx.fillStyle = '#ff5f6d';
+        ctx.beginPath(); ctx.arc(bx, by, br, 0, TAU); ctx.fill();
+        ctx.lineWidth = Math.max(1.5, br * 0.18);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        txt(ctx, count < 10 ? DIG[count] : String(count), bx, by + br * 0.06, br * 1.25, '#ffffff', null, 0);
+      }
+      R(ctx);
+    }
+  }
+
+  function tapItemBar(x, y, state, view) {
+    var defs = itemDefs();
+    if (!defs.length) return false;
+    var L = itemLayout(view);
+    var di = dropItem(state), dropId = di ? di.id : null;
+    var hr = L.d / 2 + L.gap / 2, k = 0;
+    for (var i = 0; i < defs.length; i++) {
+      var item = defs[i];
+      if (!itemShown(state, item, dropId)) continue;
+      var hit = inCircle(x, y, slotX(k), slotY(k), hr);
+      k++;
+      if (!hit) continue;
+      // 库存为 0（只是还在生效 / 图标还在飞）时吃掉点击但不使用
+      if (itemCount(state, item.id) > 0) {
+        press('item.' + item.id);
+        act('useItem', item.id);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  // ───────────── v7：道具爆出动画（画在庆祝层之上） ─────────────
+  function drawItemDrop(ctx, state, view, t) {
+    var item = dropItem(state);
+    if (!item) return;
+    var dr = state.itemDrop;
+    var w = view.w, h = view.h, s = view.s;
+    var time = Math.max(0, num(dr.time, 0));
+    var D = Math.max(0.6, num(dr.duration, 2.2));
+    var tFly = D * 0.5, tLand = D - DROP_LAND;
+    if (time >= tLand) return;                       // 已落位：由道具栏按钮弹一下
+    var m = Math.max(12 * s, 8);
+    var R0 = Math.max(64 * s, 40);
+    var label = tr('itemGet'), name = itemNameOf(item);
+    var ls = fitSize(ctx, label, Math.max(40 * s, 20), w - m * 2);
+    var ns = fitSize(ctx, name, Math.max(34 * s, 18), w - m * 2);
+    // 弹出位置夹在安全矩形内，保证光芒和上下两行文字都不出界
+    var halfW = Math.max(mw(ctx, label, ls), mw(ctx, name, ns)) * 0.56;
+    if (halfW < R0 * 1.3) halfW = R0 * 1.3;
+    var px = num(dr.x, view.ox + w / 2) - view.ox, py = num(dr.y, view.oy + h / 2) - view.oy;
+    var loX = m + halfW, hiX = w - m - halfW;
+    px = loX > hiX ? w / 2 : clamp(px, loX, hiX);
+    var loY = m + R0 * 1.3 + ls * 1.4, hiY = h - m - R0 * 1.3 - ns * 1.4;
+    py = loY > hiY ? h / 2 : clamp(py, loY, hiY);
+
+    var x = px, y = py, rad = R0, ta = 0, ga = 1;
+    if (time < tFly) {
+      rad = R0 * easeOutBack(time / 0.35) * (1 + 0.04 * Math.sin(time * 6));
+      ta = clamp(time / 0.15, 0, 1) * clamp((tFly - time) / 0.2, 0, 1);
+      ga = clamp((tFly - time) / 0.25, 0, 1);
+    } else {
+      // 沿弧线飞向道具栏里它的位置
+      itemLayout(view);
+      var k = slotIndex(state, item.id, item.id);
+      var tx = slotX(Math.max(0, k)), ty = slotY(Math.max(0, k));
+      var u = clamp((time - tFly) / Math.max(0.05, tLand - tFly), 0, 1);
+      var e = u * u * (3 - 2 * u);
+      var mx = (px + tx) / 2, my = Math.max(m + R0, Math.min(py, ty) - Math.max(140 * s, 70));
+      var q = 1 - e;
+      x = q * q * px + 2 * q * e * mx + e * e * tx;
+      y = q * q * py + 2 * q * e * my + e * e * ty;
+      rad = R0 + (IB.d * 0.31 - R0) * e;
+      ga = 0;
+    }
+    if (rad < 1) return;
+
+    S(ctx);
+    // 光晕 + 缓慢旋转的光芒（只在弹出阶段）
+    if (ga > 0) {
+      ctx.globalAlpha = ga * 0.5;
+      ctx.fillStyle = '#fff3a8';
+      ctx.beginPath(); ctx.arc(x, y, rad * 1.25, 0, TAU); ctx.fill();
+      S(ctx);
+      ctx.translate(x, y);
+      ctx.rotate(time * 0.9);
+      ctx.globalAlpha = ga * 0.4;
+      ctx.fillStyle = item.color || '#ffd84d';
+      for (var i = 0; i < 10; i++) {
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(rad * 1.3, -rad * 0.16);
+        ctx.lineTo(rad * 1.3, rad * 0.16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.rotate(TAU / 10);
+      }
+      R(ctx);
+    }
+    // 白色底盘 + 图标
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x, y, rad * 0.86, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(2, rad * 0.1);
+    ctx.strokeStyle = item.color || '#ffb347';
+    ctx.stroke();
+    artItem(ctx, item, x, y, rad * 0.6, t);
+    if (ta > 0) {
+      ctx.globalAlpha = ta;
+      txt(ctx, label, px, py - R0 * 1.3 - ls * 0.7, ls, '#ffe066', '#b3421f', 0.24);
+      if (name) txt(ctx, name, px, py + R0 * 1.3 + ns * 0.7, ns, '#ffffff', '#0b4f8a', 0.26);
+    }
+    R(ctx);
+  }
+
+  // ───────────── v7：设置面板（任何 scene，最上层） ─────────────
+  var SL = { x: 0, y: 0, w: 0, h: 0, p: 0, closeX: 0, closeY: 0, closeR: 0, titleY: 0, titleS: 0, labelY: 0, labelS: 0,
+    dx0: 0, dy: 0, dw: 0, dh: 0, dgap: 0, n: 0, hintY: 0, hintS: 0, rowY: 0, rowH: 0, sndX: 0, sndW: 0 };
+  var SP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 设置面板里的语言按钮
+  var DEF_ORDER = ['easy', 'normal', 'hard'];
+  var DIFF_COLORS = ['#5fcf80', '#4db8ff', '#ff9a3c'];
+  var DIFF_DARK = ['#2f9e55', '#1f7fc4', '#d9741a'];
+  var settingsT = -100, lastSettings = false;
+
+  function diffOrder() {
+    var D = (Game.CONFIG || {}).DIFFICULTY;
+    return (D && D.order && D.order.length) ? D.order : DEF_ORDER;
+  }
+  function curDiff(state) {
+    var o = diffOrder(), d = state.difficulty;
+    if (typeof d === 'string' && o.indexOf(d) >= 0) return d;
+    var D = (Game.CONFIG || {}).DIFFICULTY;
+    if (D && typeof D.default === 'string' && o.indexOf(D.default) >= 0) return D.default;
+    return o[Math.min(1, o.length - 1)];
+  }
+
+  function settingsLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var pm = Math.max(12 * s, 8), p = Math.max(18 * s, 10), g = Math.max(12 * s, 8);
+    var cw = Math.min(w - pm * 2, Math.max(640 * s, 304));
+    var hdrH = Math.max(64 * s, 56), labelH = Math.max(30 * s, 18), bh = Math.max(150 * s, 84);
+    var hintH = Math.max(30 * s, 18) * 1.3, rowH = Math.max(72 * s, 56);
+    var avail = h - pm * 2;
+    var fixed = p + hdrH + g + g * 0.7 + hintH + g + rowH + p;
+    var withLabel = fixed + bh + labelH + g * 0.5 <= avail;       // 矮屏省略"难度"小标题
+    var extra = withLabel ? labelH + g * 0.5 : 0;
+    if (fixed + extra + bh > avail) bh = Math.max(64, avail - fixed - extra);
+    var total = fixed + extra + bh;
+    var x = (w - cw) / 2, y = Math.max(pm, (h - total) / 2);
+    SL.x = x; SL.y = y; SL.w = cw; SL.h = total; SL.p = p;
+    var yy = y + p;
+    SL.closeR = Math.max(30 * s, 28);
+    SL.closeX = x + cw - p * 0.6 - SL.closeR;
+    SL.closeY = yy + hdrH / 2;
+    SL.titleY = yy + hdrH / 2;
+    SL.titleS = Math.max(44 * s, 22);
+    yy += hdrH + g;
+    SL.labelS = withLabel ? labelH * 0.82 : 0;
+    if (withLabel) { SL.labelY = yy + labelH / 2; yy += labelH + g * 0.5; }
+    var n = diffOrder().length;
+    SL.n = n; SL.dgap = g;
+    SL.dw = (cw - p * 2 - (n - 1) * g) / n;
+    SL.dx0 = x + p; SL.dy = yy; SL.dh = bh;
+    yy += bh + g * 0.7;
+    SL.hintY = yy + hintH / 2;
+    SL.hintS = hintH / 1.3 * 0.86;
+    yy += hintH + g;
+    SL.rowY = yy; SL.rowH = rowH;
+    // 底部一行：声音开关 + 语言按钮，整体居中
+    SL.sndW = rowH * 2.15;
+    pillRect(SP, 0, yy, rowH);
+    var rg = Math.max(16 * s, 8);
+    var rowW = SL.sndW + (SP.ok ? rg + SP.w : 0);
+    if (rowW > cw - p * 2) { rg = Math.max(4, rg - (rowW - (cw - p * 2))); rowW = SL.sndW + rg + SP.w; }
+    SL.sndX = x + (cw - rowW) / 2;
+    SP.x = SL.sndX + SL.sndW + rg;
+    return SL;
+  }
+
+  function drawSettings(ctx, state, view, t) {
+    var s = view.s;
+    var L = settingsLayout(view);
+    var order = diffOrder(), cur = curDiff(state);
+    var i;
+
+    S(ctx);
+    ctx.globalAlpha = clamp((t - settingsT) / 0.2, 0, 1);
+    ctx.fillStyle = 'rgba(6,30,70,0.62)';
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
+    R(ctx);
+
+    var e = easeOutBack((t - settingsT) / 0.3);
+    if (e < 0.02) return;
+    var ccx = L.x + L.w / 2, ccy = L.y + L.h / 2;
+    S(ctx);
+    ctx.translate(ccx, ccy);
+    ctx.scale(e, e);
+    ctx.translate(-ccx, -ccy);
+
+    // 卡片
+    ctx.fillStyle = '#fffaf0';
+    rr(ctx, L.x, L.y, L.w, L.h, Math.max(34 * s, 18));
+    ctx.fill();
+    ctx.lineWidth = Math.max(5, 11 * s);
+    ctx.strokeStyle = '#9b8cff';
+    ctx.stroke();
+    ctx.lineWidth = Math.max(2, 4 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    // 标题（左右给关闭按钮让位）
+    var title = tr('settings');
+    var tS = fitSize(ctx, title, L.titleS, L.w - (L.closeR * 2 + L.p * 1.2) * 2);
+    txt(ctx, title, ccx, L.titleY, tS, '#6a5acd', '#ffffff', 0.3);
+
+    // "难度"小标题
+    if (L.labelS > 0) {
+      var lab = tr('difficulty');
+      txt(ctx, lab, ccx, L.labelY, fitSize(ctx, lab, L.labelS, L.w - L.p * 2), '#8a7fb8', null, 0);
+    }
+
+    // 难度三选一：i+1 颗星表示难度，当前项高亮
+    var baseF = Math.max(30 * s, 15);
+    for (i = 0; i < order.length; i++) {
+      var id = order[i], sel = id === cur;
+      var bx = L.dx0 + i * (L.dw + L.dgap);
+      var bcx = bx + L.dw / 2, bcy = L.dy + L.dh / 2;
+      var bs = pressScale('diff.' + id) * (sel ? 1 : 0.94);
+      S(ctx);
+      ctx.translate(bcx, bcy);
+      ctx.scale(bs, bs);
+      ctx.translate(-bcx, -bcy);
+      var brad = Math.max(22 * s, 12);
+      if (sel) {
+        ctx.fillStyle = DIFF_DARK[i % 3];
+        rr(ctx, bx, L.dy + L.dh * 0.05, L.dw, L.dh, brad);
+        ctx.fill();
+      }
+      ctx.fillStyle = sel ? DIFF_COLORS[i % 3] : '#e3ecf5';
+      rr(ctx, bx, L.dy, L.dw, L.dh, brad);
+      ctx.fill();
+      ctx.lineWidth = sel ? Math.max(3, 6 * s) : Math.max(2, 3 * s);
+      ctx.strokeStyle = sel ? '#ffffff' : '#c3d3e3';
+      ctx.stroke();
+      var cnt = i + 1;
+      var sr = Math.min(L.dh * 0.17, (L.dw * 0.84) / (cnt * 2.3));
+      var sx0 = bcx - (cnt - 1) * sr * 1.15;
+      for (var j = 0; j < cnt; j++) {
+        artStar(ctx, sx0 + j * sr * 2.3, L.dy + L.dh * 0.36, sr, 0, sel ? 1 : 0.5);
+      }
+      var dT = tr('diff.' + id) || id;
+      var dS = fitSize(ctx, dT, baseF, L.dw - Math.max(10 * s, 8));
+      if (sel) txt(ctx, dT, bcx, L.dy + L.dh * 0.76, dS, '#ffffff', DIFF_DARK[i % 3], 0.26);
+      else txt(ctx, dT, bcx, L.dy + L.dh * 0.76, dS, '#7f97b0', null, 0);
+      R(ctx);
+    }
+
+    // 当前难度的说明
+    var hint = tr('diffHint.' + cur);
+    if (hint) txt(ctx, hint, ccx, L.hintY, fitSize(ctx, hint, L.hintS, L.w - L.p * 2, 9), '#6b5b3a', null, 0);
+
+    // 声音开关：喇叭 + 拨动开关
+    var muted = !!state.muted;
+    var rh = L.rowH, sc2 = pressScale('setSound');
+    S(ctx);
+    ctx.translate(L.sndX + L.sndW / 2, L.rowY + rh / 2);
+    ctx.scale(sc2, sc2);
+    ctx.translate(-L.sndW / 2, -rh / 2);
+    ctx.fillStyle = muted ? '#6f8296' : '#2f9e55';
+    rr(ctx, 0, rh * 0.07, L.sndW, rh, rh / 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    rr(ctx, 0, 0, L.sndW, rh, rh / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, rh * 0.07);
+    ctx.strokeStyle = muted ? '#9fb3c8' : '#5fcf80';
+    ctx.stroke();
+    ctx.fillStyle = muted ? '#9fb3c8' : '#5fcf80';
+    ctx.beginPath(); ctx.arc(rh * 0.5, rh * 0.5, rh * 0.36, 0, TAU); ctx.fill();
+    S(ctx);
+    ctx.translate(rh * 0.5, rh * 0.5);
+    iconSpeaker(ctx, rh * 0.36, muted);
+    R(ctx);
+    var tw = rh * 0.86, th = rh * 0.44, tx = L.sndW - rh * 0.3 - tw, ty = rh * 0.5 - th / 2;
+    ctx.fillStyle = muted ? '#c9d4df' : '#5fcf80';
+    rr(ctx, tx, ty, tw, th, th / 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(muted ? tx + th / 2 : tx + tw - th / 2, rh * 0.5, th * 0.4, 0, TAU); ctx.fill();
+    R(ctx);
+
+    // 语言
+    drawLangPill(ctx, SP, 'setLang');
+
+    // 关闭
+    beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('setClose'));
+    iconCross(ctx, L.closeR);
+    R(ctx);
+
+    R(ctx);
+  }
+
+  function tapSettings(x, y, state, view) {
+    var L = settingsLayout(view);
+    if (inCircle(x, y, L.closeX, L.closeY, L.closeR * 1.2)) {
+      press('setClose');
+      play('page');
+      act('closeSettings');
+      return true;
+    }
+    var order = diffOrder();
+    if (y >= L.dy && y <= L.dy + L.dh) {
+      for (var i = 0; i < order.length; i++) {
+        var bx = L.dx0 + i * (L.dw + L.dgap);
+        if (x >= bx && x <= bx + L.dw) {
+          press('diff.' + order[i]);
+          act('setDifficulty', order[i]);      // tap 音效和语音由 main 播
+          return true;
+        }
+      }
+    }
+    if (x >= L.sndX && x <= L.sndX + L.sndW && y >= L.rowY && y <= L.rowY + L.rowH) {
+      press('setSound');
+      play('tap');
+      act('toggleMute');
+      return true;
+    }
+    if (inPill(SP, x, y, 2)) { tapLang('setLang'); return true; }
+    // 卡片以外的遮罩 → 关闭；卡片内空白只吃掉点击
+    if (x < L.x || x > L.x + L.w || y < L.y || y > L.y + L.h) {
+      play('page');
+      act('closeSettings');
+    }
+    return true;
   }
 
   // ───────────── 图鉴 ─────────────
@@ -1974,6 +2527,9 @@
       if (lastLang !== null && cardIdx >= 0 && state.scene === 'album') speakIntro(fishTypes()[cardIdx]);
       lastLang = lang;
     }
+    var so = !!state.settingsOpen;
+    if (so && !lastSettings) settingsT = t;
+    lastSettings = so;
     if (state.scene !== lastScene) {
       if (state.scene === 'album') { scrollY = 0; cardIdx = -1; }
       lastScene = state.scene;
@@ -1990,7 +2546,9 @@
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
 
       if (state.celebration) drawCelebration(ctx, state, v, t);
+      if (state.itemDrop) drawItemDrop(ctx, state, v, t);
       if (state.restReminder) drawRest(ctx, state, v, t);
+      if (state.settingsOpen) drawSettings(ctx, state, v, t);
     } catch (e) {
       /* 绝不向外抛 */
     }
@@ -2008,6 +2566,7 @@
       if (!v) return false;
       x = num(x, -1) - v.ox; y = num(y, -1) - v.oy;   // 换到安全矩形的局部坐标，与绘制用同一套布局
       syncLang();
+      if (state.settingsOpen) return tapSettings(x, y, state, v);   // 设置面板在最上层，吃掉所有点击
       if (state.restReminder) return tapRest(x, y, v);
       if (state.scene === 'title') return tapTitle(x, y, v);
       if (state.scene === 'album') return tapAlbum(x, y, state, v);
@@ -2021,7 +2580,7 @@
   function handleDrag(dy, state, view) {
     try {
       if (!state) return false;
-      if (state.restReminder) return true;
+      if (state.settingsOpen || state.restReminder) return true;
       if (state.scene !== 'album') return false;
       if (cardIdx >= 0) return true;                 // 卡片显示期间不滚动图鉴
       var v = getView(view);

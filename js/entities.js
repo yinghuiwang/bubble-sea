@@ -57,6 +57,29 @@
     try { a.onCatch(type, x, y); } catch (err) { warnOnce('actions.onCatch', err); }
   }
 
+  /* ───────────── 难度与道具（v7）：每次用到都现取，切换后立即生效 ───────────── */
+
+  var DEFAULT_DIFF = { id: 'normal', speed: 1, hit: 1, bubble: 1, bigBubbles: 0 };
+
+  function diff() {
+    try {
+      if (typeof Game.difficulty === 'function') return Game.difficulty() || DEFAULT_DIFF;
+    } catch (err) { warnOnce('difficulty', err); }
+    return DEFAULT_DIFF;
+  }
+
+  /** 持续型道具 id 正在生效时返回它的定义（取不到定义时返回空对象），否则返回 null。 */
+  function fx(id) {
+    var st = Game.state;
+    if (!st || !st.effects || !st.effects[id]) return null;
+    try {
+      if (typeof Game.itemById === 'function') return Game.itemById(id) || {};
+    } catch (err) { warnOnce('itemById', err); }
+    return {};
+  }
+
+  function hitScale() { return num(cfg().HIT_SCALE, 1.35) * num(diff().hit, 1); }
+
   /* ───────────── 布局（全部按 view 实时计算） ───────────── */
 
   var ZERO_SAFE = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -107,13 +130,14 @@
   /* ───────────── 鱼 ───────────── */
 
   /** 按 weight 加权随机。big=false 只在普通鱼里选，big=true 只在大家伙里选（尽量避开 avoidId）。 */
-  function pickType(big, avoidId) {
+  function pickType(big, avoidId, rareOnly) {
     var all = cfg().FISH_TYPES;
     if (!all || !all.length) return null;
     var types = [], i;
     for (i = 0; i < all.length; i++) {
       if (!all[i] || !!all[i].big !== !!big) continue;
       if (big && !(num(all[i].weight, 1) > 0)) continue;
+      if (rareOnly && !all[i].rare) continue;
       types.push(all[i]);
     }
     if (big && types.length > 1 && avoidId !== undefined && avoidId !== null) {
@@ -133,8 +157,9 @@
     return types[types.length - 1];
   }
 
-  function spawnFish(world, view, onScreen) {
-    var type = pickType(false);
+  /** opts（小鱼饵用）：{ type, dir, lag } —— 指定种类、从哪一侧游入、离屏幕边缘多远排队。 */
+  function spawnFish(world, view, onScreen, opts) {
+    var type = (opts && opts.type) || pickType(false);
     if (!type) return null;
     var motion = type.motion;
     var f = {
@@ -149,6 +174,7 @@
       rise: 0,          // float 从底部进入时尚未升完的距离（px）
       trail: 0,
       hop: HOP_TIME,    // < HOP_TIME 时正在（或即将）开心地跳一下
+      boost: 0,         // 非 0：被小鱼饵引来，进屏之前加速游
       x: 0, y: 0, r: 0,
       // caught 状态用
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
@@ -171,7 +197,12 @@
     }
 
     var r = (f.r = fishRadius(f, view));
-    if (onScreen) {
+    if (opts) {
+      // 小鱼饵：从指定的一侧排着队快快游进来
+      if (opts.dir) f.dir = opts.dir;
+      f.x = f.dir > 0 ? -r * 2 - num(opts.lag, 0) : view.w + r * 2 + num(opts.lag, 0);
+      f.boost = 1;
+    } else if (onScreen) {
       f.x = rand(0.12, 0.88) * view.w;
     } else if (motion === 'float' && Math.random() < 0.5) {
       // 从底部慢慢浮上来
@@ -206,7 +237,12 @@
       return f.y > -f.bubbleR * 1.5 - f.r;
     }
 
-    var speed = num(f.type.speed, 60) * s * f.sk;
+    var speed = num(f.type.speed, 60) * s * f.sk * world.spd;
+    if (f.boost) {
+      // 被小鱼饵引来的：还在屏幕外时快快游进来，进屏后恢复正常速度
+      if (f.x > f.r && f.x < view.w - f.r) f.boost = 0;
+      else speed = Math.max(speed * 3, 260 * s * world.freezeK);
+    }
     f.x += f.dir * speed * dt;
     if (f.rise > 0) f.rise = Math.max(0, f.rise - Math.max(speed * 1.6, 70 * s) * dt);
 
@@ -268,7 +304,7 @@
       type: type,
       big: true,
       state: 'swim',
-      need: Math.max(1, Math.round(num(type.bubbles, 3))),
+      need: clamp(Math.round(num(type.bubbles, 3) + num(diff().bigBubbles, 0)), 2, 9),   // 出场时按当前难度确定
       merged: 0,
       bR: 0, bV: 0, bT: 0,     // 身上泡泡的实际半径 / 弹簧速度 / 目标半径
       mergeT: 99,              // 距上次融合过了多久（进度图标弹跳用）
@@ -345,7 +381,7 @@
     }
 
     // 泡泡越大游得越慢（但不停）；身体还在屏幕外时快一些，别让孩子干等
-    var speed = num(f.type.speed, 40) * s * (1 - 0.45 * f.merged / f.need);
+    var speed = num(f.type.speed, 40) * s * (1 - 0.45 * f.merged / f.need) * world.spd;
     var out = Math.max(sl + margin - f.x, f.x - (w - sr - margin), 0) / (2 * f.r);
     speed *= 1 + 2.5 * clamp(out, 0, 1);
     f.x += f.dir * speed * dt;
@@ -362,7 +398,8 @@
   function mergeInto(world, b, f, view) {
     var s = view.s;
     if (f.merged === 0) { f.bR = Math.max(b.r * 0.6, f.r * 0.2); f.bV = 0; }
-    f.merged = Math.min(f.need, f.merged + 1);
+    var giant = fx('giant');   // 超级泡泡：一次算 mergeCount 个（不超过 need）
+    f.merged = Math.min(f.need, f.merged + (giant ? Math.max(1, Math.round(num(giant.mergeCount, 2))) : 1));
     f.bT = bigTarget(f);
     f.bV += f.r * 1.8;            // "咕咚"长大一圈
     f.mergeT = 0;
@@ -430,7 +467,7 @@
       });
     }
     // 星星分批出发，像一串流星
-    var n = clamp(Math.round(num(f.type.stars, 10)), 1, 24);
+    var n = clamp(Math.round(num(f.type.stars, 10)) * (fx('double') ? 2 : 1), 1, 24);
     for (i = 0; i < n; i++) {
       a = rand(0, TAU);
       var sx = f.x + Math.cos(a) * f.r * rand(0.1, 0.7), sy = f.y + Math.sin(a) * f.r * rand(0.1, 0.7);
@@ -563,14 +600,20 @@
   /* ───────────── 泡泡 ───────────── */
 
   function flyRadius(view) { return 15 * view.s; }
-  function fullRadius(view) { return num(cfg().BUBBLE_RADIUS, 70) * view.s; }
+  function fullRadius(view) {
+    var giant = fx('giant');
+    return num(cfg().BUBBLE_RADIUS, 70) * view.s * num(diff().bubble, 1) * (giant ? Math.max(1, num(giant.bubbleScale, 2)) : 1);
+  }
 
-  /** 与泡泡圆相交的、最近的一只自由的鱼（含大家伙；谁的中心近就算谁的）。 */
-  function findHit(world, b, bigOnly) {
-    var hs = num(cfg().HIT_SCALE, 1.35), best = null, bestD = Infinity;
+  /**
+   * 与泡泡圆相交的、最近的一只自由的鱼（含大家伙；谁的中心近就算谁的）。
+   * bigOnly：只看大家伙；only：只看这一只（磁铁 / 泡泡雨锁定的目标，飞行途中不被别的鱼截走）。
+   */
+  function findHit(world, b, bigOnly, only) {
+    var hs = hitScale(), best = null, bestD = Infinity;
     for (var i = 0; i < world.fishes.length; i++) {
       var f = world.fishes[i];
-      if (f.state !== 'swim' || (bigOnly && !f.big)) continue;
+      if (f.state !== 'swim' || (bigOnly && !f.big) || (only && f !== only)) continue;
       var dx = f.x - b.x, dy = f.y - b.y, d = Math.sqrt(dx * dx + dy * dy);
       if (d <= b.r + f.r * hs && d < bestD) { best = f; bestD = d; }
     }
@@ -585,7 +628,7 @@
     f.ox = b.x - f.x;     // 泡泡从原位置平滑套到鱼身上
     f.oy = b.y - f.y;
     if (world.hintFish === f) world.hintFish = null;
-    burstStars(world, f.x, f.y, f.type.stars, view);
+    burstStars(world, f.x, f.y, num(f.type.stars, 1) * (fx('double') ? 2 : 1), view);   // 双倍星星：星星特效也更多
     burstSparkles(world, f.x, f.y, 10, view, 260);
     notifyCatch(f.type, f.x, f.y);
   }
@@ -606,6 +649,15 @@
     var f;
     if (b.state === 'fly') {
       b.r = flyRadius(view);
+      if (b.target) {
+        // 磁铁 / 泡泡雨：持续追踪锁定的生物；它被别人包走了就飞向最后的位置
+        if (b.target.state === 'swim') {
+          b.tx = clamp(b.target.x, 0, view.w);
+          b.ty = clamp(b.target.y, 0, view.h);
+        } else {
+          b.target = null;
+        }
+      }
       var dx = b.tx - b.x, dy = b.ty - b.y;
       var dist = Math.sqrt(dx * dx + dy * dy);
       var step = Math.max(num(cfg().BUBBLE_SPEED, 900) * view.s, b.minSpeed || 0) * dt;
@@ -619,7 +671,7 @@
         for (var i = 0; i < n; i++) {
           b.x += sx; b.y += sy;
           // 瞄着大家伙点的泡泡，飞行途中不会被路过的小鱼截走（到达后仍按"最近的目标"判定）
-          if (findHit(world, b, b.aimBig)) { b.state = 'grow'; b.time = 0; break; }
+          if (findHit(world, b, b.aimBig, b.target)) { b.state = 'grow'; b.time = 0; break; }
         }
       }
       if (b.state === 'fly') return true;
@@ -643,6 +695,119 @@
     if (f) { hit(world, b, f, view); return false; }
     if (b.time >= HOLD_TIME) { popBubble(world, b, view); return false; }
     return true;
+  }
+
+  /* ───────────── 道具（v7） ───────────── */
+
+  function onScreenX(f, view) { return f.x > 0 && f.x < view.w; }
+
+  /** 磁铁：离 (x,y) 最近的、还没被包住的生物（优先已经在屏幕里的）。 */
+  function nearestFish(world, x, y, view) {
+    var best = null, bestD = Infinity, off = null, offD = Infinity;
+    for (var i = 0; i < world.fishes.length; i++) {
+      var f = world.fishes[i];
+      if (f.state !== 'swim') continue;
+      var d = (f.x - x) * (f.x - x) + (f.y - y) * (f.y - y);
+      if (onScreenX(f, view) && f.y > 0 && f.y < view.h) { if (d < bestD) { best = f; bestD = d; } }
+      else if (d < offD) { off = f; offD = d; }
+    }
+    return best || off;
+  }
+
+  /** 所有道具使用时：发射器处一圈对应颜色的光环和闪光。 */
+  function useFx(world, item, view) {
+    var s = view.s, L = world.launcher, color = (item && item.color) || '#ffffff';
+    for (var i = 0; i < 3; i++) {
+      addParticle(world, {
+        kind: 'ring', x: L.x, y: L.y, r0: 30 * s, r1: (130 + i * 70) * s,
+        lw: Math.max(3, (10 - i * 2.5) * s), color: i === 1 ? '#ffffff' : color,
+        age: -i * 0.12, life: 0.7
+      });
+    }
+    for (i = 0; i < 16; i++) {
+      var a = -Math.PI * (i + 0.5) / 16, v = rand(220, 420) * s;
+      addParticle(world, {
+        kind: 'sparkle', x: L.x, y: L.y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 120 * s,
+        r: rand(7, 13) * s, color: i % 3 === 0 ? '#ffffff' : color,
+        age: 0, life: rand(0.5, 0.9)
+      });
+    }
+    L.recoil = 1;
+  }
+
+  /** 泡泡雨的一滴：先找还没被别的雨滴盯上的小型生物，再找大家伙，都没有就落向随机位置。 */
+  function dropRain(world, view) {
+    var s = view.s, i, f, pool = [], target = null;
+    for (i = 0; i < world.fishes.length; i++) {
+      f = world.fishes[i];
+      if (f.state === 'swim' && !f.big && !f.rainMark && f.rise <= 0 && onScreenX(f, view)) pool.push(f);
+    }
+    if (pool.length) {
+      target = pick(pool);
+      target.rainMark = true;
+    } else {
+      for (i = 0; i < world.fishes.length; i++) {
+        f = world.fishes[i];
+        if (f.state === 'swim' && f.big && onScreenX(f, view)) { target = f; break; }
+      }
+    }
+    var tx, ty;
+    if (target) { tx = target.x; ty = target.y; }
+    else {
+      var top = bandTop(view, 30 * s), bot = bandBottom(view, 30 * s);
+      tx = rand(0.1, 0.9) * view.w;
+      ty = bot > top ? rand(top, bot) : view.h * 0.45;
+    }
+    var bx = clamp(tx + rand(-50, 50) * s, 0, view.w), by = -24 * s;
+    var far = Math.sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by));
+    world.bubbles.push({
+      state: 'fly', rain: true, aimBig: false, target: target,
+      x: bx, y: by, tx: tx, ty: ty,
+      minSpeed: far / 0.55,
+      r: flyRadius(view), time: 0
+    });
+  }
+
+  function updateRain(world, dt, view) {
+    var q = world.rain, w = 0;
+    for (var i = 0; i < q.length; i++) {
+      q[i] -= dt;
+      if (q[i] <= 0) dropRain(world, view);
+      else q[w++] = q[i];
+    }
+    q.length = w;
+  }
+
+  /** 小鱼饵：两侧交替游进 count 只小型生物（可暂时超过 MAX_FISH），其中至少 rare 只稀有。 */
+  function useBait(world, item, view) {
+    var n = clamp(Math.round(num(item.count, 8)), 0, 20);
+    var rare = clamp(Math.round(num(item.rare, 1)), 0, n);
+    var lag = [0, 0];
+    for (var i = 0; i < n; i++) {
+      var type = i < rare ? pickType(false, null, true) : null;   // 没有稀有种类时退回普通加权
+      var side = i % 2;
+      var f = spawnFish(world, view, false, { type: type || pickType(false), dir: side ? -1 : 1, lag: lag[side] });
+      if (f) lag[side] += f.r * 1.6 + rand(10, 50) * view.s;
+    }
+  }
+
+  /** 磁铁生效时发射器上的吸力光效：几圈向内收缩的光环。 */
+  function drawMagnetGlow(ctx, world, view, t, item) {
+    var L = world.launcher, s = view.s;
+    ctx.save();
+    try {
+      ctx.strokeStyle = item.color || '#ff6b6b';
+      for (var i = 0; i < 3; i++) {
+        var u = ((t * 0.9 + i / 3) % 1 + 1) % 1;          // 0→1：由外向内
+        ctx.globalAlpha = 0.5 * Math.sin(u * Math.PI);
+        ctx.lineWidth = Math.max(2, 5 * s);
+        ctx.beginPath();
+        ctx.arc(L.x, L.y, (110 - 70 * u) * s, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+      }
+    } catch (err) { warnOnce('drawMagnetGlow', err); }
+    ctx.restore();
   }
 
   /* ───────────── 新手引导 ───────────── */
@@ -932,7 +1097,11 @@
         bigTimer: null,     // 距下一只大家伙出场的秒数（只在 play 场景里走）
         lastBigId: null,
         timers: [],         // 延迟的小烟花
-        shake: 0
+        shake: 0,
+        rain: [],           // 泡泡雨：每一滴还要等多少秒
+        freezeK: 1,         // 冰雪花的速度倍率（平滑过渡）
+        snowA: 0,           // 飘雪层的不透明度（平滑过渡）
+        spd: 1              // 本帧所有生物的速度倍率 = 难度 × freezeK
       };
     },
 
@@ -944,6 +1113,17 @@
       handleResize(world, view);
       placeLauncher(world, view);
       world.launcher.recoil = Math.max(0, world.launcher.recoil - dt * 4);
+
+      // 速度倍率：难度立即生效；冰雪花平滑地慢下来 / 恢复
+      var frozen = fx('freeze');
+      var fzTarget = frozen ? clamp(num(frozen.speedMul, 0.25), 0.05, 1) : 1;
+      world.freezeK += (fzTarget - world.freezeK) * Math.min(1, dt * 3);
+      if (Math.abs(fzTarget - world.freezeK) < 0.003) world.freezeK = fzTarget;
+      world.snowA += ((frozen ? 1 : 0) - world.snowA) * Math.min(1, dt * 2.5);
+      if (Math.abs((frozen ? 1 : 0) - world.snowA) < 0.01) world.snowA = frozen ? 1 : 0;
+      world.spd = Math.max(0, num(diff().speed, 1)) * world.freezeK;
+
+      updateRain(world, dt, view);
 
       // 鱼
       var fs = world.fishes;
@@ -957,6 +1137,7 @@
       var bs = world.bubbles;
       for (i = 0, w = 0; i < bs.length; i++) {
         if (updateBubble(world, bs[i], dt, view)) bs[w++] = bs[i];
+        else if (bs[i].rain && bs[i].target) bs[i].target.rainMark = false;   // 这一滴没包住它：放回候选
       }
       bs.length = w;
 
@@ -989,12 +1170,17 @@
       world.idle = 0;
       world.hintDelay = HINT_AGAIN;
 
-      if (world.bubbles.length >= MAX_ACTIVE_BUBBLES) return false;
+      var active = 0, i;
+      for (i = 0; i < world.bubbles.length; i++) if (!world.bubbles[i].rain) active++;   // 泡泡雨不占名额
+      if (active >= MAX_ACTIVE_BUBBLES) return false;
 
       placeLauncher(world, view);
       var L = world.launcher, s = view.s;
       tx = clamp(tx, 0, view.w);
       ty = clamp(ty, 0, view.h);
+      // 小磁铁：点哪里都自动瞄准离点击处最近的生物；没有生物就照常飞向点击处
+      var target = fx('magnet') ? nearestFish(world, tx, ty, view) : null;
+      if (target) { tx = clamp(target.x, 0, view.w); ty = clamp(target.y, 0, view.h); }
       var angle = Math.atan2(ty - L.y, tx - L.x);
       // 贝壳只朝上半圈转；点在它下方时泡泡仍然飞到手指处
       if (angle > -0.15) angle = (tx >= L.x) ? -0.15 : -Math.PI + 0.15;
@@ -1005,8 +1191,8 @@
       var mouth = 46 * s;
       var bx = L.x + Math.cos(angle) * mouth, by = L.y + Math.sin(angle) * mouth;
       var far = Math.sqrt((tx - bx) * (tx - bx) + (ty - by) * (ty - by));
-      var aimBig = false, hs = num(cfg().HIT_SCALE, 1.35);
-      for (var i = 0; i < world.fishes.length; i++) {
+      var aimBig = false, hs = hitScale();
+      for (i = 0; i < world.fishes.length; i++) {
         var bf = world.fishes[i];
         if (!bf.big || bf.state !== 'swim') continue;
         if ((tx - bf.x) * (tx - bf.x) + (ty - bf.y) * (ty - bf.y) <= bf.r * hs * bf.r * hs) { aimBig = true; break; }
@@ -1014,6 +1200,7 @@
       world.bubbles.push({
         state: 'fly',
         aimBig: aimBig,
+        target: target,
         x: bx,
         y: by,
         tx: tx, ty: ty,
@@ -1021,6 +1208,27 @@
         r: flyRadius(view),
         time: 0
       });
+      return true;
+    },
+
+    /**
+     * 使用道具（由 Game.actions.useItem 调用）。立即型在这里生效：
+     *   rain：count 个泡泡约 1.5 秒内从上方依次落下，逐个对准屏幕内的生物，走正常捕获流程；
+     *   bait：立即从两侧游进 count 只小型生物。
+     * 持续型（giant / freeze / magnet / double）由 update / shoot / draw 读 Game.state.effects 生效。
+     * 所有道具都在发射器处放一圈使用特效。
+     */
+    useItem: function (world, item, view) {
+      if (!world || !item || !validView(view)) return false;
+      placeLauncher(world, view);
+      useFx(world, item, view);
+      if (item.id === 'rain') {
+        var n = clamp(Math.round(num(item.count, 12)), 0, 40);
+        for (var i = 0; i < n; i++) world.rain.push(0.15 + (n > 1 ? i / (n - 1) : 0) * 1.35);
+      } else if (item.id === 'bait') {
+        useBait(world, item, view);
+      }
+      world.idle = 0;
       return true;
     },
 
@@ -1053,9 +1261,13 @@
       // 发射器（标题页不画，避免被开始按钮压住）
       if (Game.state && Game.state.scene === 'title') {
         // 不画
-      } else if (!art('drawLauncher', ctx, L.x, L.y, L.angle, t, L.recoil)) {
-        fbCircle(ctx, L.x, L.y, 44 * view.s * (1 - 0.12 * L.recoil), '#ffb6c9', '#ffffff', 1);
-        fbCircle(ctx, L.x + Math.cos(L.angle) * 34 * view.s, L.y + Math.sin(L.angle) * 34 * view.s, 14 * view.s, '#ffffff', null, 0.9);
+      } else {
+        var magnet = fx('magnet');
+        if (magnet) drawMagnetGlow(ctx, world, view, t, magnet);
+        if (!art('drawLauncher', ctx, L.x, L.y, L.angle, t, L.recoil)) {
+          fbCircle(ctx, L.x, L.y, 44 * view.s * (1 - 0.12 * L.recoil), '#ffb6c9', '#ffffff', 1);
+          fbCircle(ctx, L.x + Math.cos(L.angle) * 34 * view.s, L.y + Math.sin(L.angle) * 34 * view.s, 14 * view.s, '#ffffff', null, 0.9);
+        }
       }
 
       // 泡泡
@@ -1080,6 +1292,9 @@
 
       // 粒子
       for (i = 0; i < world.particles.length; i++) paintParticle(ctx, world.particles[i], t);
+
+      // 冰雪花：盖一层很淡的飘雪（美术未就绪时跳过）
+      if (world.snowA > 0.01) art('drawSnow', ctx, view.w, view.h, t, world.snowA);
 
       // 大家伙的进度图标
       for (i = 0; i < world.fishes.length; i++) {

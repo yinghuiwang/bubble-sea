@@ -3072,6 +3072,455 @@
     ctx.restore();
   }
 
+  /* ───────────── v7：道具图标 / 齿轮 / 飘雪层 ───────────── */
+
+  // 以下图标都在"单位坐标"里画：1 = 外接半径 r，全部内容落在半径 1 以内
+
+  function rrect(g, x, y, w, h, rad) {
+    g.beginPath();
+    g.moveTo(x + rad, y);
+    g.lineTo(x + w - rad, y);
+    g.quadraticCurveTo(x + w, y, x + w, y + rad);
+    g.lineTo(x + w, y + h - rad);
+    g.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    g.lineTo(x + rad, y + h);
+    g.quadraticCurveTo(x, y + h, x, y + h - rad);
+    g.lineTo(x, y + rad);
+    g.quadraticCurveTo(x, y, x + rad, y);
+    g.closePath();
+  }
+
+  function iconStar(g, x, y, r, rot) {
+    g.save();
+    g.translate(x, y);
+    g.rotate(rot);
+    g.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var a = -PI / 2 + i * PI / 5;
+      var rad = (i % 2 === 0) ? r * 0.84 : r * 0.44;
+      if (i === 0) g.moveTo(cos(a) * rad, sin(a) * rad);
+      else g.lineTo(cos(a) * rad, sin(a) * rad);
+    }
+    g.closePath();
+    g.lineJoin = 'round';
+    g.lineWidth = r * 0.16 + LW * 2;
+    g.strokeStyle = '#d97f00';
+    g.stroke();
+    g.fillStyle = '#ffd93d';
+    g.fill();
+    g.lineWidth = r * 0.16;
+    g.strokeStyle = '#ffd93d';
+    g.stroke();
+    ell(g, -r * 0.2, -r * 0.24, r * 0.17, r * 0.09, -0.6);
+    g.fillStyle = 'rgba(255,255,255,0.75)';
+    g.fill();
+    g.restore();
+  }
+
+  function iconSparkle(g, x, y, r, fill, line) {
+    sparklePath(g, x, y, r);
+    g.lineJoin = 'round';
+    fillStroke(g, fill, line, LW * 0.7);
+  }
+
+  // 超级泡泡：一个带星光的大泡泡
+  function iconGiant(g, t) {
+    var p = 1 + sin(t * 2) * 0.025;
+    g.save();
+    g.scale(p, 2 - p);
+    circ(g, -0.04, 0.06, 0.8);
+    fillStroke(g, '#c4ecff', '#2f8fd6');
+    circ(g, -0.04, 0.06, 0.62);
+    g.fillStyle = '#e4f7ff';
+    g.fill();
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(-0.04, 0.06, 0.6, PI * 1.1, PI * 1.4);
+    strokeOnly(g, '#ffffff', 0.13);
+    circ(g, 0.2, -0.5, 0.06);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.beginPath();
+    g.arc(-0.04, 0.06, 0.6, PI * 0.15, PI * 0.4);
+    strokeOnly(g, '#8fd3ff', 0.08);
+    g.restore();
+    var tw = 0.5 + 0.5 * sin(t * 2.4);
+    iconSparkle(g, 0.02, 0.1, 0.3 + 0.04 * tw, '#ffe35a', '#d98a00');
+    iconSparkle(g, 0.68, -0.66, 0.2 + 0.05 * (1 - tw), '#ffe35a', '#d98a00');
+    iconSparkle(g, -0.74, 0.62, 0.13 + 0.03 * tw, '#ffffff', '#2f8fd6');
+  }
+
+  // 冰雪花：六角雪花
+  function iconFreeze(g, t) {
+    var i;
+    g.save();
+    g.rotate(sin(t * 0.8) * 0.14);
+    g.beginPath();
+    for (i = 0; i < 6; i++) {
+      var a = i * PI / 3 - PI / 2;
+      var ca = cos(a);
+      var sa = sin(a);
+      g.moveTo(0, 0);
+      g.lineTo(ca * 0.8, sa * 0.8);
+      // 两根小分叉
+      g.moveTo(ca * 0.5, sa * 0.5);
+      g.lineTo(ca * 0.5 + cos(a + 0.85) * 0.26, sa * 0.5 + sin(a + 0.85) * 0.26);
+      g.moveTo(ca * 0.5, sa * 0.5);
+      g.lineTo(ca * 0.5 + cos(a - 0.85) * 0.26, sa * 0.5 + sin(a - 0.85) * 0.26);
+    }
+    tube(g, 0.15, '#dff6ff', '#2f8fd6');
+    circ(g, 0, 0, 0.17);
+    fillStroke(g, '#ffffff', '#2f8fd6');
+    g.restore();
+    var tw = 0.5 + 0.5 * sin(t * 2.2);
+    iconSparkle(g, 0.62, -0.62, 0.13 + 0.05 * tw, '#ffffff', '#2f8fd6');
+  }
+
+  function magnetPath(g, y0) {
+    g.beginPath();
+    g.moveTo(-0.4, y0);
+    g.lineTo(-0.4, 0.12);
+    g.arc(0, 0.12, 0.4, PI, 0, true);
+    g.lineTo(0.4, y0);
+  }
+
+  // 小磁铁：红色 U 形磁铁，两极之间一道小闪电
+  function iconMagnet(g, t) {
+    g.save();
+    g.rotate(-0.3 + sin(t * 2) * 0.05);
+    g.translate(0, 0.1);
+    g.lineCap = 'butt';
+    g.lineJoin = 'round';
+    // 描边（比磁铁本体两端各长出一个描边宽度）
+    magnetPath(g, -0.72 - LW);
+    strokeOnly(g, '#9c2233', 0.34 + LW * 2);
+    // 红色本体
+    magnetPath(g, -0.72);
+    strokeOnly(g, '#ff5a5f', 0.34);
+    // 银白色两极
+    g.beginPath();
+    g.moveTo(-0.4, -0.72); g.lineTo(-0.4, -0.46);
+    g.moveTo(0.4, -0.72); g.lineTo(0.4, -0.46);
+    strokeOnly(g, '#f3f7ff', 0.34);
+    g.beginPath();
+    g.moveTo(-0.57, -0.46); g.lineTo(-0.23, -0.46);
+    g.moveTo(0.23, -0.46); g.lineTo(0.57, -0.46);
+    strokeOnly(g, '#9c2233', LW);
+    // 高光
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(0, 0.12, 0.47, PI * 0.62, PI * 0.9);
+    strokeOnly(g, 'rgba(255,255,255,0.55)', 0.07);
+    // 小闪电
+    var p = 1 + sin(t * 3) * 0.06;
+    g.translate(0, -0.34);
+    g.scale(p, p);
+    g.beginPath();
+    g.moveTo(0.06, -0.3);
+    g.lineTo(-0.14, 0.03);
+    g.lineTo(-0.01, 0.03);
+    g.lineTo(-0.07, 0.3);
+    g.lineTo(0.14, -0.05);
+    g.lineTo(0.01, -0.05);
+    g.closePath();
+    fillStroke(g, '#ffe35a', '#d98a00', LW * 0.8);
+    g.restore();
+  }
+
+  // 双倍星星：两颗叠在一起的星星
+  function iconDouble(g, t) {
+    var w = sin(t * 2) * 0.05;
+    iconStar(g, -0.26, -0.24, 0.66, -0.25 - w);
+    iconStar(g, 0.22, 0.2, 0.76, 0.12 + w);
+    var tw = 0.5 + 0.5 * sin(t * 2.6);
+    iconSparkle(g, 0.7, -0.62, 0.13 + 0.05 * tw, '#ffffff', '#d97f00');
+  }
+
+  // 泡泡雨：小云朵下落几颗泡泡
+  function iconRain(g, t) {
+    var i;
+    // 泡泡（循环下落，两端淡入淡出，不闪）
+    for (i = 0; i < 3; i++) {
+      var ph = ((t * 0.4 + i * 0.37) % 1 + 1) % 1;
+      var bx = -0.46 + i * 0.46;
+      var by = 0.12 + ph * 0.62;
+      var fade = clamp(sin(ph * PI) * 3, 0, 1);
+      g.save();
+      g.globalAlpha *= fade;
+      circ(g, bx, by, 0.155);
+      fillStroke(g, '#c4ecff', '#2f8fd6', LW * 0.85);
+      circ(g, bx - 0.05, by - 0.05, 0.045);
+      g.fillStyle = '#ffffff';
+      g.fill();
+      g.restore();
+    }
+    // 云朵（先整体描边再整体填色，轮廓连成一体）
+    g.save();
+    g.translate(0, sin(t * 1.6) * 0.03);
+    var pass;
+    for (pass = 0; pass < 2; pass++) {
+      g.beginPath();
+      g.moveTo(-0.12, -0.42); g.arc(-0.42, -0.42, 0.3, 0, TAU);
+      g.moveTo(0.4, -0.56); g.arc(0.02, -0.56, 0.38, 0, TAU);
+      g.moveTo(0.74, -0.4); g.arc(0.46, -0.4, 0.28, 0, TAU);
+      g.moveTo(0.62, -0.26); g.ellipse(0, -0.26, 0.62, 0.17, 0, 0, TAU);
+      if (pass === 0) {
+        g.lineJoin = 'round';
+        strokeOnly(g, '#4a7fd0', LW * 2);
+      } else {
+        g.fillStyle = '#ffffff';
+        g.fill();
+      }
+    }
+    // 云朵的小脸
+    g.fillStyle = INK;
+    circ(g, -0.16, -0.44, 0.055); g.fill();
+    circ(g, 0.2, -0.44, 0.055); g.fill();
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(0.02, -0.4, 0.1, PI * 0.2, PI * 0.8);
+    strokeOnly(g, INK, LW * 0.7);
+    ell(g, -0.32, -0.33, 0.08, 0.05);
+    g.fillStyle = CHEEK;
+    g.fill();
+    ell(g, 0.36, -0.33, 0.08, 0.05);
+    g.fill();
+    g.restore();
+  }
+
+  // 小鱼饵：一罐彩色小饼干，标签上有条小鱼
+  function iconBait(g, t) {
+    var i;
+    g.save();
+    g.rotate(sin(t * 2) * 0.05);
+    // 罐身
+    rrect(g, -0.54, -0.36, 1.08, 1.2, 0.24);
+    fillStroke(g, '#fff6e0', '#b0621a');
+    // 罐里的彩色小饼干
+    var bx = [-0.3, 0.02, 0.32, -0.16, 0.2];
+    var by = [-0.14, -0.2, -0.12, 0.6, 0.62];
+    for (i = 0; i < 5; i++) {
+      circ(g, bx[i], by[i], 0.115);
+      g.fillStyle = RAINBOW[(i * 2 + 1) % 6];
+      g.fill();
+    }
+    // 标签 + 小鱼
+    rrect(g, -0.42, 0.02, 0.84, 0.42, 0.1);
+    fillStroke(g, '#ffffff', '#b0621a', LW * 0.7);
+    g.beginPath();
+    g.moveTo(-0.1, 0.23);
+    g.lineTo(-0.28, 0.11);
+    g.lineTo(-0.28, 0.35);
+    g.closePath();
+    g.fillStyle = '#ff7a2f';
+    g.fill();
+    ell(g, 0.06, 0.23, 0.21, 0.13);
+    g.fill();
+    circ(g, 0.15, 0.2, 0.035);
+    g.fillStyle = INK;
+    g.fill();
+    // 高光
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(-0.42, -0.14);
+    g.lineTo(-0.42, 0.56);
+    strokeOnly(g, 'rgba(255,255,255,0.8)', 0.06);
+    // 盖子
+    rrect(g, -0.64, -0.66, 1.28, 0.34, 0.13);
+    fillStroke(g, '#ff9f43', '#b0621a');
+    ell(g, -0.3, -0.56, 0.2, 0.045);
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.fill();
+    g.restore();
+    // 蹦出来的一粒小饼干
+    var hop = Math.abs(sin(t * 2.2));
+    circ(g, 0.62, -0.72 - hop * 0.1, 0.1);
+    fillStroke(g, RAINBOW[3], '#2f8a3a', LW * 0.7);
+  }
+
+  // 未知道具：礼物盒
+  function iconGift(g, t) {
+    g.save();
+    g.rotate(sin(t * 2) * 0.05);
+    rrect(g, -0.6, -0.14, 1.2, 0.9, 0.14);
+    fillStroke(g, '#ff7eb6', '#a8406e');
+    g.fillStyle = '#ffd93d';
+    g.fillRect(-0.12, -0.14, 0.24, 0.9);
+    // 蝴蝶结
+    circ(g, -0.24, -0.62, 0.2);
+    fillStroke(g, '#ffd93d', '#d98a00');
+    circ(g, 0.24, -0.62, 0.2);
+    fillStroke(g, '#ffd93d', '#d98a00');
+    // 盒盖
+    rrect(g, -0.7, -0.46, 1.4, 0.36, 0.12);
+    fillStroke(g, '#ff9ec4', '#a8406e');
+    g.fillStyle = '#ffd93d';
+    g.fillRect(-0.12, -0.46, 0.24, 0.36);
+    rrect(g, -0.6, -0.14, 1.2, 0.9, 0.14);
+    strokeOnly(g, '#a8406e');
+    rrect(g, -0.7, -0.46, 1.4, 0.36, 0.12);
+    strokeOnly(g, '#a8406e');
+    circ(g, 0, -0.54, 0.11);
+    fillStroke(g, '#ffe77a', '#d98a00');
+    g.restore();
+  }
+
+  var ITEM_ICONS = {
+    giant: iconGiant,
+    freeze: iconFreeze,
+    magnet: iconMagnet,
+    double: iconDouble,
+    rain: iconRain,
+    bait: iconBait
+  };
+
+  // 各图标实测的最大外伸（含描边和待机动画）不同，这里统一收进外接半径 r 以内
+  var ITEM_ICON_FIT = { giant: 0.85, freeze: 0.95, double: 0.89, rain: 0.95, bait: 0.85 };
+
+  function drawItemIcon(ctx, itemId, x, y, r, t, opts) {
+    if (!ctx) return;
+    r = num(r, 0);
+    if (!(r > 0.5)) return;
+    if (r > 4000) r = 4000;
+    var alpha = clamp(num(opts ? opts.alpha : 1, 1), 0, 1);
+    if (alpha <= 0) return;
+    // 容错：传进来的是道具定义对象时取它的 id
+    if (itemId && typeof itemId === 'object') itemId = itemId.id;
+    var fn = (typeof itemId === 'string' && Object.prototype.hasOwnProperty.call(ITEM_ICONS, itemId))
+      ? ITEM_ICONS[itemId] : iconGift;
+    var savedLW = LW;
+    ctx.save();
+    try {
+      if (alpha < 1) ctx.globalAlpha *= alpha;
+      ctx.translate(num(x, 0), num(y, 0));
+      if (fn !== iconGift && ITEM_ICON_FIT[itemId]) r *= ITEM_ICON_FIT[itemId];
+      ctx.scale(r, r);
+      // 描边：小图标不糊成一团，大图标不显得太细
+      LW = clamp(r * 0.075, 1.5, 2 + r * 0.035) / r;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      fn(ctx, num(t, 0));
+    } catch (e) { /* ignore */ }
+    LW = savedLW;
+    ctx.restore();
+  }
+
+  function drawGear(ctx, x, y, r, color) {
+    if (!ctx) return;
+    r = num(r, 0);
+    if (!(r > 0.5)) return;
+    ctx.save();
+    try {
+      ctx.translate(num(x, 0), num(y, 0));
+      var c = (typeof color === 'string' && color) ? color : '#ffffff';
+      var TEETH = 8;
+      var r1 = r * 0.66;
+      var r2 = r * 0.9;
+      var step = TAU / TEETH;
+      ctx.beginPath();
+      for (var i = 0; i < TEETH; i++) {
+        var a = i * step - PI / 2;
+        if (i === 0) ctx.moveTo(cos(a - 0.24) * r1, sin(a - 0.24) * r1);
+        else ctx.lineTo(cos(a - 0.24) * r1, sin(a - 0.24) * r1);
+        ctx.lineTo(cos(a - 0.15) * r2, sin(a - 0.15) * r2);
+        ctx.lineTo(cos(a + 0.15) * r2, sin(a + 0.15) * r2);
+        ctx.lineTo(cos(a + 0.24) * r1, sin(a + 0.24) * r1);
+        ctx.arc(0, 0, r1, a + 0.24, a + step - 0.24);
+      }
+      ctx.closePath();
+      // 中间的圆孔（反向绕，evenodd 挖空，不用合成模式，不会擦掉底下的按钮）
+      ctx.moveTo(r * 0.3, 0);
+      ctx.arc(0, 0, r * 0.3, 0, TAU, true);
+      ctx.closePath();
+      ctx.fillStyle = c;
+      ctx.fill('evenodd');
+      // 同色圆头描边把齿角磨圆
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = r * 0.1;
+      ctx.strokeStyle = c;
+      ctx.stroke();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  var snowFlakes = null; // 固定种子生成一次：[fx, fy, 速度, 大小, 相位, 摆幅] × N
+
+  function buildSnow() {
+    var rnd = makeRand(31337);
+    var list = [];
+    for (var i = 0; i < 44; i++) {
+      list.push({
+        fx: rnd(), fy: rnd(),
+        sp: 22 + rnd() * 30,
+        r: 2 + rnd() * 3.2,
+        ph: rnd() * TAU,
+        wob: 10 + rnd() * 22,
+        crystal: i < 9
+      });
+    }
+    return list;
+  }
+
+  function drawSnow(ctx, w, h, t, alpha) {
+    if (!ctx) return;
+    var v = Game.view || {};
+    w = num(w, num(v.w, 0));
+    h = num(h, num(v.h, 0));
+    t = num(t, 0);
+    alpha = clamp(num(alpha, 1), 0, 1);
+    if (!(w > 1) || !(h > 1) || alpha <= 0) return;
+    ctx.save();
+    try {
+      var s = Math.min(w, h) / 720;
+      if (!snowFlakes) snowFlakes = buildSnow();
+      var i, f, x, y, span, trav;
+
+      // 很淡的冷色调
+      ctx.globalAlpha *= alpha;
+      ctx.fillStyle = 'rgba(190,235,255,0.10)';
+      ctx.fillRect(0, 0, w, h);
+
+      span = h + 60 * s;
+      // 小雪点：合成一条路径，一次填充
+      ctx.beginPath();
+      for (i = 0; i < snowFlakes.length; i++) {
+        f = snowFlakes[i];
+        if (f.crystal) continue;
+        trav = (f.fy * span + t * f.sp * s) % span;
+        y = trav - 30 * s;
+        x = f.fx * w + sin(t * 0.7 + f.ph) * f.wob * s;
+        ctx.moveTo(x + f.r * s, y);
+        ctx.arc(x, y, f.r * s, 0, TAU);
+      }
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fill();
+
+      // 几片大一点的六角冰晶：合成一条路径，一次描边
+      ctx.beginPath();
+      for (i = 0; i < snowFlakes.length; i++) {
+        f = snowFlakes[i];
+        if (!f.crystal) continue;
+        trav = (f.fy * span + t * f.sp * 0.7 * s) % span;
+        y = trav - 30 * s;
+        x = f.fx * w + sin(t * 0.5 + f.ph) * f.wob * 1.5 * s;
+        var rr = f.r * 2.6 * s;
+        var rot = t * 0.4 + f.ph;
+        for (var k = 0; k < 3; k++) {
+          var a = rot + k * PI / 3;
+          var dx = cos(a) * rr;
+          var dy = sin(a) * rr;
+          ctx.moveTo(x - dx, y - dy);
+          ctx.lineTo(x + dx, y + dy);
+        }
+      }
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1, 2.2 * s);
+      ctx.strokeStyle = 'rgba(235,250,255,0.85)';
+      ctx.stroke();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   /* ───────────── 导出 ───────────── */
 
   Game.Art = {
@@ -3080,6 +3529,9 @@
     drawBubble: drawBubble,
     drawLauncher: drawLauncher,
     drawStar: drawStar,
-    drawSparkle: drawSparkle
+    drawSparkle: drawSparkle,
+    drawItemIcon: drawItemIcon,
+    drawGear: drawGear,
+    drawSnow: drawSnow
   };
 })();

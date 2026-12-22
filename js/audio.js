@@ -246,7 +246,126 @@
     return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
   }
 
+  /*
+   * 六种道具各自的使用音效：fn(t, k) → 时长(秒)。
+   * 紧接着会有一句 say('item.'+id) 把音效总线压低，所以每个音都把"辨识度"放在开头 0.2 秒。
+   */
+  var ITEM_USE = {
+    // 超级泡泡：厚实的"啵"+ 鼓起来的低"嗡"
+    giant: function (t, k) {
+      tone(sfxBus, 'sine', 170, 430, t, 0.13, 0.3 * k, 0.01);
+      tone(sfxBus, 'sine', 98, 131, t + 0.09, 0.6, 0.24 * k, 0.12);
+      tone(sfxBus, 'triangle', 196, 262, t + 0.09, 0.55, 0.09 * k, 0.14);
+      return 0.72;
+    },
+
+    // 冰雪花：玻璃般的高音叮咚 + 一点冷冽的"嘶"
+    freeze: function (t, k) {
+      var pings = [[2093.0, 0], [1567.98, 0.08], [2637.02, 0.16], [2093.0, 0.27]];
+      for (var i = 0; i < pings.length; i++) {
+        var f = pings[i][0], st = t + pings[i][1];
+        tone(sfxBus, 'sine', f, 0, st, 0.32, 0.085 * k, 0.003);
+        tone(sfxBus, 'sine', f * 1.5, 0, st, 0.1, 0.018 * k, 0.003); // 高五度泛音：冰晶感
+      }
+      noise(sfxBus, t, 0.3, 0.035 * k, 6500, 5000, 1.2, 0.04);
+      return 0.62;
+    },
+
+    // 小磁铁：两个略微失谐的音一起上滑 → "嗡嗡"拍音，末尾"叮"地吸住
+    magnet: function (t, k) {
+      tone(sfxBus, 'triangle', 110, 330, t, 0.5, 0.15 * k, 0.05);
+      tone(sfxBus, 'triangle', 116, 342, t, 0.5, 0.13 * k, 0.05);
+      tone(sfxBus, 'sine', 220, 660, t, 0.5, 0.05 * k, 0.05);
+      tone(sfxBus, 'sine', N.A5, 0, t + 0.48, 0.2, 0.1 * k, 0.005);
+      return 0.7;
+    },
+
+    // 双倍星星：闪亮的"叮-叮"，每一下都是两个音
+    double: function (t, k) {
+      var hits = [[N.C6, N.E6, 0], [N.E6, N.G6, 0.14]];
+      for (var i = 0; i < hits.length; i++) {
+        var st = t + hits[i][2];
+        tone(sfxBus, 'sine', hits[i][0], 0, st, 0.4, 0.13 * k, 0.004);
+        tone(sfxBus, 'sine', hits[i][1], 0, st, 0.4, 0.11 * k, 0.004);
+        tone(sfxBus, 'sine', hits[i][1] * 2, 0, st, 0.12, 0.025 * k, 0.004);
+      }
+      return 0.56;
+    },
+
+    // 泡泡雨：一串从高到低落下来的小"啵"（约 1.2 秒）
+    rain: function (t, k) {
+      var drops = [1760.0, N.G6, N.E6, N.D6, N.C6, N.A5, N.G5, N.E5, N.D5, N.C5];
+      var step = 0.115;
+      for (var i = 0; i < drops.length; i++) {
+        // 轻微错落，不像机关枪
+        var st = t + i * step + (i % 3 === 1 ? 0.02 : 0);
+        tone(sfxBus, 'sine', drops[i] * 0.7, drops[i], st, 0.075, 0.13 * k, 0.006);
+      }
+      return drops.length * step + 0.1;
+    },
+
+    // 小鱼饵：三声俏皮的"咕噜"+ 撒料的沙沙 + 一个上翘的尾音
+    bait: function (t, k) {
+      var gulps = [[230, 460], [270, 540], [210, 420]];
+      for (var i = 0; i < gulps.length; i++) {
+        tone(sfxBus, 'sine', gulps[i][0], gulps[i][1], t + i * 0.09, 0.075, 0.24 * k, 0.008);
+      }
+      for (var j = 0; j < 4; j++) {
+        noise(sfxBus, t + 0.3 + j * 0.055, 0.04, 0.05 * k, 3200 + j * 300, 0, 1.5, 0.004);
+      }
+      tone(sfxBus, 'triangle', 392, 660, t + 0.5, 0.13, 0.14 * k, 0.01);
+      return 0.66;
+    }
+  };
+
+  // 未知道具 / 没给 id：通用的魔法音（上滑 + 三颗小闪光）
+  function itemUseGeneric(t, k) {
+    tone(sfxBus, 'sine', 440, 990, t, 0.18, 0.2 * k, 0.01);
+    var sp = [N.C6, N.E6, N.G6];
+    for (var i = 0; i < sp.length; i++) {
+      tone(sfxBus, 'sine', sp[i], 0, t + 0.14 + i * 0.07, 0.25, 0.08 * k, 0.004);
+    }
+    return 0.55;
+  }
+
   var SFX = {
+    // 道具爆出：清脆的"叮铃"上行，三个音 + 一点铃铛颤音。
+    // 故意只用很少的声部、音量也轻：它常和 bigCatch / rare 同时响，不能糊成一片
+    itemDrop: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.G5, 0, t, 0.16, 0.13 * k, 0.004);
+        tone(sfxBus, 'sine', N.D6, 0, t + 0.09, 0.2, 0.13 * k, 0.004);
+        // 最后一个音：两个差 7Hz 的正弦 → 铃铛般的轻微颤动
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.18, 0.42, 0.1 * k, 0.004);
+        tone(sfxBus, 'sine', N.G6 + 7, 0, t + 0.18, 0.42, 0.07 * k, 0.004);
+        tone(sfxBus, 'sine', N.G6 * 2, 0, t + 0.18, 0.1, 0.02 * k, 0.004);
+        return 0.62;
+      }
+    },
+
+    // 使用道具：按 opts.id 选各自的音；缺省 / 未知 id 用通用魔法音
+    itemUse: {
+      gap: 0.15,
+      make: function (t, k, opts) {
+        var id = opts && typeof opts === 'object' ? opts.id : null;
+        if (typeof id === 'string' && Object.prototype.hasOwnProperty.call(ITEM_USE, id)) {
+          return ITEM_USE[id](t, k);
+        }
+        return itemUseGeneric(t, k);
+      }
+    },
+
+    // 持续型道具结束：两个轻轻往下落的音，像"拜拜"
+    effectEnd: {
+      gap: 0.1,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.E5, 0, t, 0.2, 0.12 * k, 0.02);
+        tone(sfxBus, 'sine', N.C5, 0, t + 0.13, 0.26, 0.11 * k, 0.02);
+        return 0.41;
+      }
+    },
+
     // 轻柔的界面点击：短促的小木琴一点
     tap: {
       gap: 0.04,

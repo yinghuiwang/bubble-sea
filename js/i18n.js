@@ -19,6 +19,20 @@
       bigCatch: 'Wow! A Big One!',
       rest: 'Time to rest your eyes',
       langButton: '中文',
+      settings: 'Settings',
+      difficulty: 'Difficulty',
+      'diff.easy': 'Easy',
+      'diff.normal': 'Normal',
+      'diff.hard': 'Challenge',
+      'diffHint.easy': 'Slow fish, big bubbles, more items',
+      'diffHint.normal': 'Just right for most children',
+      'diffHint.hard': 'Fast fish, small bubbles, more stars',
+      sound: 'Sound',
+      language: 'Language',
+      on: 'On',
+      off: 'Off',
+      itemGet: 'New item!',
+      close: 'OK',
       docTitle: 'Bubble Sea · Little Fisher',
       htmlLang: 'en'
     },
@@ -32,6 +46,20 @@
       bigCatch: '哇！大家伙！',
       rest: '休息一下眼睛吧',
       langButton: 'EN',
+      settings: '设置',
+      difficulty: '难度',
+      'diff.easy': '简单',
+      'diff.normal': '普通',
+      'diff.hard': '挑战',
+      'diffHint.easy': '小鱼游得慢，泡泡大，道具多',
+      'diffHint.normal': '适合大多数小朋友',
+      'diffHint.hard': '小鱼游得快，泡泡小，星星多',
+      sound: '声音',
+      language: '语言',
+      on: '开',
+      off: '关',
+      itemGet: '得到道具！',
+      close: '好的',
       docTitle: '泡泡海洋 · 小小渔夫',
       htmlLang: 'zh-CN'
     }
@@ -89,6 +117,12 @@
     intro: function (type) {
       if (!type) return '';
       return (i18n.lang === 'en' ? type.introEn : type.intro) || type.intro || type.introEn || '';
+    },
+
+    /** 道具名字（v7）。 */
+    itemName: function (item) {
+      if (!item) return '';
+      return (i18n.lang === 'en' ? item.nameEn : item.name) || item.name || item.nameEn || '';
     },
 
     isCJK: function () { return i18n.lang === 'zh'; }

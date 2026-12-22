@@ -8,6 +8,7 @@
 
   var Game = (window.Game = window.Game || {});
   var SAVE_KEY = 'bubbleSea.save';
+  var SETTINGS_KEY = 'bubbleSea.settings';
   var TAP_SLOP = 12;            // 图鉴里位移小于该值(px)才算点击（鼠标）；触屏按 max(10, 12*s)
   var GHOST_MOUSE_MS = 800;     // 触摸后这段时间内的 mouse 事件视为浏览器合成的"幽灵点击"，忽略
   var STAR_SOUND_DELAY = 0.35;  // 捕获音之后多久播"得星"音
@@ -51,8 +52,50 @@
     celebration: null,
     restReminder: false,
     muted: false,
-    lang: (Game.i18n && Game.i18n.lang) || 'en'
+    lang: (Game.i18n && Game.i18n.lang) || 'en',
+    // v7：设置、难度与道具
+    difficulty: defaultDifficulty(),
+    settingsOpen: false,
+    items: {},          // 道具库存 { [itemId]: 数量 }，随存档保存
+    effects: {},        // 正在生效的持续型道具 { [itemId]: { left, total } }，不存档
+    itemDrop: null      // 刚爆出的道具 { item, x, y, time, duration }
   });
+
+  function difficultyLevels() {
+    var D = Game.CONFIG && Game.CONFIG.DIFFICULTY;
+    return (D && D.levels) || {};
+  }
+
+  function validDifficulty(id) {
+    return typeof id === 'string' && Object.prototype.hasOwnProperty.call(difficultyLevels(), id);
+  }
+
+  function defaultDifficulty() {
+    var D = Game.CONFIG && Game.CONFIG.DIFFICULTY;
+    return (D && typeof D.default === 'string') ? D.default : 'normal';
+  }
+
+  function currentDifficulty() {
+    try {
+      if (typeof Game.difficulty === 'function') return Game.difficulty() || {};
+    } catch (e) { warnOnce('difficulty', e); }
+    return {};
+  }
+
+  function itemDefs() {
+    var list = Game.CONFIG && Game.CONFIG.ITEMS;
+    return Array.isArray(list) ? list : [];
+  }
+
+  function itemDef(id) {
+    var list = itemDefs();
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+    return null;
+  }
+
+  function maxStack() { return Math.max(1, Math.floor(cfgNum('ITEM_MAX_STACK', 9))); }
+
+  function mulOr1(v) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : 1; }
 
   /** 让页面标题和 <html lang> 跟随当前语言。 */
   function applyDocLang() {
@@ -70,6 +113,25 @@
   var soundQueue = [];            // 延迟音效 [{ name, delay }]
   var musicWanted = false;
   var albumFrom = 'play';
+  var everDropped = false;        // 存档里是否掉过道具（首掉必中用）
+  var saidItemHint = false;       // 本次打开游戏后是否已经说过 'ui.item'
+  var lastCatchAt = -99;          // 上一次捕获的游戏时间（连锁捕获时给语音 / 庆祝限流）
+  var catchBurst = 0;             // 短时间内连续捕获的次数（泡泡雨）
+
+  function loadSettings() {
+    try {
+      var raw = window.localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return;
+      var data = JSON.parse(raw);
+      if (data && typeof data === 'object' && validDifficulty(data.difficulty)) state.difficulty = data.difficulty;
+    } catch (e) { /* 损坏或不可用：用默认难度 */ }
+  }
+
+  function saveSettings() {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ difficulty: state.difficulty }));
+    } catch (e) { /* ignore */ }
+  }
 
   function loadSave() {
     try {
@@ -88,12 +150,28 @@
           if (typeof n === 'number' && isFinite(n) && n > 0) state.caught[k] = Math.floor(n);
         }
       }
+      // v7：道具库存 —— 只保留 CONFIG.ITEMS 里有的 id，取整并夹到 0~ITEM_MAX_STACK；旧存档没有 items 时为 {}
+      var it = data.items;
+      if (it && typeof it === 'object' && !Array.isArray(it)) {
+        var defs = itemDefs(), cap = maxStack();
+        for (var j = 0; j < defs.length; j++) {
+          var id = defs[j] && defs[j].id;
+          var q = Object.prototype.hasOwnProperty.call(it, id) ? it[id] : 0;
+          if (typeof q === 'number' && isFinite(q) && q >= 1) {
+            state.items[id] = Math.min(cap, Math.floor(q));
+            everDropped = true;   // 有库存说明肯定掉过
+          }
+        }
+      }
+      if (data.itemDropped === true) everDropped = true;
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
   function save() {
     try {
-      window.localStorage.setItem(SAVE_KEY, JSON.stringify({ stars: state.stars, caught: state.caught }));
+      window.localStorage.setItem(SAVE_KEY, JSON.stringify({
+        stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped
+      }));
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
   }
 
@@ -145,9 +223,55 @@
       playTime = 0;
     },
 
+    openSettings: function () {
+      if (state.settingsOpen) return;
+      state.settingsOpen = true;     // 打开期间世界暂停更新（主循环里判断）
+      resetPointers();
+      call('Audio', 'play', 'page');
+    },
+
+    closeSettings: function () {
+      if (!state.settingsOpen) return;
+      state.settingsOpen = false;
+      resetPointers();
+      call('Audio', 'play', 'page');
+    },
+
+    setDifficulty: function (id) {
+      if (!validDifficulty(id)) return;
+      state.difficulty = id;         // Entities 每次现取，立即生效
+      saveSettings();
+      call('Audio', 'play', 'tap');
+      call('Audio', 'say', 'ui.diff.' + id, { priority: 1 });
+    },
+
+    /** 使用道具：仅 play 场景且库存 > 0 时有效，返回是否使用成功。 */
+    useItem: function (id) {
+      if (state.scene !== 'play' || state.settingsOpen || state.restReminder) return false;
+      var item = itemDef(id);
+      var have = state.items[id];
+      if (!item || !(typeof have === 'number' && have >= 1)) return false;
+
+      if (have - 1 > 0) state.items[id] = have - 1;
+      else delete state.items[id];
+
+      var dur = item.duration;
+      if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
+        state.effects[id] = { left: dur, total: dur };   // 已在生效则重新计满
+      }
+      if (world) call('Entities', 'useItem', world, item, Game.view);
+      call('Audio', 'play', 'itemUse', { id: id });
+      call('Audio', 'say', 'item.' + id, { priority: 1 });
+      save();
+      return true;
+    },
+
     onCatch: function (type, x, y) {
       if (!type || type.id === undefined || type.id === null) return;
-      var gain = typeof type.stars === 'number' && isFinite(type.stars) && type.stars > 0 ? type.stars : 1;
+      var base = typeof type.stars === 'number' && isFinite(type.stars) && type.stars > 0 ? type.stars : 1;
+      var dbl = state.effects.double ? itemDef('double') : null;
+      // 得星 = ceil(stars × 难度倍率 × 双倍星星倍率)；减一个极小量防止 3×1.5×2 这类浮点误差多进一位
+      var gain = Math.max(1, Math.ceil(base * mulOr1(currentDifficulty().starMul) * (dbl ? mulOr1(dbl.starMul) : 1) - 1e-9));
       var every = cfgNum('MILESTONE_EVERY', 20);
       var before = state.stars;
       var isNew = !state.caught[type.id];
@@ -160,6 +284,11 @@
       var cur = state.celebration;
       var bigPlaying = !!cur && cur.kind === 'bigCatch';
 
+      // 连锁捕获（泡泡雨一次包住很多只）：1 秒内的第 2 只起算"连击"，语音和庆祝都限流
+      catchBurst = (t - lastCatchAt < 1) ? catchBurst + 1 : 0;
+      lastCatchAt = t;
+      var chained = catchBurst > 0;
+
       if (type.big) {
         // 大家伙：一律播 bigCatch，优先级最高（打断正在播的任何庆祝），不再另播 newFriend
         call('Audio', 'play', 'bigCatch');
@@ -170,12 +299,17 @@
       } else {
         call('Audio', 'play', type.rare ? 'rare' : 'catch');
         soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
-        call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: 0.15 });   // 语音播报：「抓到小橙鱼啦！」
+        // 语音播报：「抓到小橙鱼啦！」连击中只为新朋友播报，其余的省掉，免得一长串排队
+        if (isNew || !chained) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: 0.15 });
 
         if (isNew) {
           var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
           if (bigPlaying) {
             if (pendingFriends.length < 3) pendingFriends.push(friend);   // 不打断 bigCatch，排在它后面
+          } else if (chained && cur && cur.kind === 'newFriend' && cur.time < 1) {
+            // 连击里上一位新朋友才刚亮相：别一闪而过，排到后面缩短播放；最多排 3 位，再多的不排（图鉴里照样记上了）
+            friend.duration = 1.4;
+            if (pendingFriends.length < 3) pendingFriends.push(friend);
           } else {
             state.celebration = friend;   // 新朋友优先；同时跨过的里程碑排到它后面
           }
@@ -186,8 +320,79 @@
         }
       }
 
+      rollItemDrop(type, x, y);
       save();
     }
+  };
+
+  /** 道具掉落结算（在加星之后）。 */
+  function rollItemDrop(type, x, y) {
+    var base = 0;
+    if (type.big) base = cfgNum('ITEM_DROP_BIG', 0);
+    else if (type.rare) base = cfgNum('ITEM_DROP_RARE', 0);
+    else if (typeof type.stars === 'number' && type.stars >= cfgNum('ITEM_DROP_SPECIAL_STARS', Infinity)) base = cfgNum('ITEM_DROP_SPECIAL', 0);
+    var d = currentDifficulty().itemDrop;
+    var p = Math.min(1, base * (typeof d === 'number' && isFinite(d) && d >= 0 ? d : 1));
+    var sure = !everDropped && (type.big || type.rare);   // 从没掉过：第一只大家伙或稀有生物必掉
+    if (!sure && !(p > 0)) return;
+
+    // 候选：没存满的道具
+    var defs = itemDefs(), cap = maxStack(), pool = [], total = 0, i, wgt;
+    for (i = 0; i < defs.length; i++) {
+      if (!defs[i] || defs[i].id === undefined) continue;
+      if ((state.items[defs[i].id] || 0) >= cap) continue;
+      wgt = typeof defs[i].weight === 'number' && defs[i].weight > 0 ? defs[i].weight : 0;
+      if (wgt <= 0) continue;
+      pool.push(defs[i]);
+      total += wgt;
+    }
+    if (!pool.length) return;                 // 全满（或没有道具定义）则不掉
+    if (!sure && !(Math.random() < p)) return;
+
+    var roll = Math.random() * total, item = pool[pool.length - 1];
+    for (i = 0; i < pool.length; i++) {
+      roll -= pool[i].weight;
+      if (roll <= 0) { item = pool[i]; break; }
+    }
+    state.items[item.id] = Math.min(cap, (state.items[item.id] || 0) + 1);
+    state.itemDrop = {
+      item: item,
+      x: typeof x === 'number' && isFinite(x) ? x : Game.view.w / 2,
+      y: typeof y === 'number' && isFinite(y) ? y : Game.view.h / 2,
+      time: 0, duration: cfgNum('ITEM_DROP_ANIM', 2.2)
+    };
+    everDropped = true;
+    call('Audio', 'play', 'itemDrop');
+    if (!saidItemHint) {
+      saidItemHint = true;
+      call('Audio', 'say', 'ui.item', { priority: 0, delay: 2.2 });   // 优先级低：被庆祝语音挤掉也没关系
+    }
+  }
+
+  /** 调试 / 自动化测试用的小入口，不参与正式逻辑。 */
+  var debug = (Game.debug = Game.debug || {});
+  debug.giveItem = function (id, n) {
+    if (!itemDef(id)) return 0;
+    var add = typeof n === 'number' && isFinite(n) ? Math.floor(n) : 1;
+    var v = Math.max(0, Math.min(maxStack(), (state.items[id] || 0) + add));
+    if (v > 0) state.items[id] = v; else delete state.items[id];
+    save();
+    return v;
+  };
+  debug.giveAll = function (n) {
+    var defs = itemDefs();
+    for (var i = 0; i < defs.length; i++) debug.giveItem(defs[i].id, n === undefined ? 1 : n);
+    return state.items;
+  };
+  debug.startEffect = function (id, seconds) {
+    var item = itemDef(id);
+    if (!item || !(item.duration > 0)) return false;
+    var dur = seconds > 0 ? seconds : item.duration;
+    state.effects[id] = { left: dur, total: dur };
+    return true;
+  };
+  debug.clearEffects = function () {
+    for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
   };
 
   /** 每帧推进与画面无关的状态：庆祝计时、延迟音效、休息提醒。 */
@@ -216,6 +421,26 @@
         else soundQueue[w++] = q;
       }
       soundQueue.length = w;
+    }
+
+    // 持续型道具倒计时：只在 play 场景、未显示休息提醒时走（设置面板打开 / 切后台时整个 tickState 都不走）
+    if (state.scene === 'play' && !state.restReminder) {
+      for (var id in state.effects) {
+        if (!Object.prototype.hasOwnProperty.call(state.effects, id)) continue;
+        var ef = state.effects[id];
+        if (ef && typeof ef.left === 'number') ef.left -= dt;
+        if (!ef || !(ef.left > 0)) {
+          delete state.effects[id];
+          call('Audio', 'play', 'effectEnd');
+        }
+      }
+    }
+
+    // 道具爆出动画
+    var drop = state.itemDrop;
+    if (drop) {
+      drop.time += dt;
+      if (!(drop.time < drop.duration)) state.itemDrop = null;
     }
 
     if (state.scene === 'play' && !state.restReminder) {
@@ -333,6 +558,12 @@
 
   function tap(x, y) {
     var view = Game.view;
+    if (state.settingsOpen) {
+      // 设置面板打开：点击全部交给 UI（静音、语言、难度都在面板里），绝不发射泡泡
+      if (has('UI', 'handleTap')) call('UI', 'handleTap', x, y, state, view);
+      else Game.actions.closeSettings();
+      return;
+    }
     if (has('UI', 'handleTap')) {
       if (call('UI', 'handleTap', x, y, state, view) === true) return;
     } else {
@@ -354,7 +585,7 @@
 
   function pointerDown(id, x, y, isMouse) {
     call('Audio', 'unlock');   // 必须在用户手势回调里同步调用
-    var deferred = state.scene === 'album';   // 图鉴里要区分拖动与点击，点击放到抬起时判定
+    var deferred = state.scene === 'album' && !state.settingsOpen;   // 图鉴里要区分拖动与点击，点击放到抬起时判定
     pointers[id] = { x0: x, y0: y, lastY: y, moved: 0, deferred: deferred, slop: tapSlop(isMouse) };
     if (!deferred) tap(x, y);
   }
@@ -532,8 +763,11 @@
       else if (++safeTick >= 60) { safeTick = 0; readSafeArea(); }   // 约每秒补读一次安全区（廉价）
       var view = Game.view, w = view.w, h = view.h;
 
-      tickState(dt);
-      if (world) call('Entities', 'update', world, dt, t, view);
+      // 设置面板打开时世界暂停：不推进状态、不更新实体，只照常绘制（背景动画继续）
+      if (!state.settingsOpen) {
+        tickState(dt);
+        if (world) call('Entities', 'update', world, dt, t, view);
+      }
 
       // 每帧复位，防止某个模块出错后泄漏 transform / alpha
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -621,6 +855,7 @@
   /* ───────────── 启动 ───────────── */
 
   function init() {
+    loadSettings();
     loadSave();
     var m = call('Audio', 'isMuted');
     state.muted = m === true;
