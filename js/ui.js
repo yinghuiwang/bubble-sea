@@ -69,19 +69,32 @@
     return 1 + c3 * k * k * k + c1 * k * k;
   }
 
+  // 把传入的 view 换算成"安全矩形"内的局部视图（v6 安全区）：
+  //   w/h   安全矩形的宽高，所有按钮、文字、面板都按它布局
+  //   ox/oy 安全矩形左上角在画布上的位置（draw 里 translate 过去；handleTap 里从坐标中减掉）
+  //   fx/fy/fw/fh 整个画布在局部坐标系里的矩形，遮罩和庆祝特效用它铺满
+  //   s     仍是整屏的缩放系数，不随安全区变化
+  // 安全区全为 0（电脑）时 ox=oy=0、w/h 即画布尺寸，布局与没有安全区时完全相同。
+  var SV = { w: 0, h: 0, s: 1, ox: 0, oy: 0, fx: 0, fy: 0, fw: 0, fh: 0 };
+  function inset(v) { return (typeof v === 'number' && isFinite(v) && v > 0) ? v : 0; }
   function getView(view) {
     var v = view || Game.view;
     if (!v) return null;
     var w = num(v.w, 0), h = num(v.h, 0);
     if (w <= 0 || h <= 0) return null;
-    if (!(num(v.s, 0) > 0)) {
-      // 不改传入对象；用一个内部兜底
-      FALLBACK_VIEW.w = w; FALLBACK_VIEW.h = h; FALLBACK_VIEW.s = Math.min(w, h) / 720;
-      return FALLBACK_VIEW;
+    var sf = v.safe, st = 0, sr = 0, sb = 0, sl = 0;
+    if (sf && typeof sf === 'object') {
+      st = inset(sf.top); sr = inset(sf.right); sb = inset(sf.bottom); sl = inset(sf.left);
+      // 不合理的安全区（把可用空间挤没了）按 0 处理
+      if (w - sl - sr < w * 0.4 || h - st - sb < h * 0.4) { st = sr = sb = sl = 0; }
     }
-    return v;
+    SV.s = num(v.s, 0) > 0 ? v.s : Math.min(w, h) / 720;
+    SV.w = w - sl - sr;
+    SV.h = h - st - sb;
+    SV.ox = sl; SV.oy = st;
+    SV.fx = -sl; SV.fy = -st; SV.fw = w; SV.fh = h;
+    return SV;
   }
-  var FALLBACK_VIEW = { w: 0, h: 0, s: 1 };
 
   function fishTypes() {
     var c = Game.CONFIG;
@@ -603,7 +616,7 @@
 
     // 淡遮罩
     ctx.fillStyle = 'rgba(8,60,120,0.2)';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
 
     // 装饰小鱼（画在标题和按钮后面）
     var types = fishTypes();
@@ -612,17 +625,17 @@
         var type = types[DECO_FISH[i] % types.length];
         var fr = Math.max(14, num(type.size, 40) * s * 0.8);
         var dir = (i % 2 === 0) ? 1 : -1;
-        var span = w + fr * 6;
+        var span = view.fw + fr * 6;
         var p = frac(t * (0.035 + 0.012 * i) + i * 0.37);
-        var fx = (dir > 0 ? p : 1 - p) * span - fr * 3;
-        var fy = h * DECO_LANES[i] + Math.sin(t * 1.3 + i * 1.7) * 12 * s;
+        var fx = view.fx + (dir > 0 ? p : 1 - p) * span - fr * 3;
+        var fy = view.fy + view.fh * DECO_LANES[i] + Math.sin(t * 1.3 + i * 1.7) * 12 * s;
         artFish(ctx, type, fx, fy, fr, dir, t + i, OPT_NORMAL);
       }
     }
     // 几个装饰泡泡
     for (i = 0; i < 4; i++) {
       var bp = frac(t * (0.05 + i * 0.013) + i * 0.29);
-      artBubble(ctx, w * (0.12 + 0.25 * i) + Math.sin(t + i * 2) * 10 * s, h * (1.05 - bp * 1.1), (14 + i * 5) * s, t);
+      artBubble(ctx, view.fx + view.fw * (0.12 + 0.25 * i) + Math.sin(t + i * 2) * 10 * s, view.fy + view.fh * (1.05 - bp * 1.1), (14 + i * 5) * s, t);
     }
 
     // 标题：逐字（字母）彩色起伏，字距按实际字宽排，超宽等比缩小
@@ -867,7 +880,7 @@
 
     // 遮罩
     ctx.fillStyle = 'rgba(6,30,70,0.62)';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
 
     // 面板
     var rad = Math.max(28 * s, 16);
@@ -1268,7 +1281,7 @@
     S(ctx);
     ctx.globalAlpha = clamp((t - cardOpenT) / 0.2, 0, 1);
     ctx.fillStyle = 'rgba(6,30,70,0.6)';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
     R(ctx);
 
     // 文字排版（先算，鱼图区域取剩余空间）
@@ -1500,10 +1513,10 @@
     // 1) 压暗背景，让庆祝更突出
     ctx.globalAlpha = out * fadeIn * 0.42;
     ctx.fillStyle = '#1a1466';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
 
     // 2) 缓慢旋转的彩虹放射光芒
-    var reach = Math.sqrt(w * w + h * h);
+    var reach = Math.sqrt(view.fw * view.fw + view.fh * view.fh);
     var RAYS = 14;
     S(ctx);
     ctx.translate(cx, cy);
@@ -1545,8 +1558,8 @@
       var ft = time - (0.2 + i * 0.42);
       if (ft < 0 || ft > life) continue;
       p = ft / life;
-      var bx = w * (0.1 + 0.8 * rnd(i * 3 + 1));
-      var by = h * (0.1 + 0.5 * rnd(i * 3 + 2));
+      var bx = view.fx + view.fw * (0.1 + 0.8 * rnd(i * 3 + 1));
+      var by = view.fy + view.fh * (0.1 + 0.5 * rnd(i * 3 + 2));
       var spread = fwR * (0.75 + 0.5 * rnd(i * 3 + 3)) * (1 - (1 - p) * (1 - p) * (1 - p));
       var fall = p * p * fwR * 0.55;
       var pr = Math.max(1.5, (7 - 4 * p) * s);
@@ -1568,13 +1581,13 @@
     ctx.globalAlpha = out * fadeIn;
     for (i = 0; i < 10; i++) {
       var ub = frac(rnd(i + 70) + time * (0.16 + 0.1 * rnd(i + 80)));
-      artBubble(ctx, w * rnd(i + 90) + Math.sin(time * 1.5 + i) * 14 * s, h * (1.1 - ub * 1.2), (14 + 26 * rnd(i + 100)) * s, t + i);
+      artBubble(ctx, view.fx + view.fw * rnd(i + 90) + Math.sin(time * 1.5 + i) * 14 * s, view.fy + view.fh * (1.1 - ub * 1.2), (14 + 26 * rnd(i + 100)) * s, t + i);
     }
     var N = 56;
     for (i = 0; i < N; i++) {
       var ha = rnd(i + 200), hb = rnd(i + 300);
-      var px = ha * w + Math.sin(time * 2 + i) * 26 * s;
-      var py = (frac(hb * 1.7 + time * (0.28 + 0.3 * hb)) * 1.2 - 0.1) * h;
+      var px = view.fx + ha * view.fw + Math.sin(time * 2 + i) * 26 * s;
+      var py = view.fy + (frac(hb * 1.7 + time * (0.28 + 0.3 * hb)) * 1.2 - 0.1) * view.fh;
       if (i % 4 === 0) {
         artStar(ctx, px, py, (14 + 14 * hb) * s, time * 2 + i, out * fadeIn);
       } else {
@@ -1700,7 +1713,7 @@
     if (time < 0.25) {
       ctx.globalAlpha = 0.45 * Math.sin(PI * time / 0.25) * out;
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
     }
 
     R(ctx);
@@ -1792,8 +1805,8 @@
       for (i = 0; i < N; i++) {
         var ha = frac(i * 0.6180339 + 0.13);
         var hb = frac(i * 0.3247 + 0.41);
-        var px = ha * w + Math.sin(time * 2 + i) * 24 * s;
-        var py = (frac(hb * 1.3 + time * (0.3 + 0.35 * hb)) * 1.2 - 0.1) * h;
+        var px = view.fx + ha * view.fw + Math.sin(time * 2 + i) * 24 * s;
+        var py = view.fy + (frac(hb * 1.3 + time * (0.3 + 0.35 * hb)) * 1.2 - 0.1) * view.fh;
         if (i % 4 === 0) {
           artStar(ctx, px, py, (16 + 14 * hb) * s, time * 2 + i, alpha);
         } else {
@@ -1858,7 +1871,7 @@
     var u = L.u, i;
 
     ctx.fillStyle = 'rgba(20,24,80,0.66)';
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
 
     // 卡片
     S(ctx);
@@ -1970,6 +1983,8 @@
     ctx.save();
     saveDepth++;
     try {
+      // 之后的坐标系原点是安全矩形左上角；电脑上安全区为 0，不做任何变换
+      if (v.ox !== 0 || v.oy !== 0) ctx.translate(v.ox, v.oy);
       if (state.scene === 'title') drawTitle(ctx, state, v, t);
       else if (state.scene === 'play') drawHUD(ctx, state, v, t);
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
@@ -1991,7 +2006,7 @@
       if (!state) return false;
       var v = getView(view);
       if (!v) return false;
-      x = num(x, -1); y = num(y, -1);
+      x = num(x, -1) - v.ox; y = num(y, -1) - v.oy;   // 换到安全矩形的局部坐标，与绘制用同一套布局
       syncLang();
       if (state.restReminder) return tapRest(x, y, v);
       if (state.scene === 'title') return tapTitle(x, y, v);

@@ -8,10 +8,12 @@
 
   var Game = (window.Game = window.Game || {});
   var SAVE_KEY = 'bubbleSea.save';
-  var TAP_SLOP = 12;            // 图鉴里位移小于该值(px)才算点击
+  var TAP_SLOP = 12;            // 图鉴里位移小于该值(px)才算点击（鼠标）；触屏按 max(10, 12*s)
+  var GHOST_MOUSE_MS = 800;     // 触摸后这段时间内的 mouse 事件视为浏览器合成的"幽灵点击"，忽略
   var STAR_SOUND_DELAY = 0.35;  // 捕获音之后多久播"得星"音
 
   if (!Game.view) Game.view = { w: 0, h: 0, s: 1 };
+  if (!Game.view.safe) Game.view.safe = { top: 0, right: 0, bottom: 0, left: 0 };
 
   /* ───────────── 安全调用 ───────────── */
 
@@ -107,6 +109,7 @@
       musicWanted = true;
       call('Audio', 'startMusic');
       call('Audio', 'say', 'ui.start', { priority: 1, delay: 0.3 });
+      requestWakeLock();
     },
 
     openAlbum: function () {
@@ -229,29 +232,99 @@
   var canvas = null, ctx = null, world = null;
   var dpr = 1;
 
+  /* 安全区：用一个不可见的探针元素把 CSS env(safe-area-inset-*) 换算成像素。不支持 env() 的环境得到全 0。 */
+  var safeProbe = null;
+
+  function readSafeArea() {
+    var safe = Game.view.safe;
+    if (!safe) safe = Game.view.safe = { top: 0, right: 0, bottom: 0, left: 0 };
+    var top = 0, right = 0, bottom = 0, left = 0;
+    try {
+      if (!safeProbe && document.createElement) {
+        var el = document.createElement('div');
+        el.setAttribute('aria-hidden', 'true');
+        el.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;margin:0;border:0;' +
+          'visibility:hidden;pointer-events:none;z-index:-1;' +
+          'padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);' +
+          'padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);';
+        (document.body || document.documentElement).appendChild(el);
+        safeProbe = el;
+      }
+      if (safeProbe && typeof window.getComputedStyle === 'function') {
+        var cs = window.getComputedStyle(safeProbe);
+        top = parseFloat(cs.paddingTop);
+        right = parseFloat(cs.paddingRight);
+        bottom = parseFloat(cs.paddingBottom);
+        left = parseFloat(cs.paddingLeft);
+      }
+    } catch (e) { top = right = bottom = left = 0; }
+    // 非法值按 0；单边不超过对应边长的 1/4（防御异常值把界面挤没）
+    var w = Game.view.w || 0, h = Game.view.h || 0;
+    safe.top = saneInset(top, h);
+    safe.bottom = saneInset(bottom, h);
+    safe.left = saneInset(left, w);
+    safe.right = saneInset(right, w);
+  }
+
+  function saneInset(v, size) {
+    if (typeof v !== 'number' || !isFinite(v) || v <= 0) return 0;
+    return size > 0 ? Math.min(v, size * 0.25) : v;
+  }
+
+  /**
+   * 真实可视区域的 CSS 尺寸：visualViewport 可用且合理（未被缩放）时优先，
+   * 否则 innerWidth/innerHeight，最后才是画布自身的 CSS 尺寸。
+   * 手机地址栏伸缩、旋转、全屏 PWA 下都以它为准，并把画布的 CSS 尺寸设成同样的像素值，
+   * 保证绘制坐标与指针坐标始终一致。
+   */
+  function viewportSize() {
+    var w = 0, h = 0;
+    try {
+      var vv = window.visualViewport;
+      if (vv && vv.width > 0 && vv.height > 0 && (!(vv.scale > 0) || Math.abs(vv.scale - 1) < 0.01)) {
+        w = vv.width; h = vv.height;
+      }
+    } catch (e) { /* ignore */ }
+    if (!(w > 0 && h > 0)) { w = window.innerWidth || 0; h = window.innerHeight || 0; }
+    if (!(w > 0 && h > 0)) { w = canvas.clientWidth || 0; h = canvas.clientHeight || 0; }
+    return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+  }
+
+  function currentRatio() {
+    return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+  }
+
   function resize() {
     if (!canvas) return;
-    var w = canvas.clientWidth || window.innerWidth || 0;
-    var h = canvas.clientHeight || window.innerHeight || 0;
-    w = Math.max(1, Math.floor(w));
-    h = Math.max(1, Math.floor(h));
-    var ratio = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    var size = viewportSize(), w = size.w, h = size.h;
+    var ratio = currentRatio();
     var bw = Math.round(w * ratio), bh = Math.round(h * ratio);
     if (canvas.width !== bw) canvas.width = bw;
     if (canvas.height !== bh) canvas.height = bh;
+    try {
+      if (canvas.style) { canvas.style.width = w + 'px'; canvas.style.height = h + 'px'; }
+    } catch (e) { /* ignore */ }
     dpr = ratio;
     // 原地更新，其他模块持有的 Game.view 引用保持有效
     var view = Game.view;
     view.w = w;
     view.h = h;
     view.s = Math.min(w, h) / 720;
+    readSafeArea();
   }
 
   function sizeChanged() {
-    var w = Math.floor(canvas.clientWidth || window.innerWidth || 0);
-    var h = Math.floor(canvas.clientHeight || window.innerHeight || 0);
-    var ratio = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-    return w > 0 && h > 0 && (w !== Game.view.w || h !== Game.view.h || ratio !== dpr);
+    var size = viewportSize();
+    return size.w !== Game.view.w || size.h !== Game.view.h || currentRatio() !== dpr;
+  }
+
+  /** resize / 旋转后再补读两次：iOS 上尺寸和安全区的值会晚一两帧才稳定。 */
+  function onViewportChange() {
+    resize();
+    try {
+      window.setTimeout(resize, 100);
+      window.setTimeout(resize, 400);
+    } catch (e) { /* ignore */ }
   }
 
   /* ───────────── 输入 ───────────── */
@@ -274,10 +347,15 @@
     if (fired !== false) call('Audio', 'play', 'shoot');   // 泡泡太多被忽略时不出声，也不提示
   }
 
-  function pointerDown(id, x, y) {
-    call('Audio', 'unlock');
+  /** 点击判定的位移阈值：鼠标保持原手感；触屏手指容易抖，按 max(10px, 12*s)。 */
+  function tapSlop(isMouse) {
+    return isMouse ? TAP_SLOP : Math.max(10, 12 * (Game.view.s || 1));
+  }
+
+  function pointerDown(id, x, y, isMouse) {
+    call('Audio', 'unlock');   // 必须在用户手势回调里同步调用
     var deferred = state.scene === 'album';   // 图鉴里要区分拖动与点击，点击放到抬起时判定
-    pointers[id] = { x0: x, y0: y, lastY: y, moved: 0, deferred: deferred };
+    pointers[id] = { x0: x, y0: y, lastY: y, moved: 0, deferred: deferred, slop: tapSlop(isMouse) };
     if (!deferred) tap(x, y);
   }
 
@@ -287,7 +365,7 @@
     var dy = y - p.lastY;
     p.lastY = y;
     p.moved = Math.max(p.moved, Math.abs(x - p.x0), Math.abs(y - p.y0));
-    if (p.moved >= TAP_SLOP && dy !== 0 && state.scene === 'album') {
+    if (p.moved >= p.slop && dy !== 0 && state.scene === 'album') {
       call('UI', 'handleDrag', dy, state, Game.view);
     }
   }
@@ -298,7 +376,12 @@
     delete pointers[id];
     if (cancelled || !p.deferred) return;
     p.moved = Math.max(p.moved, Math.abs(x - p.x0), Math.abs(y - p.y0));
-    if (p.moved < TAP_SLOP && state.scene === 'album') tap(x, y);
+    if (p.moved < p.slop && state.scene === 'album') tap(x, y);
+  }
+
+  /** 取消/失焦/切后台：丢掉所有按下中的指针，后续点击不受影响。 */
+  function resetPointers() {
+    pointers = {};
   }
 
   function stop(e) {
@@ -318,13 +401,14 @@
     var active = { passive: false };
     var pt;
 
+    // 两个分支互斥：有 Pointer Events 就只用它（不监听 mouse，也不把 touch 当点击），否则回退 touch + mouse
     if (window.PointerEvent) {
       canvas.addEventListener('pointerdown', function (e) {
         stop(e);
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         try { if (canvas.setPointerCapture) canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
         pt = localPoint(e.clientX, e.clientY);
-        pointerDown(e.pointerId, pt.x, pt.y);
+        pointerDown(e.pointerId, pt.x, pt.y, e.pointerType === 'mouse');
       }, active);
       canvas.addEventListener('pointermove', function (e) {
         stop(e);
@@ -333,39 +417,58 @@
       }, active);
       canvas.addEventListener('pointerup', function (e) {
         stop(e);
+        call('Audio', 'unlock');
         pt = localPoint(e.clientX, e.clientY);
         pointerUp(e.pointerId, pt.x, pt.y, false);
       }, active);
       canvas.addEventListener('pointercancel', function (e) {
-        pointerUp(e.pointerId, 0, 0, true);
+        pointerUp(e.pointerId, 0, 0, true);   // 手掌误触等：只清理，不算点击
       }, active);
-      // 仍然拦掉触摸默认行为（滚动 / 双击缩放 / 长按菜单）；不会影响 pointer 事件
+      // 指针捕获失效时（手指滑出画布后在别处抬起/被取消），在 window 上兜底复位；
+      // 正常情况下画布上的处理器先执行，这里已无事可做
+      window.addEventListener('pointerup', function (e) { pointerUp(e.pointerId, 0, 0, true); }, active);
+      window.addEventListener('pointercancel', function (e) { pointerUp(e.pointerId, 0, 0, true); }, active);
+
+      // touch 事件在这里只用来拦默认行为（滚动 / 双击缩放 / 长按菜单 / 多指缩放），绝不当作点击
       canvas.addEventListener('touchstart', stop, active);
       canvas.addEventListener('touchmove', stop, active);
-      canvas.addEventListener('touchend', stop, active);
+      canvas.addEventListener('touchend', function (e) {
+        stop(e);
+        call('Audio', 'unlock');   // 老版本 iOS 只认 touchend 为可解锁音频的手势
+      }, active);
+      canvas.addEventListener('touchcancel', function (e) {
+        if (!e || !e.touches || e.touches.length === 0) resetPointers();
+      }, active);
     } else {
+      var lastTouchAt = -Infinity;
       var eachTouch = function (e, fn) {
         stop(e);   // 同时阻止后续的模拟鼠标事件
+        lastTouchAt = Date.now();
         var list = e.changedTouches || [];
         for (var i = 0; i < list.length; i++) {
           var p = localPoint(list[i].clientX, list[i].clientY);
           fn('t' + list[i].identifier, p.x, p.y);
         }
       };
-      canvas.addEventListener('touchstart', function (e) { eachTouch(e, pointerDown); }, active);
+      var ghost = function () { return Date.now() - lastTouchAt < GHOST_MOUSE_MS; };
+      canvas.addEventListener('touchstart', function (e) {
+        eachTouch(e, function (id, x, y) { pointerDown(id, x, y, false); });
+      }, active);
       canvas.addEventListener('touchmove', function (e) { eachTouch(e, pointerMove); }, active);
       canvas.addEventListener('touchend', function (e) {
+        call('Audio', 'unlock');
         eachTouch(e, function (id, x, y) { pointerUp(id, x, y, false); });
       }, active);
       canvas.addEventListener('touchcancel', function (e) {
         eachTouch(e, function (id, x, y) { pointerUp(id, x, y, true); });
+        if (!e || !e.touches || e.touches.length === 0) resetPointers();
       }, active);
 
       canvas.addEventListener('mousedown', function (e) {
         stop(e);
-        if (e.button !== 0) return;
+        if (e.button !== 0 || ghost()) return;   // 触摸后浏览器合成的延迟 mouse 事件不算第二次点击
         pt = localPoint(e.clientX, e.clientY);
-        pointerDown('mouse', pt.x, pt.y);
+        pointerDown('mouse', pt.x, pt.y, true);
       }, active);
       window.addEventListener('mousemove', function (e) {
         if (!pointers.mouse) return;
@@ -379,12 +482,17 @@
       }, active);
     }
 
-    canvas.addEventListener('contextmenu', stop, active);
+    canvas.addEventListener('contextmenu', stop, active);   // 长按 / 右键菜单
     canvas.addEventListener('dblclick', stop, active);
     canvas.addEventListener('selectstart', stop, active);
     canvas.addEventListener('dragstart', stop, active);
+    window.addEventListener('blur', resetPointers);
     if (typeof document !== 'undefined' && document.addEventListener) {
-      document.addEventListener('gesturestart', stop, active);   // iOS Safari 双指缩放
+      // 页面级兜底：下拉刷新、边缘回弹、双指缩放（iOS 的 gesture* 事件）
+      document.addEventListener('touchmove', stop, active);
+      document.addEventListener('gesturestart', stop, active);
+      document.addEventListener('gesturechange', stop, active);
+      document.addEventListener('gestureend', stop, active);
     }
   }
 
@@ -392,6 +500,7 @@
 
   var rafId = 0, lastTs = null, running = false;
   var t = 0;   // 累计游戏时间（秒），切到后台时不前进
+  var safeTick = 0;
 
   function drawFallbackBackground(w, h) {
     try {
@@ -420,6 +529,7 @@
       t += dt;
 
       if (sizeChanged()) resize();
+      else if (++safeTick >= 60) { safeTick = 0; readSafeArea(); }   // 约每秒补读一次安全区（廉价）
       var view = Game.view, w = view.w, h = view.h;
 
       tickState(dt);
@@ -461,15 +571,51 @@
     try { if (window.cancelAnimationFrame) window.cancelAnimationFrame(rafId); } catch (e) { /* ignore */ }
   }
 
+  /* 屏幕常亮：玩的过程中请求 wakeLock（存在才用，失败静默；系统在切后台时会自动释放，回来后重新请求）。 */
+  var wakeLock = null, wakePending = false;
+
+  function requestWakeLock() {
+    try {
+      var nav = window.navigator;
+      if (!musicWanted || wakeLock || wakePending) return;
+      if (!nav || !nav.wakeLock || typeof nav.wakeLock.request !== 'function') return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      var p = nav.wakeLock.request('screen');
+      if (!p || typeof p.then !== 'function') return;
+      wakePending = true;
+      p.then(function (sentinel) {
+        wakePending = false;
+        wakeLock = sentinel || null;
+        try {
+          if (sentinel && sentinel.addEventListener) {
+            sentinel.addEventListener('release', function () { if (wakeLock === sentinel) wakeLock = null; });
+          }
+        } catch (e) { /* ignore */ }
+      }, function () { wakePending = false; });
+    } catch (e) { wakePending = false; }
+  }
+
+  /** 切到后台：停循环（所有计时随之暂停）、停语音和音乐、清指针、存档。可重复调用。 */
+  function pauseGame() {
+    stopLoop();
+    resetPointers();
+    call('Audio', 'stopVoice');
+    call('Audio', 'stopMusic');
+    save();
+  }
+
+  /** 回到前台：恢复音乐、常亮和循环；startLoop 会把 lastTs 清空，第一帧 dt = 0 不跳变。 */
+  function resumeGame() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!running && musicWanted) call('Audio', 'startMusic');
+    requestWakeLock();
+    onViewportChange();
+    startLoop();
+  }
+
   function onVisibility() {
-    if (document.hidden) {
-      stopLoop();
-      pointers = {};
-      call('Audio', 'stopMusic');
-    } else {
-      if (musicWanted) call('Audio', 'startMusic');
-      startLoop();
-    }
+    if (document.hidden) pauseGame();
+    else resumeGame();
   }
 
   /* ───────────── 启动 ───────────── */
@@ -489,13 +635,17 @@
     Game.world = world;   // 仅供调试，其他模块不应依赖
 
     bindInput();
-    window.addEventListener('resize', resize);
-    window.addEventListener('orientationchange', function () {
-      resize();
-      window.setTimeout(resize, 250);   // 部分 iOS 版本旋转后尺寸稍后才稳定
-    });
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    try {
+      // 手机地址栏伸缩、软键盘、PWA 全屏切换只会触发 visualViewport 的 resize
+      if (window.visualViewport && window.visualViewport.addEventListener) {
+        window.visualViewport.addEventListener('resize', onViewportChange);
+      }
+    } catch (e) { /* ignore */ }
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('pagehide', save);
+    window.addEventListener('pagehide', pauseGame);
+    window.addEventListener('pageshow', resumeGame);
 
     if (!document.hidden) startLoop();
   }

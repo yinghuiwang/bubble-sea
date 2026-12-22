@@ -59,14 +59,29 @@
 
   /* ───────────── 布局（全部按 view 实时计算） ───────────── */
 
-  function bandTop(view, r) { return 110 * view.s + r; }
-  function bandBottom(view, r) { return view.h - 170 * view.s - r; }
+  var ZERO_SAFE = { top: 0, right: 0, bottom: 0, left: 0 };
+  var safeBox = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  /** view.safe 的安全读取：缺失或非法按 0（电脑上全为 0，所有布局与没有安全区时完全一致）。 */
+  function safeOf(view) {
+    var sf = view && view.safe;
+    if (!sf) return ZERO_SAFE;
+    safeBox.top = Math.max(0, num(sf.top, 0));
+    safeBox.right = Math.max(0, num(sf.right, 0));
+    safeBox.bottom = Math.max(0, num(sf.bottom, 0));
+    safeBox.left = Math.max(0, num(sf.left, 0));
+    return safeBox;
+  }
+
+  // 活动范围的上下界让出安全区；左右不让 —— 生物仍从屏幕真实边缘之外游入游出
+  function bandTop(view, r) { return safeOf(view).top + 110 * view.s + r; }
+  function bandBottom(view, r) { return view.h - safeOf(view).bottom - 170 * view.s - r; }
 
   function fishRadius(f, view) { return f.type.size * view.s * f.rk; }
 
   /** 鱼的"基准 y"（不含起伏）。swim/float 用区间内的比例 fy，resize 后自动落在新范围里。 */
   function fishBaseY(f, view, r) {
-    if (f.type.motion === 'crawl') return view.h - 110 * view.s;
+    if (f.type.motion === 'crawl') return view.h - safeOf(view).bottom - 110 * view.s;
     var top = bandTop(view, r), bot = bandBottom(view, r);
     if (bot <= top) return (top + bot) / 2;
     return top + f.fy * (bot - top);
@@ -84,8 +99,9 @@
   }
 
   function starTarget(view) {
-    // HUD 的星星计数在左上角
-    return { x: 64 * view.s, y: 56 * view.s };
+    // HUD 的星星计数在左上角；HUD 原点随安全区平移 (safe.left, safe.top)
+    var sf = safeOf(view);
+    return { x: sf.left + 64 * view.s, y: sf.top + 56 * view.s };
   }
 
   /* ───────────── 鱼 ───────────── */
@@ -321,20 +337,21 @@
     }
 
     // 身上已有泡泡 → 到边缘掉头，绝不游出去（进度永不作废）
-    var margin = Math.min(f.r, w * 0.35);
+    var sf = safeOf(view), sl = sf.left, sr = sf.right;
+    var margin = Math.min(f.r, (w - sl - sr) * 0.35);
     if (f.merged > 0) {
-      if (f.x < margin) f.dir = 1;
-      else if (f.x > w - margin) f.dir = -1;
+      if (f.x < sl + margin) f.dir = 1;
+      else if (f.x > w - sr - margin) f.dir = -1;
     }
 
     // 泡泡越大游得越慢（但不停）；身体还在屏幕外时快一些，别让孩子干等
     var speed = num(f.type.speed, 40) * s * (1 - 0.45 * f.merged / f.need);
-    var out = Math.max(margin - f.x, f.x - (w - margin), 0) / (2 * f.r);
+    var out = Math.max(sl + margin - f.x, f.x - (w - sr - margin), 0) / (2 * f.r);
     speed *= 1 + 2.5 * clamp(out, 0, 1);
     f.x += f.dir * speed * dt;
     f.y = fishBaseY(f, view, f.r) + Math.sin(f.age * f.freq + f.phase) * f.amp * s;
 
-    if (f.x > 0 && f.x < w) f.idleT += dt; else f.idleT = 0;
+    if (f.x > sl && f.x < w - sr) f.idleT += dt; else f.idleT = 0;
 
     var m = f.r * 2.6;
     if (f.merged === 0 && (f.dir > 0 ? f.x > w + m : f.x < -m)) { bigGone(world); return false; }
@@ -632,8 +649,11 @@
 
   function hintUsable(f, view) {
     if (!f || f.state !== 'swim' || f.rise > 0 || f.y <= 0 || f.y >= view.h) return false;
-    var m = f.big ? Math.min(f.r, view.w * 0.3) : f.r;   // 大家伙可能比窄屏还宽，中心进屏就算
-    return f.x > m && f.x < view.w - m;
+    var sf = safeOf(view);
+    var m = f.big ? Math.min(f.r, (view.w - sf.left - sf.right) * 0.3) : f.r;   // 大家伙可能比窄屏还宽，中心进屏就算
+    // 引导只指向安全区里的鱼；有刘海/圆角的一侧多留出光圈的半径，光圈不画进不安全的边缘
+    var ml = sf.left > 0 && !f.big ? f.r * 1.7 : m, mr = sf.right > 0 && !f.big ? f.r * 1.7 : m;
+    return f.x > sf.left + ml && f.x < view.w - sf.right - mr;
   }
 
   function updateHint(world, dt, view) {
@@ -716,7 +736,8 @@
       var u = Math.max(26, 40 * s);
       var off = (1 - pulse) * u * 0.35;
       ctx.globalAlpha = a;
-      ctx.translate(clamp(f.x + u * 0.45, u, view.w - u * 1.5) + off, f.y + u * 0.55 + off);
+      var hs = safeOf(view);
+      ctx.translate(clamp(f.x + u * 0.45, hs.left + u, Math.max(hs.left + u, view.w - hs.right - u * 1.5)) + off, f.y + u * 0.55 + off);
       ctx.rotate(-0.6);
       ctx.lineJoin = 'round';
       ctx.lineWidth = Math.max(2, u * 0.09);
@@ -804,12 +825,13 @@
 
     var edge = 8 * s + 4;
     var pr = Math.max(8, 13 * s), gap = pr * 2.7;
-    var maxGap = (view.w - 2 * edge - 2 * pr * 1.6) / Math.max(1, n - 1);
+    var sf = safeOf(view), x0 = sf.left + edge, x1 = view.w - sf.right - edge;   // 图标只画在安全区里
+    var maxGap = (x1 - x0 - 2 * pr * 1.6) / Math.max(1, n - 1);
     if (gap > maxGap) { gap = Math.max(pr * 1.2, maxGap); pr = Math.min(pr, gap / 2.2); }
     var half = (n - 1) * gap / 2, padX = pr * 1.6, padY = pr * 1.5;
-    var cx = clamp(f.x, edge + half + padX, Math.max(edge + half + padX, view.w - edge - half - padX));
+    var cx = clamp(f.x, x0 + half + padX, Math.max(x0 + half + padX, x1 - half - padX));
     var cy = f.y - Math.max(f.r * 1.05, f.bR * 1.03) - pr * 2.4;
-    cy = clamp(cy, Math.min(100 * s, view.h * 0.3) + padY, view.h - padY - edge);
+    cy = clamp(cy, sf.top + Math.min(100 * s, view.h * 0.3) + padY, view.h - sf.bottom - padY - edge);
 
     ctx.save();
     try {
@@ -847,8 +869,9 @@
   /* ───────────── 对外接口 ───────────── */
 
   function placeLauncher(world, view) {
-    world.launcher.x = view.w / 2;
-    world.launcher.y = view.h - 60 * view.s;
+    var sf = safeOf(view);
+    world.launcher.x = (sf.left + view.w - sf.right) / 2;      // 安全区的水平中点
+    world.launcher.y = view.h - sf.bottom - 60 * view.s;       // 底座让出底部手势条
   }
 
   /** 窗口尺寸变化：按比例搬移实体并钳制到新范围内（鱼的 y 由比例 fy 每帧重算）。 */
@@ -865,8 +888,9 @@
         f.x = clamp(f.x, -m, view.w + m);
         if (f.big && f.merged > 0) {
           // 身上有泡泡的大家伙必须留在屏幕里
-          m = Math.min(f.type.size * view.s, view.w * 0.35);
-          f.x = clamp(f.x, m, view.w - m);
+          var rs = safeOf(view);
+          m = Math.min(f.type.size * view.s, (view.w - rs.left - rs.right) * 0.35);
+          f.x = clamp(f.x, rs.left + m, view.w - rs.right - m);
           if (f.state === 'caught') f.y = clamp(f.y, -m, view.h - 60 * view.s);
         }
       }

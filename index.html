@@ -22,8 +22,13 @@
     -webkit-user-select: none; user-select: none;
     -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
     overscroll-behavior: none;
+    /* 固定定位 + 禁用触摸手势：压住 iOS Safari 的橡皮筋回弹和下拉刷新 */
+    position: fixed; inset: 0; touch-action: none;
   }
-  #stage { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+  #stage {
+    display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; outline: none;
+  }
 </style>
 </head>
 <body>

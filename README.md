@@ -4,6 +4,8 @@
 
 An original fishing-style game for children aged 3–6. Tap the screen and a little seashell blows a bubble; wrap a sea creature in it and it becomes a friend who moves into your album.
 
+**Play it now: https://yinghuiwang.github.io/bubble-sea/**
+
 Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no network access, and it can be packed into a single HTML file to play offline.
 
 ## Designed for young children
@@ -50,11 +52,35 @@ Progress never goes backwards: once a big one has a bubble on it, it turns aroun
 - **Little friends (25)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, plus the rare Rainbow Fish and Goldie.
 - **Big ones (7)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca.
 
-## Running it
+## Install on a phone or tablet
+
+The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea/ once, add it to the home screen, and it runs full screen like an app and works offline.
+
+| Device | How to install |
+|---|---|
+| iPhone / iPad | Open the link in Safari, tap the Share button, then "Add to Home Screen" |
+| Android | Open the link in Chrome, open the menu, then "Install app" or "Add to Home screen" |
+| Desktop Chrome / Edge | Click the install icon at the right of the address bar |
+
+The first visit downloads about 2 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+
+Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
+
+## Touch and mouse
+
+The same code runs on desktop and on touch devices, with no separate mobile version.
+
+- Input goes through Pointer Events, so mouse, finger and stylus all work, and several fingers can tap at once.
+- Page scrolling, pinch zoom, double-tap zoom, pull-to-refresh and the long-press menu are disabled inside the game.
+- Buttons and text stay clear of the notch, rounded corners and the home indicator; the background still fills the whole screen. On desktop these margins are zero and nothing changes.
+- Landscape and portrait are both supported, and the layout follows rotation.
+- The screen is kept awake while playing, where the browser supports it.
+
+## Running it locally
 
 Open `index.html` in a browser. No server and nothing to install.
 
-It works in both landscape and portrait on phones and tablets.
+To try the PWA features (install, offline) locally, serve the folder over HTTP, for example `python3 -m http.server`, and open `http://localhost:8000/`.
 
 ## Building a single file
 
@@ -83,7 +109,12 @@ js/
   entities.js         Gameplay: spawning and swimming, bubbles, collisions, bubble merging
                       for big ones, particle effects
   main.js             Startup, canvas, input, main loop, save data
+manifest.webmanifest  PWA manifest: app name, icons, full-screen display
+sw.js                 Service worker: caches the game files so it works offline
+icons/                App icons (generated)
 tools/gen-voice.mjs   Generates the voice data
+tools/icon.html       Source of the app icon, drawn with the game's own art
+tools/gen-icons.sh    Renders tools/icon.html into icons/
 build.mjs             Single-file build script
 ```
 
@@ -108,6 +139,14 @@ Gameplay parameters live in `js/config.js`:
 | Interface text and the fallback language | `STR` and `DEFAULT_LANG` in `js/i18n.js` |
 
 Adding a creature takes three steps: add an entry to `FISH_TYPES` with names and introductions in both languages, add a drawing branch for its `shape` in `js/art.js`, then regenerate the voice.
+
+## Publishing your own copy
+
+The repository root is the website: GitHub Pages serves `index.html`, `js/`, `manifest.webmanifest`, `sw.js` and `icons/` as they are, with no build step. Fork the repository, then enable Pages for the `main` branch and the `/` folder under Settings → Pages.
+
+When you add or remove a game file, update the `FILES` list in `sw.js` and bump `VERSION` there, so installed copies fetch the new file set.
+
+The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons and service worker; it is meant to be opened directly from disk.
 
 ## Regenerating the voice
 
