@@ -266,6 +266,8 @@
       x: 0, y: 0, r: 0,
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
     };
+    // 语音提示：「大家伙来啦！多吐几个泡泡，把它包起来！」（等它游进屏幕再说）
+    try { if (Game.Audio && typeof Game.Audio.say === 'function') Game.Audio.say('ui.big', { priority: 1, delay: 1.5 }); } catch (err) { warnOnce('Audio.say', err); }
     var r = (f.r = fishRadius(f, view));
     f.x = f.dir > 0 ? -r * 2.4 : view.w + r * 2.4;
     f.y = fishBaseY(f, view, r);

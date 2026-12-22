@@ -87,6 +87,7 @@
   function startMilestone() {
     state.celebration = { kind: 'milestone', time: 0, duration: 3 };
     call('Audio', 'play', 'cheer');
+    call('Audio', 'say', 'ui.great', { delay: 0.9 });
   }
 
   Game.actions = {
@@ -94,16 +95,19 @@
       state.scene = 'play';
       musicWanted = true;
       call('Audio', 'startMusic');
+      call('Audio', 'say', 'ui.start', { priority: 1, delay: 0.3 });
     },
 
     openAlbum: function () {
       if (state.scene !== 'album') albumFrom = state.scene;
       state.scene = 'album';
       call('Audio', 'play', 'page');
+      call('Audio', 'say', 'ui.album', { priority: 1, delay: 0.25 });
     },
 
     closeAlbum: function () {
       state.scene = albumFrom === 'title' ? 'title' : 'play';
+      call('Audio', 'stopVoice');
       call('Audio', 'play', 'page');
     },
 
@@ -139,10 +143,12 @@
         call('Audio', 'play', 'bigCatch');
         for (var i = 0; i < 4; i++) soundQueue.push({ name: 'star', delay: 0.7 + i * 0.35 });   // 随流星分几次响
         state.celebration = { kind: 'bigCatch', type: type, isNew: isNew, time: 0, duration: 4 };
+        call('Audio', 'say', type.id, { priority: 1, delay: 0.5 });   // 语音播报：「哇！抓到大鲨鱼啦！」
         if (crossed) pendingMilestone = true;
       } else {
         call('Audio', 'play', type.rare ? 'rare' : 'catch');
         soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
+        call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: 0.15 });   // 语音播报：「抓到小橙鱼啦！」
 
         if (isNew) {
           var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
@@ -192,7 +198,10 @@
 
     if (state.scene === 'play' && !state.restReminder) {
       playTime += dt;
-      if (playTime >= cfgNum('REST_REMINDER_MINUTES', 15) * 60) state.restReminder = true;
+      if (playTime >= cfgNum('REST_REMINDER_MINUTES', 15) * 60) {
+        if (!state.restReminder) call('Audio', 'say', 'ui.rest', { priority: 1, delay: 0.3 });
+        state.restReminder = true;
+      }
     }
   }
 

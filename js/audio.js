@@ -6,10 +6,11 @@
  * 信号链：
  *   音效 → sfxBus ─┐
  *                  ├→ master(0.5，静音时平滑到 0) → DynamicsCompressor → destination
- *   音乐 → musicBus┘
+ *   音乐 → musicBus┤
+ *   语音 → voiceBus┘   （语音播报期间 sfxBus / musicBus 自动压低）
  *
  * 对外接口（与 config.js 契约一致）：
- *   unlock() / play(name, opts) / startMusic() / stopMusic() / setMuted(bool) / isMuted()
+ *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
  */
 (function () {
@@ -21,12 +22,17 @@
   var MASTER_VOLUME = 0.5;   // 主音量
   var SFX_VOLUME = 0.9;      // 音效总线
   var MUSIC_VOLUME = 0.2;    // 音乐总线：明显低于音效
+  var VOICE_VOLUME = 1.3;    // 语音总线：明显高于音效，让名字听得清
+  var DUCK_SFX = 0.55;       // 播报期间音效总线压到的比例
+  var DUCK_MUSIC = 0.35;     // 播报期间音乐总线压到的比例
 
   var ctx = null;            // AudioContext（unlock 时创建）
   var master = null;
   var sfxBus = null;
   var musicBus = null;
+  var voiceBus = null;
   var noiseBuffer = null;
+  var unlocked = false;      // unlock() 是否被调用过（即使没有 AudioContext）
 
   var muted = false;
   var pageHidden = false;
@@ -126,14 +132,19 @@
       mu.gain.value = MUSIC_VOLUME;
       mu.connect(m);
 
+      var vo = c.createGain();
+      vo.gain.value = VOICE_VOLUME;
+      vo.connect(m);
+
       ctx = c;
+      voiceBus = vo;
       master = m;
       sfxBus = s;
       musicBus = mu;
       return true;
     } catch (e) {
       try { if (c.close) safeCall(c, 'close'); } catch (e2) { /* ignore */ }
-      ctx = master = sfxBus = musicBus = null;
+      ctx = master = sfxBus = musicBus = voiceBus = null;
       return false;
     }
   }
@@ -565,12 +576,420 @@
     }, 400);
   }
 
+  /* ───────────── 语音播报 ─────────────
+   * say(key, { priority, delay })：播放 Game.VOICE_DATA[key] 里预先合成好的 MP3。
+   *   key 不做解析，三类：生物 id（捕获播报）/ 'intro.'+id（自我介绍）/ 'ui.*'（界面语音）
+   *   - base64 → ArrayBuffer → decodeAudioData，懒解码并按 key 缓存；
+   *     unlock 后空闲时分批预解码捕获播报和 ui.*，较长的 intro.* 留到首次点击时再解
+   *   - 同一时刻只有一条在说
+   *   - priority 0（捕获播报）：正在说时只占"等待位"，只保留最新的一条，等太久就丢弃
+   *   - priority 1（图鉴点击/大家伙/新朋友）：立即柔和打断当前任何一条，包括上一条 priority 1
+   *   - 没有数据/解码失败 → speechSynthesis 朗读 Game.VOICE_TEXT[key]（没有则按生物 id 拼）；都没有 → 静默
+   * stopVoice()：柔和停止当前语音并清空排队
+   */
+
+  var VOICE_DEDUPE_MS = 400;     // 同一 id 在这段时间内重复请求只播一次
+  var VOICE_QUEUE_MAX_MS = 1200; // 等待位里的播报最多等这么久
+  var VOICE_FADE_TC = 0.025;     // 打断/停止时淡出的时间常数（约 80ms 淡完）
+  var VOICE_DECODE_TIMEOUT_MS = 5000;
+  var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
+
+  var voiceCache = {};       // id → AudioBuffer
+  var voicePending = {};     // id → [回调...]（正在解码）
+  var voiceFailed = {};      // id → true（解码失败，不再重试）
+  var voiceLastSay = {};     // id → 上次请求的墙上时间(ms)
+  var voiceCurrent = null;   // 正在说（或正在为它解码）的那条 { id, priority, src, gain, tts, timer }
+  var voiceQueued = null;    // 等待位 { id, priority, at }
+  var voiceDelayTimers = []; // say 的 delay 定时器
+  var ducked = false;
+  var duckTimer = null;
+  var predecodeStarted = false;
+
+  function hasOwn(obj, key) {
+    return !!obj && Object.prototype.hasOwnProperty.call(obj, key);
+  }
+
+  function voiceUri(id) {
+    var data = Game.VOICE_DATA;
+    if (!data || typeof data !== 'object' || !hasOwn(data, id)) return null;
+    var uri = data[id];
+    return typeof uri === 'string' && uri ? uri : null;
+  }
+
+  function findType(id) {
+    var cfg = Game.CONFIG;
+    var list = cfg && cfg.FISH_TYPES;
+    if (!list || !list.length) return null;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].id === id) return list[i];
+    }
+    return null;
+  }
+
+  function dataUriToArrayBuffer(uri) {
+    var marker = 'base64,';
+    var at = uri.indexOf(marker);
+    if (at < 0) throw new Error('not base64');
+    var bin = window.atob(uri.slice(at + marker.length));
+    var len = bin.length;
+    if (!len) throw new Error('empty');
+    var bytes = new Uint8Array(len);
+    for (var i = 0; i < len; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  }
+
+  /*
+   * 解码某个 id 的语音，cb(AudioBuffer | null)。同一 id 并发只解一次；失败记入 voiceFailed。
+   * decodeAudioData 同时兼容 Promise 形式和旧版 Safari 的回调形式。
+   */
+  function decodeVoice(id, cb) {
+    if (hasOwn(voiceCache, id)) { cb(voiceCache[id]); return; }
+    if (hasOwn(voiceFailed, id) || !ctx) { cb(null); return; }
+    if (hasOwn(voicePending, id)) { voicePending[id].push(cb); return; }
+
+    var uri = voiceUri(id);
+    if (!uri) { cb(null); return; }
+
+    voicePending[id] = [cb];
+    var settled = false;
+    var timer = null;
+
+    function settle(buf) {
+      if (settled) return;
+      settled = true;
+      if (timer !== null) clearTimeout(timer);
+      if (buf) voiceCache[id] = buf;
+      else voiceFailed[id] = true;
+      var cbs = voicePending[id] || [];
+      delete voicePending[id];
+      for (var i = 0; i < cbs.length; i++) {
+        try { cbs[i](buf || null); } catch (e) { /* ignore */ }
+      }
+    }
+    function onOk(buf) { settle(buf || null); }
+    function onErr() { settle(null); }
+
+    try {
+      var ab = dataUriToArrayBuffer(uri);
+      timer = setTimeout(onErr, VOICE_DECODE_TIMEOUT_MS);
+      var p = ctx.decodeAudioData(ab, onOk, onErr);
+      if (p && typeof p.then === 'function') p.then(onOk, onErr);
+    } catch (e) {
+      settle(null); // 坏的 base64、没有 atob、decodeAudioData 同步抛错
+    }
+  }
+
+  function voiceText(key) {
+    var texts = Game.VOICE_TEXT;
+    if (texts && typeof texts === 'object' && hasOwn(texts, key) &&
+        typeof texts[key] === 'string' && texts[key]) {
+      return texts[key];
+    }
+    // 没有现成文字：key 是生物 id 时按模板拼
+    var type = findType(key);
+    if (!type || !type.name) return null;
+    var cfg = Game.CONFIG || {};
+    var tpl = type.big ? cfg.VOICE_PHRASE_BIG : cfg.VOICE_PHRASE;
+    if (typeof tpl !== 'string' || !tpl) tpl = '{name}';
+    return tpl.replace('{name}', type.name);
+  }
+
+  // unlock 之后分批预解码（每批 2 段，错开），首次播报就不用等。
+  // 只预解码较短的捕获播报和 ui.*；intro.* 较长、数量多，首次点击时再解（省内存）
+  function startPredecode() {
+    if (predecodeStarted || !ctx) return;
+    var data = Game.VOICE_DATA;
+    if (!data || typeof data !== 'object') return; // voice-data.js 还没加载：下次 unlock 再试
+    predecodeStarted = true;
+
+    var ids = [];
+    for (var key in data) {
+      if (hasOwn(data, key) && key.indexOf('intro.') !== 0) ids.push(key);
+    }
+    var pos = 0;
+
+    function batch() {
+      try {
+        if (pos >= ids.length || !ctx) return;
+        if (pageHidden) { setTimeout(batch, 1000); return; }
+        var n = 0;
+        while (pos < ids.length && n < 2) {
+          var id = ids[pos++];
+          if (!hasOwn(voiceCache, id) && !hasOwn(voiceFailed, id) && !hasOwn(voicePending, id)) {
+            decodeVoice(id, function () {});
+            n++;
+          }
+        }
+        if (pos < ids.length) setTimeout(batch, 250);
+      } catch (e) { /* ignore */ }
+    }
+    setTimeout(batch, 600);
+  }
+
+  /* —— ducking —— */
+
+  function setBusGain(bus, value) {
+    if (!ctx || !bus) return;
+    try {
+      var t = ctx.currentTime;
+      bus.gain.cancelScheduledValues(t);
+      bus.gain.setTargetAtTime(value, t, 0.06);
+    } catch (e) { /* ignore */ }
+  }
+
+  function duckOn() {
+    if (duckTimer !== null) { clearTimeout(duckTimer); duckTimer = null; }
+    if (ducked) return;
+    ducked = true;
+    setBusGain(sfxBus, SFX_VOLUME * DUCK_SFX);
+    setBusGain(musicBus, MUSIC_VOLUME * DUCK_MUSIC);
+  }
+
+  function duckOffNow() {
+    if (duckTimer !== null) { clearTimeout(duckTimer); duckTimer = null; }
+    if (!ducked) return;
+    ducked = false;
+    setBusGain(sfxBus, SFX_VOLUME);
+    setBusGain(musicBus, MUSIC_VOLUME);
+  }
+
+  function duckOffSoon() {
+    if (!ducked || duckTimer !== null) return;
+    duckTimer = setTimeout(function () {
+      duckTimer = null;
+      try {
+        if (!voiceCurrent) duckOffNow();
+      } catch (e) { /* ignore */ }
+    }, DUCK_RELEASE_MS);
+  }
+
+  /* —— 播放 —— */
+
+  function getSynth() {
+    try {
+      var synth = window.speechSynthesis;
+      if (synth && typeof synth.speak === 'function' &&
+          typeof window.SpeechSynthesisUtterance === 'function') {
+        return synth;
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  // 停掉某一条（柔和淡出），不触发后续排队
+  function silenceVoice(item) {
+    if (!item) return;
+    if (item.timer !== null) { clearTimeout(item.timer); item.timer = null; }
+    if (item.src) {
+      try { item.src.onended = null; } catch (e) { /* ignore */ }
+      try {
+        var t = ctx.currentTime;
+        item.gain.gain.cancelScheduledValues(t);
+        item.gain.gain.setTargetAtTime(0, t, VOICE_FADE_TC);
+        item.src.stop(t + 0.1);
+      } catch (e) {
+        try { item.src.stop(); } catch (e2) { /* ignore */ }
+      }
+      var src = item.src, g = item.gain;
+      item.src = item.gain = null;
+      setTimeout(function () {
+        try { src.disconnect(); g.disconnect(); } catch (e) { /* ignore */ }
+      }, 300);
+    }
+    if (item.tts) {
+      item.tts = false;
+      try {
+        var synth = getSynth();
+        if (synth) synth.cancel();
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  // 当前这条说完（或没法说）之后：看等待位
+  function voiceFinished(item) {
+    if (voiceCurrent !== item) return;
+    if (item.timer !== null) { clearTimeout(item.timer); item.timer = null; }
+    if (item.src) {
+      try { item.src.onended = null; item.src.disconnect(); item.gain.disconnect(); } catch (e) { /* ignore */ }
+      item.src = item.gain = null;
+    }
+    item.tts = false;
+    voiceCurrent = null;
+
+    var q = voiceQueued;
+    voiceQueued = null;
+    if (q && !muted && !pageHidden && nowMs() - q.at <= VOICE_QUEUE_MAX_MS) {
+      voiceStart(q.id, q.priority);
+    } else {
+      duckOffSoon();
+    }
+  }
+
+  function playVoiceBuffer(item, buf) {
+    var t = ctx.currentTime + (item.interrupting ? 0.06 : 0.01);
+    var src = ctx.createBufferSource();
+    var g = ctx.createGain();
+    src.buffer = buf;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(1, t + 0.015);
+    src.connect(g);
+    g.connect(voiceBus);
+    item.src = src;
+    item.gain = g;
+    src.onended = function () {
+      try { voiceFinished(item); } catch (e) { /* ignore */ }
+    };
+    // 兜底：万一 onended 没触发，也不能把后面的播报堵死
+    var dur = typeof buf.duration === 'number' && isFinite(buf.duration) ? buf.duration : 2;
+    item.timer = setTimeout(function () {
+      item.timer = null;
+      try { silenceVoice(item); voiceFinished(item); } catch (e) { /* ignore */ }
+    }, (dur + 0.6) * 1000);
+    duckOn();
+    src.start(t);
+  }
+
+  // 回退：用系统语音朗读。成功开始返回 true
+  function speakFallback(item) {
+    var synth = getSynth();
+    var text = voiceText(item.id);
+    if (!synth || !text) return false;
+
+    var u = new window.SpeechSynthesisUtterance(text);
+    u.lang = 'zh-CN';
+    u.pitch = 1.6;
+    u.rate = 0.95;
+    u.volume = 1;
+    try {
+      var voices = synth.getVoices ? synth.getVoices() : null;
+      var pick = null;
+      for (var i = 0; voices && i < voices.length; i++) {
+        var lang = String(voices[i] && voices[i].lang || '').toLowerCase().replace('_', '-');
+        if (lang.indexOf('zh') !== 0) continue;
+        if (!pick) pick = voices[i];
+        if (lang === 'zh-cn') { pick = voices[i]; break; }
+      }
+      if (pick) u.voice = pick;
+    } catch (e) { /* 用默认语音 */ }
+
+    var done = function () {
+      try { voiceFinished(item); } catch (e) { /* ignore */ }
+    };
+    u.onend = done;
+    u.onerror = done;
+    item.tts = true;
+    item.timer = setTimeout(function () {
+      item.timer = null;
+      try { silenceVoice(item); voiceFinished(item); } catch (e) { /* ignore */ }
+    }, Math.max(4000, 2000 + text.length * 450)); // 兜底时长随文字长度放宽（自我介绍较长）
+    duckOn();
+    synth.speak(u);
+    return true;
+  }
+
+  function voiceStart(id, priority, interrupting) {
+    var item = {
+      id: id, priority: priority, interrupting: !!interrupting,
+      src: null, gain: null, tts: false, timer: null, at: nowMs()
+    };
+    voiceCurrent = item;
+
+    function fallback() {
+      var ok = false;
+      try { ok = speakFallback(item); } catch (e) { ok = false; }
+      if (!ok) voiceFinished(item);
+    }
+
+    if (ctx && voiceBus && voiceUri(id) && !hasOwn(voiceFailed, id)) {
+      decodeVoice(id, function (buf) {
+        if (voiceCurrent !== item) return;            // 期间被打断/静音/隐藏
+        if (muted || pageHidden) { voiceFinished(item); return; }
+        if (!buf) { fallback(); return; }
+        if (!canScheduleNow() || nowMs() - item.at > 1500) { voiceFinished(item); return; }
+        try {
+          playVoiceBuffer(item, buf);
+        } catch (e) {
+          silenceVoice(item);
+          voiceFinished(item);
+        }
+      });
+    } else {
+      fallback();
+    }
+  }
+
+  function voiceRequest(id, priority) {
+    if (muted || pageHidden || !unlocked) return;
+
+    var cur = voiceCurrent;
+    if (!cur) {
+      voiceQueued = null;
+      voiceStart(id, priority, false);
+      return;
+    }
+    if (priority >= 1 && priority >= cur.priority) {
+      // 重要播报（图鉴点击等）：立即柔和打断当前这条 —— 同为 priority 1 也是新的打断旧的；
+      // 等待位一并作废（孩子点了新的，就该马上只听到新的）
+      voiceCurrent = null; // 先摘掉，再停：防止 cancel() 同步触发 onend 时误播等待位
+      silenceVoice(cur);
+      voiceQueued = null;
+      voiceStart(id, priority, true);
+      return;
+    }
+    // priority 0：只占"等待位"，新的顶掉旧的
+    if (!voiceQueued || priority >= voiceQueued.priority) {
+      voiceQueued = { id: id, priority: priority, at: nowMs() };
+    }
+  }
+
+  // 柔和停掉所有语音并清空排队（静音 / 页面隐藏 / stopVoice）
+  function stopAllVoice() {
+    voiceLastSay = {}; // 停掉之后马上再点同一个，应当能重新播
+    for (var i = 0; i < voiceDelayTimers.length; i++) clearTimeout(voiceDelayTimers[i]);
+    voiceDelayTimers = [];
+    voiceQueued = null;
+    var cur = voiceCurrent;
+    voiceCurrent = null;
+    silenceVoice(cur);
+    duckOffNow();
+  }
+
+  function sayVoice(typeId, opts) {
+    if (typeof typeId !== 'string' || !typeId) return;
+    if (muted || pageHidden || !unlocked) return;
+    if (!voiceUri(typeId) && !voiceText(typeId)) return; // 未知 key：既没有数据也没有文字
+
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var priority = o.priority === 1 || o.priority === true ? 1 : 0;
+    var delay = typeof o.delay === 'number' && isFinite(o.delay) ? Math.max(0, Math.min(5, o.delay)) : 0;
+
+    var now = nowMs();
+    if (hasOwn(voiceLastSay, typeId) && now - voiceLastSay[typeId] < VOICE_DEDUPE_MS) return;
+    voiceLastSay[typeId] = now;
+
+    if (delay <= 0) {
+      voiceRequest(typeId, priority);
+      return;
+    }
+    // 先开始解码，等 delay 到了就能直接播
+    if (ctx && voiceUri(typeId)) decodeVoice(typeId, function () {});
+    var timer = setTimeout(function () {
+      try {
+        var at = voiceDelayTimers.indexOf(timer);
+        if (at >= 0) voiceDelayTimers.splice(at, 1);
+        voiceRequest(typeId, priority);
+      } catch (e) { /* ignore */ }
+    }, delay * 1000);
+    voiceDelayTimers.push(timer);
+  }
+
   /* ───────────── 页面可见性 ───────────── */
 
   function onVisibilityChange() {
     try {
       pageHidden = !!document.hidden;
       if (pageHidden) {
+        stopAllVoice();
         stopMusicTimer();
         if (ctx && ctx.state === 'running') {
           suspendedByHide = true;
@@ -600,6 +1019,7 @@
 
   function unlock() {
     try {
+      unlocked = true;
       if (!ensureContext()) return;
       lastUnlockAt = nowMs();
 
@@ -616,6 +1036,19 @@
       } catch (e) { /* ignore */ }
 
       syncMusicTimer();
+      startPredecode();
+    } catch (e) { /* ignore */ }
+  }
+
+  function say(typeId, opts) {
+    try {
+      sayVoice(typeId, opts);
+    } catch (e) { /* ignore */ }
+  }
+
+  function stopVoice() {
+    try {
+      stopAllVoice();
     } catch (e) { /* ignore */ }
   }
 
@@ -649,6 +1082,7 @@
     try {
       muted = !!v;
       writeMuted(muted);
+      if (muted) stopAllVoice();
       applyMasterGain(false);
       syncMusicTimer();
     } catch (e) { /* ignore */ }
@@ -676,6 +1110,8 @@
   Game.Audio = {
     unlock: unlock,
     play: play,
+    say: say,
+    stopVoice: stopVoice,
     startMusic: startMusic,
     stopMusic: stopMusic,
     setMuted: setMuted,
