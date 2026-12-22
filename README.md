@@ -62,6 +62,8 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 | Android | Open the link in Chrome, open the menu, then "Install app" or "Add to Home screen" |
 | Desktop Chrome / Edge | Click the install icon at the right of the address bar |
 
+You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
+
 The first visit downloads about 2 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
@@ -109,6 +111,7 @@ js/
   entities.js         Gameplay: spawning and swimming, bubbles, collisions, bubble merging
                       for big ones, particle effects
   main.js             Startup, canvas, input, main loop, save data
+  install.js          "Add to home screen" guide shown in mobile browsers (PWA only)
 manifest.webmanifest  PWA manifest: app name, icons, full-screen display
 sw.js                 Service worker: caches the game files so it works offline
 icons/                App icons (generated)
@@ -146,7 +149,7 @@ The repository root is the website: GitHub Pages serves `index.html`, `js/`, `ma
 
 When you add or remove a game file, update the `FILES` list in `sw.js` and bump `VERSION` there, so installed copies fetch the new file set.
 
-The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons and service worker; it is meant to be opened directly from disk.
+The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, service worker and install guide; it is meant to be opened directly from disk.
 
 ## Regenerating the voice
 

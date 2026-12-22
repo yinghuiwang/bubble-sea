@@ -9,7 +9,7 @@
  */
 'use strict';
 
-var VERSION = 'v1';
+var VERSION = 'v2';
 var CACHE = 'bubble-sea-' + VERSION;
 var FILES = [
   './',
@@ -23,6 +23,7 @@ var FILES = [
   'js/ui.js',
   'js/entities.js',
   'js/main.js',
+  'js/install.js',
   'icons/icon-32.png',
   'icons/icon-180.png',
   'icons/icon-192.png',
