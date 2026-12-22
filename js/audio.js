@@ -385,6 +385,160 @@
     return 0.4;
   };
 
+  /*
+   * v11：生物的反应音 react。REACT[kind] = { gap, make(t, k, opts) → 时长 }。
+   * 它们会和 catch / escape / rare / bigCatch 同时或紧接着响，所以都短、音量克制；
+   * 每个 kind 各自限流（泡泡雨一次抓很多时 cheer 会密集触发）。
+   */
+  // cheer 的各种表演：都很轻（峰值约 0.07），起音略晚于 catch 的第一个音，只是点缀
+  var CHEER_ANIM = {
+    wiggle: function (t, k) { // 扭一扭：三下左右摆
+      tone(sfxBus, 'sine', 700, 0, t, 0.045, 0.07 * k, 0.006);
+      tone(sfxBus, 'sine', 880, 0, t + 0.06, 0.045, 0.07 * k, 0.006);
+      tone(sfxBus, 'sine', 700, 0, t + 0.12, 0.05, 0.07 * k, 0.006);
+      return 0.18;
+    },
+    flip: function (t, k) { // 翻跟头：上去再下来
+      tone(sfxBus, 'sine', 500, 1000, t, 0.1, 0.07 * k, 0.01);
+      tone(sfxBus, 'sine', 1000, 620, t + 0.1, 0.1, 0.06 * k, 0.01);
+      return 0.22;
+    },
+    spin: function (t, k) { // 转圈：一串越转越高
+      var f = [600, 750, 900, 1050];
+      for (var i = 0; i < f.length; i++) tone(sfxBus, 'sine', f[i], 0, t + i * 0.045, 0.045, 0.065 * k, 0.006);
+      return 0.2;
+    },
+    hop: function (t, k) { // 蹦一下
+      tone(sfxBus, 'triangle', 400, 820, t, 0.09, 0.07 * k, 0.008);
+      return 0.11;
+    },
+    tuck: function (t, k) { // 缩进去……再探出来
+      tone(sfxBus, 'sine', 720, 400, t, 0.07, 0.07 * k, 0.008);
+      tone(sfxBus, 'sine', 500, 920, t + 0.15, 0.06, 0.07 * k, 0.008);
+      return 0.23;
+    },
+    puff: function (t, k) { // 鼓成球：一口气
+      noise(sfxBus, t, 0.2, 0.05 * k, 800, 1400, 1, 0.08);
+      tone(sfxBus, 'sine', 300, 460, t, 0.2, 0.06 * k, 0.06);
+      return 0.22;
+    },
+    spout: function (t, k) { // 喷水柱：往上的小哨音
+      tone(sfxBus, 'sine', 800, 1800, t, 0.2, 0.06 * k, 0.03);
+      noise(sfxBus, t + 0.03, 0.17, 0.03 * k, 4000, 5000, 1.5, 0.04);
+      return 0.22;
+    },
+    flap: function (t, k) { // 扇翅膀：三下软软的"扑"
+      for (var i = 0; i < 3; i++) noise(sfxBus, t + i * 0.07, 0.045, 0.07 * k, 1000, 700, 1, 0.01);
+      return 0.2;
+    },
+    twirl: function (t, k) { // 优雅转身：两个轻轻的高音
+      tone(sfxBus, 'sine', N.E6, 0, t, 0.12, 0.05 * k, 0.01);
+      tone(sfxBus, 'sine', N.G6, 0, t + 0.09, 0.14, 0.05 * k, 0.01);
+      return 0.24;
+    }
+  };
+
+  var REACT = {
+    // 喷墨：湿湿的"噗嗤" + 往下一滑 + 冒一个小泡
+    ink: {
+      gap: 0.25,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.22, 0.14 * k, 1300, 420, 0.7, 0.01);
+        tone(sfxBus, 'sine', 300, 110, t, 0.2, 0.16 * k, 0.01);
+        tone(sfxBus, 'sine', 500, 820, t + 0.26, 0.06, 0.08 * k, 0.008);
+        return 0.34;
+      }
+    },
+    // 电击：卡通的"滋滋滋"——两个音快速交替形成颤音（不用刺耳的锯齿波/高频），末尾往上一挑
+    shock: {
+      gap: 0.3,
+      make: function (t, k) {
+        for (var i = 0; i < 8; i++) {
+          tone(sfxBus, 'triangle', i % 2 ? 660 : 520, 0, t + i * 0.045, 0.04, 0.075 * k, 0.005);
+        }
+        noise(sfxBus, t, 0.36, 0.025 * k, 3000, 3400, 2, 0.03);
+        tone(sfxBus, 'sine', 700, 1050, t + 0.37, 0.07, 0.07 * k, 0.008);
+        return 0.46;
+      }
+    },
+    // 蜇一下：小小的"叮"
+    sting: {
+      gap: 0.25,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 1200, 1760, t, 0.03, 0.06 * k, 0.004);
+        tone(sfxBus, 'sine', 1760, 0, t + 0.03, 0.26, 0.09 * k, 0.004);
+        return 0.3;
+      }
+    },
+    // 熄灯：往下滑的"咻——"，末尾眨一下眼的小高音（不让它听着像"失败"）
+    dark: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 880, 230, t, 0.42, 0.13 * k, 0.02);
+        tone(sfxBus, 'sine', N.E6, 0, t + 0.46, 0.12, 0.04 * k, 0.006);
+        return 0.6;
+      }
+    },
+    // 戳破：四个泡泡接连"啵"掉
+    burst: {
+      gap: 0.25,
+      make: function (t, k) {
+        var f = [700, 920, 640, 1020];
+        for (var i = 0; i < f.length; i++) {
+          var st = t + i * 0.09;
+          noise(sfxBus, st, 0.03, 0.07 * k, 2200, 3000, 0.8, 0.003);
+          tone(sfxBus, 'sine', f[i], f[i] * 1.6, st, 0.045, 0.11 * k, 0.004);
+        }
+        return 0.34;
+      }
+    },
+    // 吓跑：尾巴拍水——低低的"咚" + "哗" + 两滴水珠
+    scare: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 170, 90, t, 0.1, 0.18 * k, 0.006);
+        noise(sfxBus, t + 0.01, 0.3, 0.15 * k, 600, 1900, 0.7, 0.012);
+        tone(sfxBus, 'sine', 1200, 1650, t + 0.24, 0.04, 0.05 * k, 0.005);
+        tone(sfxBus, 'sine', 1400, 1900, t + 0.32, 0.04, 0.045 * k, 0.005);
+        return 0.38;
+      }
+    },
+    // 隐身："嗖"地往上飘走
+    hide: {
+      gap: 0.25,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.3, 0.06 * k, 2500, 6000, 1.2, 0.06);
+        tone(sfxBus, 'sine', 900, 2400, t, 0.28, 0.06 * k, 0.05);
+        return 0.32;
+      }
+    },
+    // 奖励星星：一串上行的叮当
+    bonus: {
+      gap: 0.25,
+      make: function (t, k) {
+        var f = [N.E6, N.G6, 1760.0, N.C7];
+        for (var i = 0; i < f.length; i++) {
+          tone(sfxBus, 'sine', f[i], 0, t + i * 0.08, 0.26, 0.095 * k, 0.004);
+        }
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.34, 0.3, 0.04 * k, 0.006);
+        return 0.65;
+      }
+    },
+    // 表演：按 anim 选一个很轻的俏皮短音；缺省 / 未知 anim 用通用的一下
+    cheer: {
+      gap: 0.2,
+      make: function (t, k, opts) {
+        var anim = opts && typeof opts === 'object' ? opts.anim : null;
+        var st = t + 0.1; // 让开 catch 的第一个音
+        if (typeof anim === 'string' && Object.prototype.hasOwnProperty.call(CHEER_ANIM, anim)) {
+          return 0.1 + CHEER_ANIM[anim](st, k);
+        }
+        tone(sfxBus, 'sine', 660, 880, st, 0.08, 0.07 * k, 0.008);
+        return 0.2;
+      }
+    }
+  };
+
   // secure 用的音阶：加固得越多，音越高
   var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
 
@@ -399,6 +553,30 @@
   }
 
   var SFX = {
+    // 生物的反应音：按 opts.kind 分派，各 kind 各自限流；kind 缺省 / 未知时静默
+    react: {
+      gap: 0.2,
+      sub: function (opts) {
+        var kind = opts && typeof opts === 'object' ? opts.kind : null;
+        if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(REACT, kind)) return null;
+        return { id: kind, gap: REACT[kind].gap };
+      },
+      make: function (t, k, opts) {
+        return REACT[opts.kind].make(t, k, opts);
+      }
+    },
+
+    // 贝壳被电麻时点屏幕："麻麻"的一小下——两个相差十几 Hz 的音形成嗡嗡的拍音。
+    // 孩子可能狂点：很短、很轻，最小间隔 0.3 秒
+    stunned: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'triangle', 220, 0, t, 0.14, 0.08 * k, 0.015);
+        tone(sfxBus, 'triangle', 236, 0, t, 0.14, 0.07 * k, 0.015);
+        return 0.16;
+      }
+    },
+
     // 道具图标飞向贝壳/泡泡：很轻的"咻"。约 0.38 秒就收干净，0.5 秒后的 itemUse 进来时它已经没声了
     itemFly: {
       gap: 0.15,
@@ -761,10 +939,19 @@
 
     var def = SFX[name];
     var now = ctx.currentTime;
-    var st = sfxState[name] || (sfxState[name] = { last: -1e9, ends: [] });
 
-    // 1) 同名音效的最小间隔：过密的触发直接丢弃
-    if (now - st.last < def.gap) return;
+    // 有"子类"的音效（react 按 kind）各自限流；sub 返回 null 表示这次不出声
+    var stKey = name, gap = def.gap;
+    if (def.sub) {
+      var sub = def.sub(opts);
+      if (!sub) return;
+      stKey = name + ':' + sub.id;
+      gap = sub.gap;
+    }
+    var st = sfxState[stKey] || (sfxState[stKey] = { last: -1e9, ends: [] });
+
+    // 1) 同名（同子类）音效的最小间隔：过密的触发直接丢弃
+    if (now - st.last < gap) return;
 
     // 2) 同名音效仍在发声的越多，新的一份越轻，避免越叠越响
     var active = 0, alive = [];
@@ -904,10 +1091,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v10 为 62 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v11 为 67 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 110 = 当前语言全部 98 段（含 36 段介绍）都放得下，还剩 12 段余量给刚切走的语言。
-  var VOICE_CACHE_MAX = 110;
+  // 120 = 当前语言全部 104 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 120;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer

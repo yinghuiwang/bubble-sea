@@ -62,7 +62,9 @@
     // v9：关卡
     level: { n: 1, stars: 0, goal: levelDefOf(1).goal },
     // v10：贝壳等级、泡泡等级（各 1 ~ 上限）
-    gear: { shell: 1, bubble: 1 }
+    gear: { shell: 1, bubble: 1 },
+    // v11：正在生效的捣乱 { ink?, stun?, sting?, dark? }，每项 { left, total, ... }；不进存档
+    debuffs: {}
   });
 
   /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
@@ -176,6 +178,8 @@
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
   var celQueue = [];              // 排队等着播的庆祝（levelUp 排最前；newFriend 最多排 3 个）
   var pendingUp = { shell: 0, bubble: 0 };   // 已用掉、图标还没飞到的升级数
+  var saidReact = {};             // 本次打开游戏后哪些捣乱已经用语音解释过
+  var lastStunnedAt = -99;        // 上一次播 'stunned' 提示音的游戏时间
   var saidStruggle = false;       // 本次打开游戏后是否已经说过 'ui.struggle'
   var lastEscapeSay = -99;        // 上一次说 'ui.escape' 的游戏时间（限流）
   var soundQueue = [];            // 延迟音效 [{ name, delay }]
@@ -522,6 +526,55 @@
       call('Audio', 'say', 'ui.escape', { priority: 0 });
     },
 
+    /**
+     * v11：某只生物做出了反应（Entities 在 wrap / catch / escape 时通知）。
+     * 捣乱类按难度倍率写 state.debuffs（简单难度或护盾生效时不写）；bonus 直接加星；都播 'react' 音效。
+     */
+    onReact: function (type, reaction, x, y) {
+      if (!reaction || typeof reaction.kind !== 'string') return;
+      var kind = reaction.kind;
+      var m = currentDifficulty().react;
+      m = typeof m === 'number' && isFinite(m) ? Math.max(0, m) : 1;
+      var active = m > 0 && !state.effects.shield, took = false;
+
+      if (kind === 'ink' && active) {
+        took = setDebuff('ink', posNum(reaction.time, 3) * m);
+        var ink = state.debuffs.ink, area = Math.max(0, Math.min(1, posNum(reaction.area, 0.3)));
+        if (ink) {
+          ink.area = Math.max(typeof ink.area === 'number' ? ink.area : 0, area);   // 重复喷墨：不叠加，取大的那片
+          if (typeof ink.seed !== 'number') ink.seed = Math.random();
+        }
+      } else if (kind === 'shock' && active) {
+        took = setDebuff('stun', posNum(reaction.stun, 2) * m);
+      } else if (kind === 'sting' && active) {
+        took = setDebuff('sting', posNum(reaction.time, 3) * m);
+        var st = state.debuffs.sting, slow = Math.max(0.1, Math.min(1, posNum(reaction.slow, 0.5)));
+        if (st) st.slow = typeof st.slow === 'number' ? Math.min(st.slow, slow) : slow;
+      } else if (kind === 'dark' && active) {
+        took = setDebuff('dark', posNum(reaction.time, 3) * m);
+      } else if (kind === 'bonus') {
+        var n = Math.floor(posNum(reaction.stars, 0));
+        if (n > 0) {
+          state.stars += n;                      // 不乘任何倍率；计入总星星和本关进度，可以过关
+          var levelUp = advanceLevel(n);
+          if (levelUp) {
+            var cur = state.celebration;
+            // 这次捕获自己的庆祝刚刚上场（或已有 levelUp）：排在后面；否则立刻亮相
+            if ((cur && (cur.kind === 'levelUp' || cur.time < 0.05)) || (celQueue.length > 0 && celQueue[0].kind === 'levelUp')) queueLevelUp(levelUp);
+            else showCelebration(levelUp);
+          }
+          save();
+        }
+      }
+
+      call('Audio', 'play', 'react', { kind: kind, anim: reaction.anim });
+      // 有语音的捣乱：本次启动内第一次真正生效时解释一句
+      if (took && !saidReact[kind]) {
+        saidReact[kind] = true;
+        call('Audio', 'say', 'ui.react.' + kind, { priority: 0, delay: 0.4 });
+      }
+    },
+
     /** v9：重新开始 —— 清空关卡、星星、图鉴、道具，回到第 1 关。难度、语言、静音不动。 */
     resetProgress: function () {
       var k;
@@ -529,6 +582,7 @@
       for (k in state.caught) if (Object.prototype.hasOwnProperty.call(state.caught, k)) delete state.caught[k];
       for (k in state.items) if (Object.prototype.hasOwnProperty.call(state.items, k)) delete state.items[k];
       for (k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
+      clearDebuffs();
       setLevel(1, 0);
       state.gear.shell = 1;
       state.gear.bubble = 1;
@@ -549,6 +603,31 @@
       save();
     }
   };
+
+  function posNum(v, d) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : d; }
+
+  /**
+   * 写入一个捣乱：重复触发时取较长的剩余时间，不叠加。
+   * 续时的时候把"已经过去的时间"留在 total 里，这样墨 / 黑暗不会重新淡入闪一下。返回是否生效。
+   */
+  function setDebuff(id, seconds) {
+    if (!(seconds > 0)) return false;
+    var d = state.debuffs[id];
+    if (d && d.left > 0) {
+      if (seconds > d.left) {
+        var elapsed = Math.max(0, d.total - d.left);
+        d.left = seconds;
+        d.total = seconds + elapsed;
+      }
+    } else {
+      state.debuffs[id] = { left: seconds, total: seconds };
+    }
+    return true;
+  }
+
+  function clearDebuffs() {
+    for (var k in state.debuffs) if (Object.prototype.hasOwnProperty.call(state.debuffs, k)) delete state.debuffs[k];
+  }
 
   /** 道具掉落结算（在加星之后）。 */
   function rollItemDrop(type, x, y) {
@@ -633,6 +712,23 @@
     save();
     return { shell: state.gear.shell, bubble: state.gear.bubble };
   };
+  /**
+   * 直接对屏幕中央触发某种生物某个时机（'wrap' | 'catch' | 'escape'，省略则全部）的反应。
+   * 返回触发了的反应列表。
+   */
+  debug.react = function (typeId, on) {
+    var type = fishDef(typeId);
+    if (!type) return [];
+    var list = Array.isArray(type.react) ? type.react.filter(function (r) { return r && (!on || r.on === on); }) : [];
+    var x = Game.view.w / 2, y = Game.view.h * 0.42;
+    var done = false;
+    if (world && has('Entities', 'react')) {
+      try { done = Game.Entities.react(world, type, on, x, y, Game.view) === true; } catch (e) { warnOnce('Entities.react', e); }
+    }
+    if (!done) for (var i = 0; i < list.length; i++) Game.actions.onReact(type, list[i], x, y);
+    return list;
+  };
+  debug.clearDebuffs = function () { clearDebuffs(); };
   debug.clearEffects = function () {
     for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
   };
@@ -672,6 +768,18 @@
           call('Audio', 'play', 'effectEnd');
         }
       }
+    }
+
+    // v11：捣乱的倒计时 —— 只在真正在玩时走；回到标题页就清空
+    if (state.scene === 'play' && !state.restReminder) {
+      for (var dk in state.debuffs) {
+        if (!Object.prototype.hasOwnProperty.call(state.debuffs, dk)) continue;
+        var db = state.debuffs[dk];
+        if (db && typeof db.left === 'number') db.left -= dt;
+        if (!db || !(db.left > 0)) delete state.debuffs[dk];
+      }
+    } else if (state.scene === 'title') {
+      clearDebuffs();
     }
 
     // 道具爆出动画
@@ -813,7 +921,17 @@
     if (state.scene !== 'play' || state.restReminder || !world) return;
     if (!has('Entities', 'shoot')) return;
     var fired = call('Entities', 'shoot', world, x, y, view);
-    if (fired !== false) call('Audio', 'play', 'shoot');   // 泡泡太多被忽略时不出声，也不提示
+    if (fired === 'stunned') {
+      // 被电麻了：没吐出泡泡，只有"麻麻"的提示音（最小间隔 0.3 秒）
+      if (t - lastStunnedAt >= 0.3) { lastStunnedAt = t; call('Audio', 'play', 'stunned'); }
+      return;
+    }
+    if (fired !== false) {
+      call('Audio', 'play', 'shoot');   // 泡泡太多被忽略时不出声，也不提示
+      // 墨还在：每成功发射一次（多发也算一次点击）擦掉一点
+      var ink = state.debuffs.ink;
+      if (ink && ink.left > 0) ink.left = Math.max(0, ink.left - cfgNum('INK_WIPE', 0.35));
+    }
   }
 
   /** 点击判定的位移阈值：鼠标保持原手感；触屏手指容易抖，按 max(10px, 12*s)。 */

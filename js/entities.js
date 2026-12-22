@@ -160,6 +160,292 @@
     return clamp(n, 1, 8);
   }
 
+  /* ───────────── 各有脾气的反应（v11） ───────────── */
+
+  /** 正在生效的捣乱（state.debuffs，由 main 维护倒计时）；没有则 null。 */
+  function debuff(id) {
+    var st = Game.state, d = st && st.debuffs;
+    return d && d[id] && d[id].left > 0 ? d[id] : null;
+  }
+
+  /** 捣乱类反应的强度：难度的 react 倍率；简单难度（0）或泡泡护盾生效时为 0 → 只播动画。 */
+  function reactPower() {
+    if (fx('shield')) return 0;
+    var m = diff().react;
+    return typeof m === 'number' && isFinite(m) ? Math.max(0, m) : 1;
+  }
+
+  var CHEER_DUR = { wiggle: 0.7, flip: 0.8, spin: 0.9, hop: 0.6, tuck: 1, puff: 0.9, spout: 0.8, flap: 0.8, twirl: 0.9 };
+  var DEFAULT_CHEER = { on: 'catch', kind: 'cheer', anim: 'wiggle' };
+  var INK_COLOR = '#2b1b3d', STING_COLOR = '#c58bff';
+
+  function notifyReact(type, r, x, y) {
+    var a = Game.actions;
+    if (!a || typeof a.onReact !== 'function') return;
+    try { a.onReact(type, r, x, y); } catch (err) { warnOnce('actions.onReact', err); }
+  }
+
+  /** 在某个时机触发这只生物 react 里 on 匹配的所有反应；react 里完全没有 cheer 的，捕获时默认扭一扭。 */
+  function triggerReact(world, f, on, view) {
+    var list = f.type && f.type.react, hasCheer = false;
+    if (Array.isArray(list)) {
+      for (var i = 0; i < list.length; i++) {
+        var r = list[i];
+        if (!r) continue;
+        if (r.kind === 'cheer') hasCheer = true;
+        if (r.on === on) doReact(world, f, r, view);
+      }
+    }
+    if (on === 'catch' && !hasCheer) doReact(world, f, DEFAULT_CHEER, view);
+  }
+
+  function doReact(world, f, r, view) {
+    var s = view.s, L = world.launcher, x = f.x, y = f.y, i, a, v, o;
+    var power = reactPower();          // 要在通知 main 之前取（两边看到的是同一个护盾状态）
+    notifyReact(f.type, r, x, y);      // main：写 debuffs / 加星 / 播音效
+
+    switch (r.kind) {
+      case 'ink':
+        // 一团墨从它身上喷出来；之后由整屏墨层（state.debuffs.ink）接管
+        for (i = 0; i < 12; i++) {
+          a = rand(0, TAU); v = rand(120, 420) * s;
+          addParticle(world, { kind: 'blob', x: x, y: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 60 * s, r: rand(18, 40) * s, color: INK_COLOR, age: 0, life: rand(0.35, 0.6) });
+        }
+        break;
+      case 'shock':
+        world.zaps.push({ f: f, t: 0, dur: power > 0 ? 0.4 : 0.2, small: !(power > 0) });
+        L.recoil = Math.max(L.recoil, power > 0 ? 1 : 0.6);     // 贝壳抖一下
+        if (power > 0) { world.glow = Math.max(world.glow, 1); world.glowColor = '#fff36d'; }
+        break;
+      case 'sting':
+        addParticle(world, { kind: 'ring', x: x, y: y, r0: f.r * 0.6, r1: f.r * 2.2, lw: Math.max(2, 5 * s), color: STING_COLOR, age: 0, life: 0.5 });
+        addParticle(world, { kind: 'ring', x: L.x, y: L.y, r0: 30 * s, r1: 90 * s, lw: Math.max(2, 5 * s), color: STING_COLOR, age: -0.15, life: 0.5 });
+        break;
+      case 'dark':
+        if (!(power > 0)) world.dimT = 0.45;    // 不生效：灯只是闪一下
+        break;
+      case 'burst':
+        var rad = Math.max(0, num(r.radius, 200)) * s;
+        // 刺一竖 / 钳子咔嚓：一圈向外的小尖刺
+        addParticle(world, { kind: 'ring', x: x, y: y, r0: f.r * 0.8, r1: power > 0 ? Math.max(f.r * 1.5, rad) : f.r * 1.8, lw: Math.max(2, 4 * s), color: '#ffffff', age: 0, life: 0.4 });
+        for (i = 0; i < 8; i++) {
+          a = TAU * i / 8; v = 260 * s;
+          addParticle(world, { kind: 'sparkle', x: x + Math.cos(a) * f.r, y: y + Math.sin(a) * f.r, vx: Math.cos(a) * v, vy: Math.sin(a) * v, g: 0, r: 9 * s, color: '#ffffff', age: 0, life: 0.3 });
+        }
+        if (power > 0) {
+          // 范围内正在飞的泡泡全部破掉（world.bubbles 里只有还没包住谁的；包住别人的、大家伙身上的不在这里）
+          for (i = 0; i < world.bubbles.length; i++) {
+            o = world.bubbles[i];
+            if (o.dead || (o.x - x) * (o.x - x) + (o.y - y) * (o.y - y) > rad * rad) continue;
+            o.dead = true;
+            popBubble(world, o, view);
+          }
+        }
+        break;
+      case 'scare':
+        for (i = 0; i < world.fishes.length; i++) {
+          o = world.fishes[i];
+          if (o === f || o.big || o.state !== 'swim' || !onScreenX(o, view)) continue;
+          if (power > 0) o.scare = Math.max(num(o.scare, 0), num(r.time, 2) * power);
+          else o.shiver = 0.5;       // 简单难度 / 护盾：只是集体抖一下
+        }
+        break;
+      case 'hide':
+        f.hideT = power > 0 ? num(r.time, 3) * power : 0.4;
+        f.hideAll = f.hideT;
+        break;
+      case 'bonus':
+        burstStars(world, x, y, num(r.stars, 1), view);          // 额外一圈星星雨，飞向星星计数器
+        addParticle(world, { kind: 'ring', x: x, y: y, r0: f.r, r1: f.r * 2.6, lw: Math.max(3, 7 * s), color: '#ffe680', age: 0, life: 0.6 });
+        break;
+      case 'cheer':
+        var anim = CHEER_DUR[r.anim] ? r.anim : 'wiggle';
+        f.cheer = { anim: anim, t: 0, dur: CHEER_DUR[anim] };
+        if (anim === 'spout') {
+          for (i = 0; i < 12; i++) {
+            addParticle(world, { kind: 'sparkle', x: x + rand(-0.1, 0.1) * f.r, y: y - f.r * 0.8, vx: rand(-45, 45) * s, vy: -rand(260, 420) * s, g: 620 * s, r: rand(8, 13) * s, color: i % 3 ? '#9fe3ff' : '#ffffff', age: 0, life: rand(0.6, 0.9) });
+          }
+        }
+        break;
+      default: break;
+    }
+  }
+
+  function stepCheer(f, dt) {
+    var c = f.cheer;
+    c.t += dt;
+    if (c.anim === 'puff' && f.state === 'struggle') c.t = Math.min(c.t, c.dur * 0.5);   // 挣扎期间一直鼓着
+    if (c.t >= c.dur) f.cheer = null;
+  }
+
+  /** 表演动画当前的姿势，写进 CH（位移 / 旋转 / 缩放 / puff / tuck）。没有在表演时返回 false。 */
+  var CH = { dx: 0, dy: 0, rot: 0, sx: 1, sy: 1, puff: 0, tuck: 0 };
+  function cheerPose(f) {
+    CH.dx = 0; CH.dy = 0; CH.rot = 0; CH.sx = 1; CH.sy = 1; CH.puff = 0; CH.tuck = 0;
+    var c = f.cheer;
+    if (!c) return false;
+    var u = clamp(c.t / c.dur, 0, 1), e = u * u * (3 - 2 * u), face = f.face || f.dir || 1;
+    var bell = u < 0.25 ? u / 0.25 : (u > 0.7 ? (1 - u) / 0.3 : 1);       // 推上去 → 停一会儿 → 回来
+    switch (c.anim) {
+      case 'flip': CH.rot = -TAU * e * face; break;
+      case 'spin': CH.rot = 2 * TAU * e; break;
+      case 'hop': CH.dy = -f.r * 0.9 * Math.sin(Math.PI * u); break;
+      case 'tuck': CH.tuck = clamp(bell, 0, 1); break;
+      case 'puff': CH.puff = clamp(bell, 0, 1); break;
+      case 'spout': CH.dy = -f.r * 0.25 * Math.sin(Math.PI * u); CH.sy = 1 + 0.08 * Math.sin(Math.PI * u); break;
+      case 'flap': CH.sy = 1 + 0.35 * Math.sin(u * TAU * 2.5) * (1 - 0.4 * u); break;
+      case 'twirl': CH.sx = Math.cos(u * TAU * 2); if (Math.abs(CH.sx) < 0.08) CH.sx = CH.sx < 0 ? -0.08 : 0.08; break;
+      default: CH.rot = Math.sin(u * TAU * 3) * 0.38 * (1 - u); CH.dx = Math.sin(u * TAU * 3) * f.r * 0.12 * (1 - u); break;   // wiggle
+    }
+    return true;
+  }
+
+  function updateReacts(world, dt, view) {
+    var i, w;
+    for (i = 0, w = 0; i < world.zaps.length; i++) {
+      world.zaps[i].t += dt;
+      if (world.zaps[i].t < world.zaps[i].dur) world.zaps[w++] = world.zaps[i];
+    }
+    world.zaps.length = w;
+    if (world.dimT > 0) world.dimT = Math.max(0, world.dimT - dt);
+  }
+
+  /** 贝壳身上的捣乱状态：电麻的剩余时间环、被蜇的紫色小波纹。 */
+  function drawLauncherDebuffs(ctx, world, view, t) {
+    var L = world.launcher, s = view.s, stun = debuff('stun'), sting = debuff('sting');
+    if (!stun && !sting) return;
+    ctx.save();
+    try {
+      ctx.lineCap = 'round';
+      if (sting) {
+        var k = clamp(sting.left / 0.4, 0, 1);
+        for (var i = 0; i < 2; i++) {
+          var ph = (t * 1.6 + i * 0.5) % 1;
+          ctx.globalAlpha = 0.55 * (1 - ph) * k;
+          ctx.strokeStyle = STING_COLOR;
+          ctx.lineWidth = Math.max(2, 4 * s);
+          ctx.beginPath(); ctx.arc(L.x, L.y, (50 + 34 * ph) * s, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+        }
+      }
+      if (stun) {
+        var cy = L.y - 92 * s, rr = Math.max(11, 16 * s), frac = clamp(stun.left / Math.max(0.01, num(stun.total, stun.left)), 0, 1);
+        ctx.globalAlpha = 0.9;
+        ctx.fillStyle = 'rgba(40,40,70,0.45)';
+        ctx.beginPath(); ctx.arc(L.x, cy, rr * 1.25, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+        ctx.lineWidth = Math.max(3, 5 * s);
+        ctx.beginPath(); ctx.arc(L.x, cy, rr, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = '#fff36d';
+        ctx.beginPath(); ctx.arc(L.x, cy, rr, -Math.PI / 2, -Math.PI / 2 + TAU * Math.max(0.001, frac)); ctx.stroke();
+        // 中间一个小闪电
+        ctx.fillStyle = '#fff36d';
+        ctx.beginPath();
+        ctx.moveTo(L.x + rr * 0.15, cy - rr * 0.6); ctx.lineTo(L.x - rr * 0.35, cy + rr * 0.1); ctx.lineTo(L.x - rr * 0.02, cy + rr * 0.1);
+        ctx.lineTo(L.x - rr * 0.15, cy + rr * 0.6); ctx.lineTo(L.x + rr * 0.35, cy - rr * 0.1); ctx.lineTo(L.x + rr * 0.02, cy - rr * 0.1);
+        ctx.closePath(); ctx.fill();
+      }
+    } catch (err) { warnOnce('drawLauncherDebuffs', err); }
+    ctx.restore();
+  }
+
+  function drawZaps(ctx, world, view, t) {
+    var L = world.launcher, s = view.s;
+    for (var i = 0; i < world.zaps.length; i++) {
+      var z = world.zaps[i], x1 = z.f.x, y1 = z.f.y, x2 = L.x, y2 = L.y - 20 * s;
+      if (z.small) {
+        // 不生效：只在它身边闪一道很短的小电火花
+        var dx = x2 - x1, dy = y2 - y1, d = Math.sqrt(dx * dx + dy * dy) || 1, len = Math.min(d, z.f.r + 70 * s);
+        x2 = x1 + dx / d * len; y2 = y1 + dy / d * len;
+      }
+      if (art('drawZap', ctx, x1, y1, x2, y2, t)) continue;
+      ctx.save();
+      try {
+        ctx.globalAlpha = 0.9 * (1 - z.t / z.dur * 0.5);
+        ctx.strokeStyle = '#fff36d';
+        ctx.lineWidth = Math.max(2, 5 * s);
+        ctx.lineJoin = 'round';
+        ctx.beginPath(); ctx.moveTo(x1, y1);
+        for (var k = 1; k < 6; k++) {
+          var q = k / 6, off = (k % 2 ? 1 : -1) * 16 * s * Math.sin(t * 60 + k);
+          ctx.lineTo(x1 + (x2 - x1) * q - (y2 - y1) / 100 * off, y1 + (y2 - y1) * q + (x2 - x1) / 100 * off);
+        }
+        ctx.lineTo(x2, y2); ctx.stroke();
+      } catch (err) { warnOnce('drawZap', err); }
+      ctx.restore();
+    }
+  }
+
+  /** 墨层和黑暗层：盖在整个世界（生物、泡泡、粒子、发射器）之上、UI 之下。 */
+  var LIGHTS = [], LIGHT_POOL = [];
+  function addLight(x, y, r) {
+    var n = LIGHTS.length, o = LIGHT_POOL[n] || (LIGHT_POOL[n] = { x: 0, y: 0, r: 0 });
+    o.x = x; o.y = y; o.r = r;
+    LIGHTS.push(o);
+  }
+
+  function drawOverlays(ctx, world, view, t) {
+    var s = view.s, w = view.w, h = view.h, i;
+    var ink = debuff('ink');
+    if (ink) {
+      var el = Math.max(0, num(ink.total, ink.left) - ink.left);
+      var amount = clamp(num(ink.area, 0.3), 0, 1) * clamp(el / 0.25, 0, 1) * clamp(ink.left / 0.8, 0, 1);   // 0.25 秒淡入，最后 0.8 秒淡出
+      if (amount > 0.003 && !art('drawInk', ctx, w, h, amount, num(ink.seed, 1), t)) {
+        // 兜底：几团按 seed 固定位置的深色圆
+        var sd = Math.floor(num(ink.seed, 1) * 1000) % 997, n = Math.max(1, Math.round(amount * 14));
+        for (i = 0; i < n; i++) {
+          sd = (sd * 73 + 41) % 997;
+          var ix = (sd / 997) * w; sd = (sd * 73 + 41) % 997;
+          var iy = (0.12 + 0.6 * sd / 997) * h;
+          fbCircle(ctx, ix, iy, Math.min(w, h) * 0.2, INK_COLOR, null, 0.8 * clamp(amount * 4, 0, 1));
+        }
+      }
+    }
+
+    var dark = debuff('dark'), alpha = 0;
+    if (dark) {
+      var de = Math.max(0, num(dark.total, dark.left) - dark.left);
+      alpha = 0.8 * clamp(de / 0.4, 0, 1) * clamp(dark.left / 0.6, 0, 1);                                   // 0.4 秒淡入，0.6 秒淡出
+    } else if (world.dimT > 0) {
+      alpha = 0.3 * Math.sin(Math.PI * clamp(world.dimT / 0.45, 0, 1));
+    }
+    if (alpha > 0.005) {
+      LIGHTS.length = 0;
+      var L = world.launcher;
+      addLight(L.x, L.y, 150 * s);                                         // 贝壳：大光圈
+      for (i = 0; i < world.fishes.length; i++) {
+        var f = world.fishes[i];
+        addLight(f.x, f.y, Math.max(f.r * 1.8, f.state === 'swim' ? 0 : num(f.bubbleR, 0) * 1.15, f.big ? num(f.bR, 0) * 1.1 : 0));
+      }
+      for (i = 0; i < world.bubbles.length; i++) {
+        var b = world.bubbles[i];
+        addLight(b.x, b.y, Math.max(b.r * 1.5, 42 * s));
+      }
+      if (!art('drawDark', ctx, w, h, alpha, LIGHTS)) {
+        ctx.save();
+        try { ctx.globalAlpha = alpha * 0.55; ctx.fillStyle = '#061233'; ctx.fillRect(0, 0, w, h); } catch (_) { /* ignore */ }
+        ctx.restore();
+      }
+    }
+  }
+
+  /** 受惊的小汗滴。 */
+  function drawSweat(ctx, f, t) {
+    ctx.save();
+    try {
+      var r = Math.max(4, f.r * 0.2), x = f.x + (f.face || f.dir) * f.r * 0.5, y = f.y - f.r * (1.15 + 0.12 * Math.sin(t * 14));
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = '#bfeaff';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, r * 0.25);
+      ctx.beginPath();
+      ctx.moveTo(x, y - r * 1.5);
+      ctx.quadraticCurveTo(x + r * 1.1, y + r * 0.2, x, y + r);
+      ctx.quadraticCurveTo(x - r * 1.1, y + r * 0.2, x, y - r * 1.5);
+      ctx.fill(); ctx.stroke();
+    } catch (err) { warnOnce('drawSweat', err); }
+    ctx.restore();
+  }
+
   function hitScale() { return num(cfg().HIT_SCALE, 1.35) * num(diff().hit, 1); }
 
   /* ───────────── 布局（全部按 view 实时计算） ───────────── */
@@ -389,7 +675,7 @@
   function predictFish(world, f, T, view) {
     var m = f.mv;
     var scale = world.spd * (f.big ? (1 - 0.45 * f.merged / f.need) : 1);
-    PRED.x = f.x + f.dir * num(f.vavg, 0) * (0.5 + 0.5 * num(f.k, 1)) * T;
+    PRED.x = f.x + f.dir * num(f.vavg, 0) * (0.5 + 0.5 * num(f.k, 1)) * T * (f.scare > 0 ? num(cfg().SCARE_SPEED, 1.8) : 1);
     moveBand(f, view, moveAmp(f, m, view));
     PRED.y = YB.base + moveYOffset(f, m, f.mt + T * scale) * YB.amp + (f.rise > 0 ? f.rise : 0);
   }
@@ -521,6 +807,13 @@
     if (f.state === 'struggle') return updateStruggle(world, f, dt, view);
 
     var speed = stepMove(f, dt, view, world.spd);   // 按各自的游动方式（v8）
+    if (f.scare > 0) {                              // 受惊（v11）：加速游一阵
+      speed *= num(cfg().SCARE_SPEED, 1.8);
+      f.scare -= dt;
+      f.effort = 1;
+    }
+    if (f.shiver > 0) f.shiver -= dt;
+    if (f.hideT > 0) f.hideT -= dt;
     if (f.flee > 0) {
       // 刚刺破泡泡：得意地快快溜走一小段，这期间包不住
       speed *= 1 + 1.6 * Math.min(1, f.flee / FLEE_TIME);
@@ -692,7 +985,8 @@
   /** 一个泡泡融合进大家伙身上的泡泡。融合满则捕获。 */
   function mergeInto(world, b, f, view, count) {
     var s = view.s;
-    if (f.merged === 0) { f.bR = Math.max(b.r * 0.6, f.r * 0.2); f.bV = 0; }
+    var first = f.merged === 0;   // 第一个泡泡（每次从 0 层重新开始也算）：触发 wrap 反应
+    if (first) { f.bR = Math.max(b.r * 0.6, f.r * 0.2); f.bV = 0; }
     var giant = fx('giant');   // 超级泡泡：一次算 mergeCount 个（不超过 need）
     f.merged = Math.min(f.need, f.merged + (count > 0 ? count : (giant ? Math.max(1, Math.round(num(giant.mergeCount, 2))) : 1)));
     f.bT = bigTarget(f);
@@ -701,6 +995,7 @@
     f.idleT = 0;
     f.popT = 0;                   // 有新泡泡融合：掉层计时重置
     f.warn = 0;
+    if (first) triggerReact(world, f, 'wrap', view);
     if (world.hintFish === f) world.hintFish = null;
 
     // 融合点：小泡泡 + 闪光
@@ -731,6 +1026,7 @@
     bigGone(world);
     bigCatchFx(world, f, view);
     notifyCatch(f.type, f.x, f.y);
+    triggerReact(world, f, 'catch', view);
   }
 
   /** 捕获大家伙时的世界内特效：冲击波光环、彩虹闪光、小烟花、流星般的一串星星、小鱼跳一下、轻微晃动。 */
@@ -944,6 +1240,8 @@
     f.oy = b.y - f.y;
     if (world.hintFish === f) world.hintFish = null;
 
+    triggerReact(world, f, 'wrap', view);   // v11：泡泡刚包住的那一刻（进入挣扎 / 直接捕获之前）
+
     var pop = f.type.pop, fer = ferocity();
     var taps = pop ? Math.round(num(pop.taps, 0)) - (fx('giant') ? 1 : 0) : 0;   // 超级泡泡：少点一下
     if (fer > 0 && taps > 0) {
@@ -969,6 +1267,7 @@
     burstStars(world, f.x, f.y, num(f.type.stars, 1) * (fx('double') ? 2 : 1), view);   // 双倍星星：星星特效也更多
     burstSparkles(world, f.x, f.y, 10, view, 260);
     notifyCatch(f.type, f.x, f.y);
+    triggerReact(world, f, 'catch', view);
   }
 
   /** 不经泡泡直接捕获（彩虹网）：自由游动或挣扎中的都行。 */
@@ -1034,6 +1333,7 @@
     f.bubbleR = 0; f.ox = 0; f.oy = 0;
     f.rainMark = false;
     notifyAction('onEscape', f.type, f.x, f.y);
+    triggerReact(world, f, 'escape', view);
   }
 
   /** 点击处是否落在某个挣扎泡泡的（宽松）范围内；返回最近的那只。 */
@@ -1076,6 +1376,7 @@
     }
     playSound('escape');
     if (f.merged <= 0) { f.merged = 0; f.bR = 0; f.bV = 0; f.bT = 0; }   // 掉光了：恢复自由，可以游走
+    triggerReact(world, f, 'escape', view);                               // v11：每挣破一层都算一次
   }
 
   /* ───────────── 彩虹网（v9） ───────────── */
@@ -1161,6 +1462,7 @@
   /** 返回 false 表示该泡泡应移除。 */
   function updateBubble(world, b, dt, view) {
     var f;
+    if (b.dead) return false;   // 被 burst 戳破了
     if (b.state === 'fly') {
       b.r = flyRadius(view);
       if (b.aim && !catchable(b.aim)) b.aim = null;   // 它已经被别的泡泡包走了：恢复"碰到谁算谁"
@@ -1233,6 +1535,8 @@
    * 多发的"其余"泡泡（v10）：各自飞向离点击处最近的其他可捕获生物（互不重复、也不和第一个重复）；
    * 没有目标的在点击处两侧约 1.2 个泡泡半径处散开。磁铁生效时各自追踪自己的目标。
    */
+  var stingNow = false;   // 这一次点击吐出的泡泡是不是被蜇慢了的
+
   function fireExtras(world, view, tapX, tapY, count, mainFish, mainAngle, spd) {
     var L = world.launcher, s = view.s, hs = hitScale(), magnet = !!fx('magnet');
     var cands = [], i, f;
@@ -1280,7 +1584,7 @@
       world.bubbles.push({
         state: 'fly', extra: true, aimBig: aimBig, target: target, aim: aim,
         x: bx, y: by, tx: tx, ty: ty,
-        minSpeed: far / MAX_FLY_TIME * spd, spd: spd,
+        minSpeed: far / MAX_FLY_TIME * spd, spd: spd, sting: stingNow,
         r: flyRadius(view), time: 0
       });
     }
@@ -1688,6 +1992,7 @@
   }
 
   var HAPPY_OPTS = { happy: true, effort: 0.25 };
+  var CHEER_OPTS = { happy: true, effort: 0.25, puff: 0, tuck: 0 };
 
   /** 画一条自由游动的鱼：带 effort；wave / leap / zigzag 让身体跟着路线抬头低头。 */
   function paintSwimmer(ctx, f, t) {
@@ -1696,16 +2001,26 @@
       o.effort = clamp(num(f.effort, 0), 0, 1);
       if (f.flee > 0) o.happy = true;          // 刚刺破泡泡：得意的表情
       else if (o.happy) o.happy = false;
+      // 表演（v11）：游动中的只用得上 puff / tuck（大海龟被第一个泡泡碰到时缩一下、河豚逃走后慢慢瘪回去）
+      if (f.cheer) { cheerPose(f); o.puff = CH.puff; o.tuck = CH.tuck; f.posed = true; }
+      else if (f.posed) { o.puff = 0; o.tuck = 0; f.posed = false; }
     }
     var rot = f.pitch ? f.pitch * (f.face || f.dir) : 0;
-    if (Math.abs(rot) < 0.02) { paintFish(ctx, f, f.x, f.y, t, o); return; }
+    var hidden = f.hideT > 0, shaky = f.scare > 0 || f.shiver > 0;
+    if (Math.abs(rot) < 0.02 && !hidden && !shaky) { paintFish(ctx, f, f.x, f.y, t, o); return; }
     ctx.save();
     try {
-      ctx.translate(f.x, f.y);
-      ctx.rotate(rot);
+      if (hidden) {
+        // 隐身：几乎透明（仍可被抓），最后 0.5 秒慢慢显形
+        var el = num(f.hideAll, f.hideT) - f.hideT;
+        ctx.globalAlpha = 1 - 0.75 * clamp(el / 0.2, 0, 1) * clamp(f.hideT / 0.5, 0, 1);
+      }
+      ctx.translate(f.x + (shaky ? Math.sin(t * 46 + f.cyc) * f.r * 0.07 : 0), f.y);
+      if (rot) ctx.rotate(rot);
       paintFish(ctx, f, 0, 0, t, o);
     } catch (err) { warnOnce('paintSwimmer', err); }
     ctx.restore();
+    if (shaky) drawSweat(ctx, f, t);
   }
 
   function paintFish(ctx, f, x, y, t, opts) {
@@ -1735,7 +2050,7 @@
   }
 
   var BUBBLE_OPTS = { style: 'plain', level: 1, shield: false };   // draw 开头每帧更新
-  var LAUNCHER_OPTS = { tier: 1, effects: [] };
+  var LAUNCHER_OPTS = { tier: 1, effects: [], stunned: 0 };
 
   /** 裂纹：美术未就绪时跳过。 */
   function paintCracks(ctx, x, y, r, amount, t) {
@@ -1777,6 +2092,9 @@
     try {
       ctx.translate(f.x + sx, f.y + sy);
       ctx.rotate(Math.sin(t * 23 + f.cyc) * (0.1 + 0.22 * urgency));
+      // 河豚鼓成球：挣扎期间一直鼓着，越没时间抖得越厉害
+      STRUGGLE_OPTS.puff = cheerPose(f) ? CH.puff * (1 - 0.1 * urgency * Math.abs(Math.sin(t * 19))) : 0;
+      STRUGGLE_OPTS.tuck = CH.tuck;
       paintFish(ctx, f, 0, 0, t, STRUGGLE_OPTS);
     } catch (err) { warnOnce('drawStruggle', err); }
     ctx.restore();
@@ -1820,7 +2138,7 @@
     drawTapHand(ctx, clamp(bx + u * 0.3, hs.left + u, Math.max(hs.left + u, view.w - hs.right - u * 1.5)), by + u * 0.35, u, pulse, 0.95);
   }
 
-  var STRUGGLE_OPTS = { effort: 1 };
+  var STRUGGLE_OPTS = { effort: 1, puff: 0, tuck: 0 };
 
   function paintParticle(ctx, p, t) {
     var u = clamp(p.age / p.life, 0, 1);
@@ -1840,6 +2158,8 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.r0 + (p.r1 - p.r0) * e), 0, TAU); ctx.stroke();
       } catch (_) { /* ignore */ }
       ctx.restore();
+    } else if (p.kind === 'blob') {
+      fbCircle(ctx, p.x, p.y, p.r * (0.6 + 0.9 * u), p.color, null, (1 - u) * 0.85);
     } else if (p.kind === 'bub') {
       paintBubble(ctx, p.x, p.y, Math.max(0.5, p.r * (1 - 0.6 * u)), t);
     } else {
@@ -1974,6 +2294,8 @@
         flights: [],        // 正在飞向作用对象的道具图标（v10）
         glow: 0,            // 贝壳被道具点亮的余辉
         glowColor: '#ffffff',
+        zaps: [],           // 正在闪的电（v11）
+        dimT: 0,            // 熄灯不生效时的那一下闪
         puffs: [],          // 泡泡升级时贝壳吐出来展示的小泡泡
         puffQueue: []
       };
@@ -1998,12 +2320,14 @@
       world.spd = Math.max(0, num(diff().speed, 1)) * Math.max(0, num(level().speed, 1)) * world.freezeK;
 
       updateFlights(world, dt, view);
+      updateReacts(world, dt, view);
       updateRain(world, dt, view);
       updateNet(world, dt, view);
 
       // 鱼
       var fs = world.fishes;
       for (i = 0, w = 0; i < fs.length; i++) {
+        if (fs[i].cheer) stepCheer(fs[i], dt);
         if (updateFish(world, fs[i], dt, view)) fs[w++] = fs[i];
         else if (world.hintFish === fs[i]) world.hintFish = null;
       }
@@ -2050,6 +2374,12 @@
       var sf0 = struggleAt(world, tx, ty, view);
       if (sf0) { secureTap(world, sf0, view); return false; }
 
+      // 被电麻了（v11）：贝壳吐不出泡泡，只是抖一下；返回 'stunned'，由 main 播提示音
+      if (debuff('stun')) {
+        world.launcher.recoil = Math.max(world.launcher.recoil, 0.5);
+        return 'stunned';
+      }
+
       var active = 0, i;
       for (i = 0; i < world.bubbles.length; i++) if (!world.bubbles[i].rain) active++;   // 泡泡雨不占名额
       var cap = maxBubbles();                    // 贝壳等级决定同时在飞的上限（v10）
@@ -2060,6 +2390,9 @@
       tx = clamp(tx, 0, view.w);
       ty = clamp(ty, 0, view.h);
       var tapX = tx, tapY = ty, spd = shellSpeed();
+      var sting = debuff('sting');               // 被蜇了（v11）：泡泡飞得慢
+      stingNow = !!sting;
+      if (sting) spd *= clamp(num(sting.slow, 0.5), 0.1, 1);
       // 小磁铁：点哪里都自动瞄准离点击处最近的生物；没有生物就照常飞向点击处
       var target = fx('magnet') ? nearestFish(world, tx, ty, view) : null;
       if (target) { tx = clamp(target.x, 0, view.w); ty = clamp(target.y, 0, view.h); }
@@ -2131,6 +2464,7 @@
         tx: tx, ty: ty,
         minSpeed: far / MAX_FLY_TIME * spd,   // 远处的目标加速飞，保证鱼还没游走泡泡就到了
         spd: spd,                             // 贝壳越高级泡泡飞得越快（v10）
+        sting: stingNow,
         r: flyRadius(view),
         time: 0
       });
@@ -2213,17 +2547,32 @@
             if (edef && edef.target === 'shell') LAUNCHER_OPTS.effects.push(ek);
           }
         }
+        var stunD = debuff('stun');
+        LAUNCHER_OPTS.stunned = stunD ? clamp(stunD.left / 0.3, 0, 1) : 0;   // 被电麻：最后 0.3 秒渐渐恢复
         if (!art('drawLauncher', ctx, L.x, L.y, L.angle, t, L.recoil, LAUNCHER_OPTS)) {
           fbCircle(ctx, L.x, L.y, 44 * view.s * (1 - 0.12 * L.recoil), '#ffb6c9', '#ffffff', 1);
           fbCircle(ctx, L.x + Math.cos(L.angle) * 34 * view.s, L.y + Math.sin(L.angle) * 34 * view.s, 14 * view.s, '#ffffff', null, 0.9);
         }
       }
 
+      if (!(Game.state && Game.state.scene === 'title')) drawLauncherDebuffs(ctx, world, view, t);
+
       // 泡泡
       for (i = 0; i < world.bubbles.length; i++) {
         b = world.bubbles[i];
         paintBubble(ctx, b.x, b.y, b.r, t);
+        if (b.sting) {   // 被蜇慢了的泡泡：一圈紫色麻麻的小波纹
+          ctx.save();
+          try {
+            ctx.globalAlpha = 0.5 + 0.3 * Math.sin(t * 18 + i);
+            ctx.strokeStyle = STING_COLOR;
+            ctx.lineWidth = Math.max(1.5, 3 * view.s);
+            ctx.beginPath(); ctx.arc(b.x, b.y, b.r * (1.2 + 0.12 * Math.sin(t * 12 + i)), 0, TAU); ctx.stroke();
+          } catch (_) { /* ignore */ }
+          ctx.restore();
+        }
       }
+      drawZaps(ctx, world, view, t);
 
       drawNet(ctx, world, view);
       if (Game.state && Game.state.scene !== 'title') drawFlights(ctx, world, view, t);
@@ -2235,9 +2584,13 @@
         if (f.state !== 'caught') continue;
         ctx.save();
         try {
-          ctx.translate(f.x, f.y);
-          ctx.rotate(f.tilt);
-          paintFish(ctx, f, 0, 0, t, HAPPY_OPTS);
+          // 在泡泡里表演（v11）：位移 / 旋转 / 缩放，puff / tuck 交给 Art
+          var posing = cheerPose(f);
+          ctx.translate(f.x + CH.dx, f.y + CH.dy);
+          ctx.rotate(f.tilt + CH.rot);
+          if (CH.sx !== 1 || CH.sy !== 1) ctx.scale(CH.sx, CH.sy);
+          if (posing) { CHEER_OPTS.puff = CH.puff; CHEER_OPTS.tuck = CH.tuck; }
+          paintFish(ctx, f, 0, 0, t, posing ? CHEER_OPTS : HAPPY_OPTS);
         } catch (err) { warnOnce('drawCaught', err); }
         ctx.restore();
         paintBubble(ctx, f.x + f.ox, f.y + f.oy, f.bubbleR, t);
@@ -2256,6 +2609,21 @@
 
       drawHint(ctx, world, view, t);
       if (shaking) ctx.restore();
+
+      // 墨和黑暗：盖在整个世界之上、UI 之下（v11）
+      drawOverlays(ctx, world, view, t);
+    },
+
+    /**
+     * 直接在 (x, y) 处触发某种生物某个时机（'wrap' | 'catch' | 'escape'，省略则三个都触发）的全部反应。
+     * 调试 / 自动化测试用（Game.debug.react）。
+     */
+    react: function (world, type, on, x, y, view) {
+      if (!world || !type || !validView(view)) return false;
+      var f = { type: type, x: num(x, view.w / 2), y: num(y, view.h / 2), r: num(type.size, 40) * view.s, dir: 1, face: 1, cyc: 0, state: 'ghost', big: !!type.big };
+      var ons = on ? [on] : ['wrap', 'catch', 'escape'];
+      for (var i = 0; i < ons.length; i++) triggerReact(world, f, ons[i], view);
+      return true;
     }
   };
 

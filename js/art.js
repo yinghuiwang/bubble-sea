@@ -429,6 +429,13 @@
     var breath = 1 + 0.035 * sin(t * 3);
     var i;
     g.scale(breath, breath);
+    var tipR = 1.16;
+    if (PUFF > 0) {
+      // 鼓成球：整体变大（最多约 1.35 倍），刺竖得更长；描边按比例收细，免得放大后变粗
+      g.scale(1 + 0.35 * PUFF, 1 + 0.35 * PUFF);
+      LW = LW / (1 + 0.35 * PUFF);
+      tipR = 1.16 + 0.14 * PUFF;
+    }
 
     // 小尾巴
     g.save();
@@ -449,7 +456,7 @@
       var a = i / 14 * TAU + 0.22;
       if (cos(a) < -0.93) continue; // 尾巴位置留空
       g.moveTo(cos(a - 0.1) * 0.9, sin(a - 0.1) * 0.9);
-      g.lineTo(cos(a) * 1.16, sin(a) * 1.16);
+      g.lineTo(cos(a) * tipR, sin(a) * tipR);
       g.lineTo(cos(a + 0.1) * 0.9, sin(a + 0.1) * 0.9);
     }
     g.lineJoin = 'round';
@@ -480,6 +487,37 @@
     fillStroke(g, P.shade, P.line);
     g.restore();
 
+    if (PUFF > 0) {
+      var ck = 1 + PUFF * 0.9;
+      if (PUFF > 0.5 && st !== 2 && !P.sil) {
+        // 憋气：眼睛挤成 > <
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.beginPath();
+        g.moveTo(0.02, -0.33); g.lineTo(0.26, -0.2); g.lineTo(0.02, -0.07);
+        g.moveTo(0.76, -0.31); g.lineTo(0.54, -0.2); g.lineTo(0.76, -0.09);
+        strokeOnly(g, INK, Math.max(LW, 0.06));
+      } else {
+        eye(g, P, 0.14, -0.2, 0.23, st, 1);
+        eye(g, P, 0.64, -0.2, 0.2, st, 1);
+      }
+      cheek(g, P, -0.08, 0.14, 0.12 * ck, 0.08 * ck);
+      cheek(g, P, 0.8, 0.1, 0.09 * ck, 0.07 * ck);
+      if (!P.sil) {
+        if (st === 2) {
+          mouth(g, P, 0.42, 0.2, 0.12, 2);
+        } else {
+          // 抿紧的小嘴
+          g.lineCap = 'round';
+          g.beginPath();
+          g.moveTo(0.33, 0.25);
+          g.quadraticCurveTo(0.375, 0.19, 0.42, 0.25);
+          g.quadraticCurveTo(0.465, 0.31, 0.51, 0.25);
+          strokeOnly(g, INK, LW * 0.9);
+        }
+      }
+      return;
+    }
     eye(g, P, 0.14, -0.2, 0.23, st, 1);
     eye(g, P, 0.64, -0.2, 0.2, st, 1);
     cheek(g, P, -0.08, 0.14, 0.12, 0.08);
@@ -728,12 +766,14 @@
     // 后脚蹼
     g.save();
     g.translate(-0.62, 0.3);
+    if (TUCK > 0) { g.translate(0.4 * TUCK, -0.18 * TUCK); g.scale(1 - 0.6 * TUCK, 1 - 0.6 * TUCK); }
     g.rotate(0.5 + sin(t * 4 + 1) * 0.3);
     ell(g, -0.2, 0.1, 0.3, 0.15);
     fillStroke(g, skin, skinLine);
     g.restore();
 
     // 小尾巴
+    if (TUCK > 0) { g.save(); g.translate(0.3 * TUCK, 0); }
     g.beginPath();
     g.moveTo(-0.85, 0.05);
     g.lineTo(-1.12, 0.2);
@@ -741,10 +781,12 @@
     g.closePath();
     g.lineJoin = 'round';
     fillStroke(g, skin, skinLine);
+    if (TUCK > 0) g.restore();
 
     // 脖子和头
     g.save();
     g.translate(0, sin(t * 2) * 0.03);
+    if (TUCK > 0) g.translate(-0.62 * TUCK, 0.1 * TUCK);   // 头缩进壳里
     g.beginPath();
     g.moveTo(0.55, 0.0);
     g.lineTo(0.92, -0.1);
@@ -780,6 +822,7 @@
     // 前脚蹼（划水）
     g.save();
     g.translate(0.32, 0.3);
+    if (TUCK > 0) { g.translate(-0.1 * TUCK, -0.12 * TUCK); g.scale(1 - 0.9 * TUCK, 1 - 0.9 * TUCK); }
     g.rotate(0.5 + sin(t * 4) * 0.45);
     ell(g, -0.06, 0.26, 0.17, 0.36);
     fillStroke(g, skin, skinLine);
@@ -1416,7 +1459,28 @@
   function drawShapeSnail(g, P, t, st) {
     var str = sin(t * 2.5) * 0.04;
     var k;
+    var hx = 0.87 + str;
+    var wob = sin(t * 3) * 0.04;
 
+    if (TUCK > 0) {
+      // 缩进壳里：身体、头、触角都往壳口收，最后只剩一对眼睛露在壳边
+      var q = 1 - TUCK;
+      hx = 0.42 + (0.45 + str) * q;
+      wob *= q;
+      g.beginPath();
+      g.moveTo(-0.3 - (0.58 + str) * q, 0.83);
+      g.lineTo(hx - 0.37, 0.83);
+      g.quadraticCurveTo(hx, 0.83, hx, 0.42 + 0.2 * TUCK);
+      tube(g, 0.34, P.body2, P.line2);
+      g.beginPath();
+      g.moveTo(hx - 0.12, 0.15 + 0.3 * TUCK);
+      g.lineTo(hx - 0.2 * q + wob, -0.3 + 0.62 * TUCK);
+      g.moveTo(hx + 0.12, 0.15 + 0.3 * TUCK);
+      g.lineTo(hx + 0.22 + wob, -0.28 + 0.62 * TUCK);
+      tube(g, 0.09, P.body2, P.line2);
+      circ(g, hx, 0.32 + 0.14 * TUCK, 0.3 - 0.06 * TUCK);
+      fillStroke(g, P.body2, P.line2);
+    } else {
     // 软软的身体贴着地面
     g.beginPath();
     g.moveTo(-0.88 - str, 0.83);
@@ -1425,8 +1489,6 @@
     tube(g, 0.34, P.body2, P.line2);
 
     // 触角
-    var hx = 0.87 + str;
-    var wob = sin(t * 3) * 0.04;
     g.beginPath();
     g.moveTo(hx - 0.12, 0.15);
     g.lineTo(hx - 0.2 + wob, -0.3);
@@ -1437,6 +1499,7 @@
     // 头
     circ(g, hx, 0.32, 0.3);
     fillStroke(g, P.body2, P.line2);
+    }
 
     // 螺旋壳
     circ(g, -0.15, 0.08, 0.78);
@@ -1453,6 +1516,15 @@
     strokeOnly(g, P.line, LW * 0.9);
     shine(g, P, -0.45, -0.42, 0.22, 0.07, -0.6);
 
+    if (TUCK > 0) {
+      eye(g, P, hx - 0.2 * (1 - TUCK) + wob, -0.36 + 0.62 * TUCK, 0.15, st, 0.6);
+      eye(g, P, hx + 0.22 + wob, -0.34 + 0.62 * TUCK, 0.15, st, 0.6);
+      if (TUCK < 0.45) {
+        cheek(g, P, hx - 0.14, 0.4 + 0.14 * TUCK, 0.08, 0.05);
+        mouth(g, P, hx + 0.06, 0.4 + 0.14 * TUCK, 0.08, st);
+      }
+      return;
+    }
     eye(g, P, hx - 0.2 + wob, -0.36, 0.15, st, 0.6);
     eye(g, P, hx + 0.22 + wob, -0.34, 0.15, st, 0.6);
     cheek(g, P, hx - 0.14, 0.4, 0.08, 0.05);
@@ -1478,6 +1550,15 @@
     strokeOnly(g, P.shade2, LW);
     shine(g, P, -0.5, 0.3, 0.08, 0.2, 0.3);
 
+    if (TUCK > 0) {
+      // 缩进壳里：壳口露出一个深色的洞，身体、腿、钳子朝洞里缩小，只剩一对眼睛留在洞口
+      ell(g, 0.36, 0.36, 0.24 + 0.08 * TUCK, 0.3, 0.2);
+      fillStroke(g, P.line2, P.line2);
+      g.save();
+      g.translate(0.34, 0.4);
+      g.scale(1 - 0.88 * TUCK, 1 - 0.88 * TUCK);
+      g.translate(-0.34, -0.4);
+    }
     // 腿
     g.beginPath();
     for (i = 0; i < 3; i++) {
@@ -1506,6 +1587,17 @@
     clawShape(g, 0.17, 0.3, P.body, P.line);
     g.restore();
 
+    if (TUCK > 0) {
+      if (TUCK < 0.4) {
+        cheek(g, P, 0.26, 0.5, 0.09, 0.06);
+        cheek(g, P, 0.8, 0.5, 0.09, 0.06);
+        mouth(g, P, 0.54, 0.52, 0.12, st);
+      }
+      g.restore();
+      eye(g, P, 0.38 - 0.14 * TUCK, -0.2 + 0.52 * TUCK, 0.18 - 0.04 * TUCK, st, 0.6);
+      eye(g, P, 0.76 - 0.24 * TUCK, -0.18 + 0.54 * TUCK, 0.18 - 0.04 * TUCK, st, 0.6);
+      return;
+    }
     eye(g, P, 0.38, -0.2, 0.18, st, 0.6);
     eye(g, P, 0.76, -0.18, 0.18, st, 0.6);
     cheek(g, P, 0.26, 0.5, 0.09, 0.06);
@@ -2033,6 +2125,7 @@
     // 远侧的大鳍肢（在壳后面，向上划）
     g.save();
     g.translate(0.38, -0.3);
+    if (TUCK > 0) { g.translate(-0.15 * TUCK, 0.2 * TUCK); g.scale(1 - 0.85 * TUCK, 1 - 0.85 * TUCK); }
     g.rotate(0.35 - row * 0.4);
     ell(g, -0.12, -0.42, 0.19, 0.5, -0.3);
     fillStroke(g, P.shade2, skinLine);
@@ -2042,21 +2135,25 @@
     for (sgn = -1; sgn <= 1; sgn += 2) {
       g.save();
       g.translate(-0.78, sgn * 0.22 - 0.05);
+      if (TUCK > 0) { g.translate(0.4 * TUCK, -sgn * 0.1 * TUCK); g.scale(1 - 0.6 * TUCK, 1 - 0.6 * TUCK); }
       g.rotate(sgn * (-0.5 + sin(t * 1.4 + 1) * 0.2));
       ell(g, -0.24, 0, 0.28, 0.13);
       fillStroke(g, sgn < 0 ? P.shade2 : skin, skinLine);
       g.restore();
     }
+    if (TUCK > 0) { g.save(); g.translate(0.3 * TUCK, 0); }
     g.beginPath();
     g.moveTo(-0.95, -0.1);
     g.lineTo(-1.2, -0.02);
     g.lineTo(-0.95, 0.06);
     g.closePath();
     fillStroke(g, skin, skinLine);
+    if (TUCK > 0) g.restore();
 
     // 脖子和头
     g.save();
     g.translate(0, sin(t * 1.2) * 0.025);
+    if (TUCK > 0) g.translate(-0.62 * TUCK, 0.03 * TUCK);   // 头缩进壳里
     g.beginPath();
     g.moveTo(0.65, -0.05);
     g.lineTo(0.95, -0.1);
@@ -2107,6 +2204,7 @@
     // 近侧的大鳍肢（缓慢划水）
     g.save();
     g.translate(0.42, 0.2);
+    if (TUCK > 0) { g.translate(-0.15 * TUCK, -0.15 * TUCK); g.scale(1 - 0.9 * TUCK, 1 - 0.9 * TUCK); }
     g.rotate(0.3 + row * 0.45);
     ell(g, -0.12, 0.45, 0.2, 0.55, 0.3);
     fillStroke(g, skin, skinLine);
@@ -2238,6 +2336,9 @@
   // 摆动幅度系数：由 drawFish 按 opts.effort 设置（未传 effort 时为 1）。
   // 只调幅度不调频率，effort 忽大忽小时动画相位不会跳。
   var AMPF = 1;
+  // v11：河豚鼓起的程度、缩进壳里的程度（0~1），由 drawFish 按 opts.puff / opts.tuck 设置；为 0 时各造型走原来的代码
+  var PUFF = 0;
+  var TUCK = 0;
 
   function drawShapeSunfish(g, P, t, st) {
     var sw = sin(t * 3) * 0.2 * AMPF;
@@ -2613,6 +2714,114 @@
     mouth(g, P, 1.03, 0.02, 0.085, st);   // 只有微笑，不画牙
   }
 
+  /* ───────────── v11：电鳗 ───────────── */
+
+  // 小闪电形状（中心 x,y，半高 s），不 save/restore
+  function boltPath(g, x, y, s) {
+    g.beginPath();
+    g.moveTo(x + s * 0.2, y - s);
+    g.lineTo(x - s * 0.46, y + s * 0.1);
+    g.lineTo(x - s * 0.04, y + s * 0.1);
+    g.lineTo(x - s * 0.24, y + s);
+    g.lineTo(x + s * 0.46, y - s * 0.16);
+    g.lineTo(x + s * 0.04, y - s * 0.16);
+    g.closePath();
+  }
+
+  function elecEelPath(g, t, dy, zig) {
+    g.beginPath();
+    for (var i = 0; i <= 12; i++) {
+      var x = -1.14 + i * 0.15;
+      var amp = 0.17 * AMPF * clamp((0.7 - x) / 1.0, 0, 1);
+      var y = sin(x * 3.4 - t * 3) * amp + dy;
+      if (zig) y += (i % 2 ? zig : -zig);
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+  }
+
+  function drawShapeElecEel(g, P, t, st) {
+    var i;
+    // 尾鳍：一片小扇子
+    var ty = sin(-1.14 * 3.4 - t * 3) * 0.17 * AMPF;
+    g.save();
+    g.translate(-1.12, ty);
+    g.rotate(sin(t * 3) * 0.25 * AMPF);
+    g.beginPath();
+    g.moveTo(0.12, 0);
+    g.quadraticCurveTo(-0.1, -0.3, -0.3, -0.26);
+    g.quadraticCurveTo(-0.2, 0, -0.3, 0.26);
+    g.quadraticCurveTo(-0.1, 0.3, 0.12, 0);
+    g.closePath();
+    fillStroke(g, P.body2, P.line);
+    g.restore();
+
+    // 背鳍飘带（深色）
+    elecEelPath(g, t, -0.27, 0);
+    tube(g, 0.13, P.body2, P.line);
+    // 粗壮的身体
+    elecEelPath(g, t, 0, 0);
+    tube(g, 0.54, P.body, P.line);
+    // 肚皮浅色带
+    elecEelPath(g, t, 0.15, 0);
+    g.lineWidth = 0.12;
+    g.strokeStyle = P.light;
+    g.stroke();
+    // 身上的深色闪电纹
+    elecEelPath(g, t, -0.04, 0.085);
+    g.lineJoin = 'miter';
+    g.lineWidth = 0.085;
+    g.strokeStyle = P.body2;
+    g.stroke();
+    g.lineJoin = 'round';
+
+    // 头顶的小鳍和胸鳍
+    g.save();
+    g.translate(0.62, -0.36);
+    g.rotate(-0.5 + sin(t * 4) * 0.2 * AMPF);
+    ell(g, -0.1, -0.06, 0.2, 0.1);
+    fillStroke(g, P.body2, P.line);
+    g.restore();
+    g.save();
+    g.translate(0.5, 0.2);
+    g.rotate(0.5 + sin(t * 4) * 0.3 * AMPF);
+    ell(g, -0.14, 0.06, 0.2, 0.1);
+    fillStroke(g, P.body2, P.line);
+    g.restore();
+
+    // 圆圆的大头
+    circ(g, 0.78, 0, 0.44);
+    fillStroke(g, P.body, P.line);
+    shine(g, P, 0.66, -0.3, 0.17, 0.06, -0.2);
+
+    eye(g, P, 0.84, -0.1, 0.19, st, 1);
+    cheek(g, P, 0.68, 0.16, 0.09, 0.06);
+    if (!P.sil) {
+      if (st === 2) {
+        mouth(g, P, 0.98, 0.14, 0.09, 2);
+      } else {
+        // 调皮的坏笑：一边翘起的嘴角 + 吐出一点小舌头
+        g.lineCap = 'round';
+        g.beginPath();
+        g.moveTo(0.86, 0.17);
+        g.quadraticCurveTo(0.98, 0.3, 1.12, 0.1);
+        strokeOnly(g, INK, LW * 0.9);
+        ell(g, 1.0, 0.25, 0.055, 0.045, -0.4);
+        g.fillStyle = TONGUE;
+        g.fill();
+      }
+      // 身边两三颗慢慢明暗的小电火花
+      for (i = 0; i < 3; i++) {
+        var tw = 0.5 + 0.5 * sin(t * 2.2 + i * 2.1);
+        g.save();
+        g.globalAlpha *= 0.35 + 0.65 * tw;
+        boltPath(g, [-0.5, 0.2, 1.28][i], [-0.72, 0.74, -0.52][i], 0.13 + 0.05 * tw);
+        fillStroke(g, '#fff6a8', '#d98a00', LW * 0.7);
+        g.restore();
+      }
+    }
+  }
+
   var SHAPES = {
     fish: drawShapeFish,
     puffer: drawShapePuffer,
@@ -2647,7 +2856,8 @@
     sunfish: drawShapeSunfish,
     seadragon: drawShapeSeadragon,
     crystal: drawShapeCrystal,
-    hammerhead: drawShapeHammerhead
+    hammerhead: drawShapeHammerhead,
+    eleceel: drawShapeElecEel
   };
 
   function paintCreature(g, fn, P, x, y, r, dir, t, st, seedInt) {
@@ -2684,6 +2894,8 @@
     if (sil) alpha *= 0.5;
     // v8 的 effort（0~1 用力程度）：只影响 v9 新生物的摆动幅度；没传时幅度系数为 1
     AMPF = 0.75 + 0.5 * clamp(num(opts ? opts.effort : 0.5, 0.5), 0, 1);
+    PUFF = opts ? clamp(num(opts.puff, 0), 0, 1) : 0;
+    TUCK = opts ? clamp(num(opts.tuck, 0), 0, 1) : 0;
 
     var shape = type.shape;
     var fn = (typeof shape === 'string' && Object.prototype.hasOwnProperty.call(SHAPES, shape))
@@ -3066,6 +3278,7 @@
     recoil = clamp(num(recoil, 0), 0, 1);
     var tier = opts ? Math.round(clamp(num(opts.tier, 1), 1, 5)) : 1;
     var TH = SHELL_TIERS[tier - 1];
+    var stunned = opts ? clamp(num(opts.stunned, 0), 0, 1) : 0;
     var fxMagnet = false;
     var fxTriple = false;
     var effects = opts ? opts.effects : null;
@@ -3105,6 +3318,10 @@
       a = Math.atan2(sin(a), cos(a));
       var lean = a * 0.45;
       ctx.translate(-cos(angle) * recoil * R * 0.2, -sin(angle) * recoil * R * 0.2);
+      if (stunned > 0) {
+        // 被电麻：微微发抖
+        ctx.translate(sin(t * 38) * R * 0.035 * stunned, sin(t * 31 + 1) * R * 0.015 * stunned);
+      }
       ctx.rotate(lean);
       var breath = sin(t * 2.2) * 0.02;
       ctx.scale(1 + recoil * 0.1 + breath, 1 - recoil * 0.12 - breath);
@@ -3218,7 +3435,26 @@
       for (i = -1; i <= 1; i += 2) {
         var ex = i * R * 0.37;
         var ey = -R * 0.12;
-        if (recoil > 0.35) {
+        if (stunned > 0) {
+          // 被电麻：眼睛变成慢慢转的螺旋圈
+          ctx.beginPath();
+          ctx.arc(ex, ey, er, 0, TAU);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = lw * 0.8;
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+          ctx.beginPath();
+          for (var sk = 0; sk <= 22; sk++) {
+            var sa = sk * 0.55 + t * 5 * i;
+            var sr = er * 0.8 * sk / 22;
+            if (sk === 0) ctx.moveTo(ex, ey);
+            else ctx.lineTo(ex + cos(sa) * sr, ey + sin(sa) * sr);
+          }
+          ctx.lineWidth = Math.max(1, er * 0.16);
+          ctx.strokeStyle = INK;
+          ctx.stroke();
+        } else if (recoil > 0.35) {
           // 发射瞬间开心地眯眼
           ctx.beginPath();
           ctx.arc(ex, ey + er * 0.3, er * 0.78, PI * 1.12, PI * 1.88);
@@ -3261,7 +3497,17 @@
       }
 
       // 嘴：平时微笑，发射时张成圆圆的 O 形吹泡泡
-      if (recoil > 0.04) {
+      if (stunned > 0) {
+        // 晕乎乎的波浪嘴
+        ctx.beginPath();
+        ctx.moveTo(-R * 0.17, R * 0.3);
+        ctx.quadraticCurveTo(-R * 0.11, R * 0.22, -R * 0.055, R * 0.3);
+        ctx.quadraticCurveTo(0, R * 0.38, R * 0.055, R * 0.3);
+        ctx.quadraticCurveTo(R * 0.11, R * 0.22, R * 0.17, R * 0.3);
+        ctx.lineWidth = lw * 0.9;
+        ctx.strokeStyle = ink;
+        ctx.stroke();
+      } else if (recoil > 0.04) {
         ctx.beginPath();
         ctx.ellipse(0, R * 0.34, R * (0.11 + 0.09 * recoil), R * (0.07 + 0.2 * recoil), 0, 0, TAU);
         ctx.fillStyle = MOUTH_IN;
@@ -3294,6 +3540,22 @@
         ctx.arc(-R * 0.035, R * 0.365, R * 0.03, 0, TAU);
         ctx.fillStyle = '#ffffff';
         ctx.fill();
+      }
+
+      if (stunned > 0) {
+        // 身上冒出几颗小电火花，一明一暗
+        for (i = 0; i < 4; i++) {
+          tw = 0.5 + 0.5 * sin(t * 6 + i * 1.9);
+          ctx.save();
+          ctx.globalAlpha *= (0.25 + 0.75 * tw) * (0.4 + 0.6 * stunned);
+          boltPath(ctx, [-0.95, 0.9, -0.5, 0.62][i] * R, [-0.5, -0.72, -1.12, 0.62][i] * R, R * (0.17 + 0.05 * tw));
+          ctx.fillStyle = '#fff6a8';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1, lw * 0.6);
+          ctx.strokeStyle = '#d98a00';
+          ctx.stroke();
+          ctx.restore();
+        }
       }
 
       if (fxMagnet) {
@@ -4636,6 +4898,252 @@
     ctx.restore();
   }
 
+  /* ───────────── v11：墨团层 / 黑暗层 / 闪电 ───────────── */
+
+  var inkCache = null; // { seed, cols, rows, blobs }
+
+  function buildInk(seed, cols, rows) {
+    var rnd = makeRand(Math.floor(seed * 7919) + 13);
+    var blobs = [];
+    for (var j = 0; j < rows; j++) {
+      for (var i = 0; i < cols; i++) {
+        blobs.push({
+          fx: (i + 0.5 + (rnd() - 0.5) * 0.5) / cols,
+          fy: (j + 0.5 + (rnd() - 0.5) * 0.5) / rows,
+          k: 0.84 + rnd() * 0.3,          // 大小系数
+          p1: rnd() * TAU, p2: rnd() * TAU,
+          lobes: 3 + Math.floor(rnd() * 3),
+          delay: rnd() * 0.25,            // 出现的先后
+          drip: rnd() < 0.45 ? 0.3 + rnd() * 0.5 : 0,
+          dph: rnd()
+        });
+      }
+    }
+    return { seed: seed, cols: cols, rows: rows, blobs: blobs };
+  }
+
+  function drawInk(ctx, w, h, amount, seed, t) {
+    if (!ctx) return;
+    var v = Game.view || {};
+    w = num(w, num(v.w, 0));
+    h = num(h, num(v.h, 0));
+    amount = clamp(num(amount, 0), 0, 1);
+    if (!(w > 1) || !(h > 1) || amount <= 0.002) return;
+    seed = num(seed, 1);
+    t = num(t, 0);
+    ctx.save();
+    try {
+      var cols = w >= h ? 4 : 3;
+      var rows = w >= h ? 3 : 4;                       // 最多 12 个墨团
+      if (!inkCache || inkCache.seed !== seed || inkCache.cols !== cols) inkCache = buildInk(seed, cols, rows);
+      var blobs = inkCache.blobs;
+      var cell = Math.sqrt((w / cols) * (h / rows));
+      var i, k, b, R, cx, cy, grow;
+      var N = 14;
+
+      // 所有墨团和墨滴合成一条路径、一次填充：重叠处不会越叠越黑
+      ctx.beginPath();
+      for (i = 0; i < blobs.length; i++) {
+        b = blobs[i];
+        grow = clamp((amount - b.delay * 0.4) / (1 - b.delay * 0.4), 0, 1);
+        if (grow <= 0) continue;
+        R = cell * 0.66 * b.k * Math.sqrt(grow);
+        cx = b.fx * w;
+        cy = b.fy * h;
+        var lastX = 0, lastY = 0, firstX = 0, firstY = 0;
+        for (k = 0; k <= N; k++) {
+          var a = k / N * TAU;
+          // 圆润的泼点轮廓 + 随 t 轻微蠕动
+          var rr = R * (1 + 0.13 * sin(a * b.lobes + b.p1) + 0.06 * sin(a * 2 + b.p2) + 0.025 * sin(t * 1.3 + a * 3 + b.p1));
+          var px = cx + cos(a) * rr;
+          var py = cy + sin(a) * rr;
+          if (k === 0) {
+            firstX = px; firstY = py;
+          } else if (k === 1) {
+            ctx.moveTo((firstX + px) / 2, (firstY + py) / 2);
+          } else {
+            ctx.quadraticCurveTo(lastX, lastY, (lastX + px) / 2, (lastY + py) / 2);
+          }
+          lastX = px; lastY = py;
+        }
+        // 回到起点：k = N 与 k = 0 是同一个点，再补一段接回第一段的中点
+        var a1 = 1 / N * TAU;
+        var r1 = R * (1 + 0.13 * sin(a1 * b.lobes + b.p1) + 0.06 * sin(a1 * 2 + b.p2) + 0.025 * sin(t * 1.3 + a1 * 3 + b.p1));
+        ctx.quadraticCurveTo(lastX, lastY, (lastX + cx + cos(a1) * r1) / 2, (lastY + cy + sin(a1) * r1) / 2);
+        ctx.closePath();
+        if (b.drip > 0 && grow > 0.3) {
+          // 一滴缓慢下滑的墨：圆头的小长条
+          var dw = R * 0.1;
+          var dx = cx + (b.dph - 0.5) * R * 0.9;
+          var dp = ((t * 0.07 + b.dph) % 1 + 1) % 1;
+          var y0 = cy + R * 0.5;
+          var y1 = cy + R * (0.95 + b.drip * (0.25 + 0.75 * dp)) * grow;
+          ctx.moveTo(dx - dw, y0);
+          ctx.lineTo(dx + dw, y0);
+          ctx.lineTo(dx + dw, y1);
+          ctx.arc(dx, y1, dw * 1.25, 0, PI);
+          ctx.lineTo(dx - dw, y0);
+          ctx.closePath();
+        }
+      }
+      // 浓度随 amount 变化；叠上高光后最浓处约 0.92
+      ctx.globalAlpha *= Math.min(0.885, 0.46 + 0.46 * amount);
+      ctx.fillStyle = '#2a1a4a';
+      ctx.fill();
+
+      // 柔和的高光：每个墨团左上一小片，也是一条路径一次填充
+      ctx.beginPath();
+      for (i = 0; i < blobs.length; i++) {
+        b = blobs[i];
+        grow = clamp((amount - b.delay * 0.4) / (1 - b.delay * 0.4), 0, 1);
+        if (grow <= 0.15) continue;
+        R = cell * 0.66 * b.k * Math.sqrt(grow);
+        cx = b.fx * w - R * 0.36;
+        cy = b.fy * h - R * 0.42;
+        ctx.moveTo(cx + R * 0.26, cy);
+        ctx.ellipse(cx, cy, R * 0.26, R * 0.12, -0.5, 0, TAU);
+        ctx.moveTo(cx + R * 0.44, cy + R * 0.02);
+        ctx.arc(cx + R * 0.4, cy + R * 0.02, R * 0.04, 0, TAU);
+      }
+      ctx.fillStyle = 'rgba(170,140,235,0.34)';
+      ctx.fill();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  var darkLayer = null;      // 低分辨率的黑暗层画布（柔和的东西不需要高清）
+  var darkHole = null;       // 一张预先画好的"柔边圆洞"，挖洞时缩放着用，不用每帧建渐变
+  var darkBroken = false;
+
+  function drawDark(ctx, w, h, alpha, lights) {
+    if (!ctx) return;
+    var v = Game.view || {};
+    w = num(w, num(v.w, 0));
+    h = num(h, num(v.h, 0));
+    alpha = clamp(num(alpha, 0), 0, 1) * 0.8;
+    if (!(w > 1) || !(h > 1) || alpha <= 0.002) return;
+    var n = (lights && typeof lights === 'object' && lights.length > 0) ? Math.min(lights.length, 32) : 0;
+    ctx.save();
+    try {
+      var done = false;
+      if (n > 0 && !darkBroken) {
+        // 离屏：先涂满深色，再用 destination-out 把每个光圈挖出柔边的洞，最后整张盖上去
+        var q = Math.min(1, 420 / Math.max(w, h));
+        var lw2 = Math.max(2, Math.ceil(w * q));
+        var lh2 = Math.max(2, Math.ceil(h * q));
+        if (!darkHole) {
+          darkHole = makeCanvas(128, 128);
+          if (darkHole) {
+            var hg = darkHole.g.createRadialGradient(64, 64, 0, 64, 64, 64);
+            hg.addColorStop(0, 'rgba(0,0,0,1)');
+            hg.addColorStop(0.5, 'rgba(0,0,0,0.95)');
+            hg.addColorStop(0.75, 'rgba(0,0,0,0.5)');
+            hg.addColorStop(1, 'rgba(0,0,0,0)');
+            darkHole.g.fillStyle = hg;
+            darkHole.g.fillRect(0, 0, 128, 128);
+          }
+        }
+        if (!darkLayer) darkLayer = makeCanvas(lw2, lh2);
+        if (darkHole && darkLayer) {
+          var lc = darkLayer.canvas;
+          var lg = darkLayer.g;
+          try {
+            if (lc.width !== lw2 || lc.height !== lh2) { lc.width = lw2; lc.height = lh2; }
+            lg.setTransform(1, 0, 0, 1, 0, 0);
+            lg.globalAlpha = 1;
+            lg.globalCompositeOperation = 'source-over';
+            lg.clearRect(0, 0, lw2, lh2);
+            lg.fillStyle = '#061233';
+            lg.fillRect(0, 0, lw2, lh2);
+            lg.globalCompositeOperation = 'destination-out';
+            for (var i = 0; i < n; i++) {
+              var L = lights[i];
+              if (!L) continue;
+              var lr = num(L.r, 0);
+              if (!(lr > 0)) continue;
+              // 洞的图在 0.75 半径处半透明，所以放大 1/0.75，让"r 处是明暗交界"
+              var rr = lr / 0.75 * q;
+              lg.drawImage(darkHole.canvas, num(L.x, 0) * q - rr, num(L.y, 0) * q - rr, rr * 2, rr * 2);
+            }
+            lg.globalCompositeOperation = 'source-over';
+            ctx.globalAlpha *= alpha;
+            ctx.drawImage(lc, 0, 0, lw2, lh2, 0, 0, w, h);
+            done = true;
+          } catch (e1) {
+            darkBroken = true;
+          }
+        } else {
+          darkBroken = true;
+        }
+      }
+      if (!done) {
+        // 没有光圈（或离屏画布不可用）：整屏变暗；不可用时暗得浅一些，免得什么都看不见
+        if (n > 0) alpha *= 0.55;
+        ctx.globalAlpha *= alpha;
+        ctx.fillStyle = '#061233';
+        ctx.fillRect(0, 0, w, h);
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  function zapNoise(i, step) {
+    var v = sin(i * 12.9898 + step * 78.233) * 43758.5453;
+    return (v - Math.floor(v)) * 2 - 1;
+  }
+
+  function drawZap(ctx, x1, y1, x2, y2, t) {
+    if (!ctx) return;
+    x1 = num(x1, 0); y1 = num(y1, 0); x2 = num(x2, 0); y2 = num(y2, 0);
+    t = num(t, 0);
+    var dx = x2 - x1;
+    var dy = y2 - y1;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (!(len > 1) || len > 20000) return;
+    ctx.save();
+    try {
+      var nx = -dy / len;
+      var ny = dx / len;
+      var segs = Math.round(clamp(len / 42, 3, 16));
+      var amp = clamp(len * 0.09, 6, 26);
+      var W = clamp(len * 0.022, 4, 9);
+      var step = Math.floor(t * 12);            // 每秒抖 12 次：看得出在"滋滋"抖，又不是每帧乱跳
+      var i;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      for (i = 1; i < segs; i++) {
+        var f = i / segs;
+        var off = (i % 2 ? 1 : -1) * amp * (0.55 + 0.45 * zapNoise(i, step)) * Math.min(1, Math.min(f, 1 - f) * 4);
+        var along = zapNoise(i + 31, step) * len / segs * 0.25;
+        ctx.lineTo(x1 + dx * f + nx * off + dx / len * along, y1 + dy * f + ny * off + dy / len * along);
+      }
+      ctx.lineTo(x2, y2);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = W * 2;
+      ctx.strokeStyle = '#e8930c';
+      ctx.stroke();
+      ctx.lineWidth = W * 1.25;
+      ctx.strokeStyle = '#ffe35a';
+      ctx.stroke();
+      ctx.lineWidth = W * 0.45;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      // 两头各一颗小火花
+      for (i = 0; i < 2; i++) {
+        var sx = i ? x2 : x1;
+        var sy = i ? y2 : y1;
+        sparklePath(ctx, sx, sy, W * (1.9 + 0.5 * zapNoise(i + 77, step)));
+        ctx.fillStyle = '#fff6a8';
+        ctx.fill();
+        ctx.lineWidth = W * 0.35;
+        ctx.strokeStyle = '#e8930c';
+        ctx.stroke();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   /* ───────────── 导出 ───────────── */
 
   Game.Art = {
@@ -4650,6 +5158,9 @@
     drawSnow: drawSnow,
     drawBubbleCracks: drawBubbleCracks,
     drawLock: drawLock,
-    drawTargetBadge: drawTargetBadge
+    drawTargetBadge: drawTargetBadge,
+    drawInk: drawInk,
+    drawDark: drawDark,
+    drawZap: drawZap
   };
 })();

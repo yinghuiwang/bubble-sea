@@ -50,7 +50,16 @@ for (const lang of Object.keys(LANGS)) {
   for (const [key, line] of linesFor(lang)) {
     text[key] = line;
     const wav = path.join(tmp, `${lang}-${key}.wav`), mp3 = path.join(tmp, `${lang}-${key}.mp3`);
-    execFileSync('say', ['-v', voice, '-r', rate, '-o', wav, `--data-format=LEI16@${SR}`, line]);
+    // 系统的 say 偶尔会卡住不返回：单段限时，超时就重试
+    for (let attempt = 1; ; attempt++) {
+      try {
+        execFileSync('say', ['-v', voice, '-r', rate, '-o', wav, `--data-format=LEI16@${SR}`, line], { timeout: 20000, killSignal: 'SIGKILL' });
+        break;
+      } catch (e) {
+        if (attempt >= 5) throw e;
+        console.warn(`say 超时，重试第 ${attempt} 次：${line}`);
+      }
+    }
     const trim = 'silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.02';
     const af = [
       `asetrate=${Math.round(SR * pitch)}`, `aresample=${SR}`, `atempo=${TEMPO}`,   // 同时抬高音高和共振峰 → 童声

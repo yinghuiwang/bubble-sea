@@ -50,7 +50,7 @@ Each level has a star goal, shown as the progress bar under the star counter. Re
 | 3 | 45 | Seahorse, Angelfish, Hermit Crab, Sea Turtle, Giant Turtle | Snowflake | Upgrade Pearl |
 | 4 | 60 | Octopus, Eel, Lobster, Shark | Bubble Shield | Bubble Soap |
 | 5 | 80 | Lantern Fish, Penguin, Baby Whale, Rainbow Fish | Magnet | Upgrade Pearl |
-| 6 | 100 | Seal, Swordfish, Manta Ray | Double Stars, Triple Shot | Bubble Soap |
+| 6 | 100 | Seal, Swordfish, Electric Eel, Manta Ray | Double Stars, Triple Shot | Bubble Soap |
 | 7 | 120 | Dolphin, Sunfish, Narwhal | Bubble Rain | Upgrade Pearl |
 | 8 | 150 | Goldie, Giant Squid | Fish Treats | Bubble Soap |
 | 9 | 180 | Leafy Seadragon, Orca, Hammerhead Shark | Rainbow Net | Upgrade Pearl |
@@ -109,6 +109,24 @@ Catching a big one (60%), a rare creature (80%), the legendary Crystal Jelly (al
 | Double Stars | Sea | For 20 seconds every catch gives twice the stars |
 | Fish Treats | Sea | Eight more creatures swim in at once, at least one of them rare |
 
+### Reactions
+
+Every creature reacts in its own way when a bubble wraps it, when it is caught, or when it breaks free.
+
+| Reaction | Who | What happens |
+|---|---|---|
+| Ink | Giant Squid (breaking free, and when caught), Octopus (when caught) | Ink blots cover part of the sea for a few seconds; every bubble blown wipes some away |
+| Electric shock | Electric Eel (the moment it is wrapped) | The shell is stunned for 2.5 seconds and cannot blow bubbles; reinforcing a wriggling bubble and using items still work |
+| Sting | Jellyfish (when caught) | Bubbles fly at half speed for 4 seconds |
+| Lights out | Lantern Fish (when caught), Crystal Jelly (breaking free) | The sea goes dark for about 3 seconds; creatures, bubbles and the shell each keep a circle of light |
+| Bubble burst | Pufferfish, Crab, Lobster, Swordfish, Narwhal (breaking free) | Pops the bubbles flying nearby |
+| Scare | Shark, Hammerhead Shark, Orca (breaking free) | Small creatures dart about faster for a few seconds |
+| Vanish | Leafy Seadragon (breaking free) | Turns almost invisible for 3 seconds |
+| Bonus stars | Baby Whale, Blue Whale, Rainbow Fish, Goldie, Sunfish, Crystal Jelly (when caught) | 2 to 5 extra stars |
+| A little show | Everyone else | A flip, a spin, a hop, a twirl, tucking into the shell, puffing up, a water spout |
+
+On Easy, and while Bubble Shield is active, the mischievous reactions are played as animation only and have no effect. A repeated reaction never stacks; the longer remaining time wins.
+
 ### Big ones
 
 A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed. Once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
@@ -122,9 +140,9 @@ A large creature does not fit in one bubble. Several bubbles have to merge into 
 | Hammerhead Shark | 5 | 18 |
 | Blue Whale | 6 | 20 |
 
-### All 36 creatures
+### All 37 creatures
 
-- **Little friends (28)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, the rare Rainbow Fish, Goldie, Sunfish and Leafy Seadragon, and the legendary Crystal Jelly.
+- **Little friends (29)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, Electric Eel, the rare Rainbow Fish, Goldie, Sunfish and Leafy Seadragon, and the legendary Crystal Jelly.
 - **Big ones (8)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca, Hammerhead Shark.
 
 Each creature moves in its own way: the jellyfish pulses upward and sinks, the shrimp flicks itself backwards, crabs scuttle and stop, the eel swims in big waves, the penguin zigzags, the dolphin leaps in arcs, the swordfish sprints in a straight line, turtles and whales glide slowly, and the seahorse hovers in place. A bubble aimed at a creature leads it slightly, so a tap on the creature still lands.
@@ -141,7 +159,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 2.9 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 3.1 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -168,7 +186,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 2.6 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 2.9 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -181,14 +199,14 @@ js/
                       contract between modules (the comment block at the top, in Chinese)
   voice-data.js       Pre-synthesised voice clips in both languages (generated; do not edit)
   i18n.js             Interface strings in both languages, current language and switching
-  art.js              Drawing: seabed background, 36 creatures, bubbles, the seashell, item icons
+  art.js              Drawing: seabed background, 37 creatures, bubbles, the seashell, item icons
   audio.js            Sound: synthesised effects, background melody, voice playback
   ui.js               Interface: title screen, star counter, album, creature cards,
                       celebrations, rest reminder,
                       settings panel, item bar,
                       level and upgrade celebrations
   entities.js         Gameplay: spawning and swimming, bubbles, collisions, bubble merging
-                      for big ones, struggling and popping, item effects,
+                      for big ones, struggling and popping, reactions, item effects,
                       shell and bubble levels, particle effects
   main.js             Startup, canvas, input, main loop, save data, levels, item drops
   install.js          "Add to home screen" guide shown in mobile browsers (PWA only)
@@ -215,6 +233,7 @@ Gameplay parameters live in `js/config.js`:
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
 | Levels: star goals, speed, popping, what unlocks and what is given | `LEVELS`, `LEVEL_ENDLESS` |
 | Which creatures struggle, and how hard | `pop` in `FISH_TYPES`, `POP_MIN_TIME` |
+| How a creature reacts | `react` in `FISH_TYPES`; `INK_WIPE`, `SCARE_SPEED` |
 | Shell and bubble levels | `SHELLS`, `BUBBLE_LEVELS` |
 | Minutes before the rest reminder | `REST_REMINDER_MINUTES` |
 | How often big ones appear | `BIG_FIRST_DELAY`, `BIG_INTERVAL` |
@@ -239,7 +258,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 98 clips per language (36 catch announcements, 36 self-introductions, 26 lines for the interface, items, levels and upgrades), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 104 clips per language (37 catch announcements, 37 self-introductions, 30 lines for the interface, items, levels and upgrades), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs
