@@ -12,10 +12,21 @@ let html = read('index.html');
 // 0. 去掉 PWA 相关的片段（清单、图标、Service Worker 注册）：单文件产物是离线直接打开用的，不带这些外部文件
 html = html.replace(/<!-- pwa:start[\s\S]*?<!-- pwa:end -->\s*/g, '');
 
-// 1. 按 index.html 中的顺序收集并移除外部脚本
-const sources = [];
-html = html.replace(/<script\s+src="([^"]+)"\s*><\/script>\s*/g, (_, src) => { sources.push(src); return ''; });
-if (!sources.length) throw new Error('index.html 中没有找到任何 <script src>');
+// 1. 脚本清单写在 index.html 的加载器里（loader:start ~ loader:end 之间的 FILES）。
+//    单文件产物不需要加载画面：去掉整段加载器，把清单里的脚本按顺序直接内联。
+const loader = html.match(/<!-- loader:start[\s\S]*?<!-- loader:end -->\s*/);
+if (!loader) throw new Error('index.html 中没有找到加载器（loader:start ~ loader:end）');
+const sources = [], declared = {};
+for (const m of loader[0].matchAll(/\['(js\/[^']+)',\s*(\d+)\]/g)) { sources.push(m[1]); declared[m[1]] = Number(m[2]); }
+if (!sources.length) throw new Error('加载器里没有找到脚本清单 FILES');
+html = html.replace(loader[0], '');
+// 加载器里的大小只用于分配进度条比例，偏差太大时提醒更新
+for (const f of sources) {
+  const actual = fs.statSync(path.join(root, f)).size / 1024;
+  if (Math.abs(actual - declared[f]) > Math.max(20, declared[f] * 0.3)) {
+    console.warn(`提示：index.html 加载器里 ${f} 的大小写的是 ${declared[f]} KB，实际约 ${Math.round(actual)} KB，建议更新（只影响进度条是否匀速）`);
+  }
+}
 
 // 2. 合并并压缩 JS（各文件都是挂在 window.Game 上的 IIFE，按顺序拼接即可）
 const js = sources.map(read).join('\n;\n');

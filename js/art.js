@@ -719,6 +719,80 @@
     }
   }
 
+  /* ───────────── v12：大鱼吃小鱼——张嘴（bite）与吃撑（full） ───────────── */
+
+  // 由 drawFish 按 opts.bite / opts.full 设置（0~1）；为 0 时七种捕食者走原来的画法，逐像素不变
+  var BITE = 0;
+  var FULL = 0;
+
+  // 捕食者的眼睛状态：张嘴时睁大盯着前方；吃撑了满足地眯眼；否则照旧
+  function predEye(st) {
+    if (BITE > 0.3) return 0;
+    if (FULL >= 0.8) return 2;
+    return st;
+  }
+
+  // 吃撑的肚子：从身体下缘向外鼓出的半个椭圆。两端落在身体下缘以内（比最低点高 drop），
+  // 所以和身体连成一体；上沿藏在肚皮色里，只描下面这道弧的边。
+  function bellyBulge(g, cx, yB, rx, depth, drop, fill, line) {
+    var cy = yB - drop;
+    var ry = depth * FULL + drop;
+    g.beginPath();
+    g.ellipse(cx, cy, rx, ry, 0, 0, PI);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+    g.beginPath();
+    g.ellipse(cx, cy, rx, ry, 0, 0, PI);
+    g.lineCap = 'round';
+    strokeOnly(g, line);
+  }
+
+  // 捕食者的嘴：bite 为 0 时就是原来的嘴；否则是越张越大的"啊——"，看得见嘴里和小舌头，
+  // 鲨鱼类上沿有三颗圆钝的小白牙（滑稽贪吃，不凶）。吃撑时偶尔冒一个饱嗝泡泡。
+  function predMouth(g, P, t, cx, cy, w, st, dx, dy, teeth) {
+    if (!(BITE > 0)) {
+      mouth(g, P, cx, cy, w, st);
+      if (FULL > 0.9 && !P.sil) {
+        var ph = ((t * 0.3) % 1 + 1) % 1;
+        if (ph < 0.4) {
+          var q = ph / 0.4;
+          g.save();
+          g.globalAlpha *= sin(q * PI);
+          circ(g, cx + 0.06 + q * 0.08, cy - 0.08 - q * 0.42, 0.055 + 0.055 * q);
+          g.fillStyle = 'rgba(205,240,255,0.55)';
+          g.fill();
+          strokeOnly(g, '#ffffff', LW * 0.6);
+          g.restore();
+        }
+      }
+      return;
+    }
+    if (P.sil) return;
+    var mx = cx + dx * BITE;
+    var my = cy + dy * BITE;
+    var rx = w * (1 + 1.2 * BITE);
+    var ry = w * (0.3 + 2.0 * BITE);
+    ell(g, mx, my, rx, ry);
+    g.fillStyle = MOUTH_IN;
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, mx, my + ry * 0.75, rx * 0.62, ry * 0.5);
+    g.fillStyle = TONGUE;
+    g.fill();
+    if (teeth) {
+      g.fillStyle = '#ffffff';
+      for (var i = -1; i <= 1; i++) {
+        circ(g, mx + i * rx * 0.46, my - ry * (0.98 - 0.16 * Math.abs(i)), rx * 0.27);
+        g.fill();
+      }
+    }
+    g.restore();
+    ell(g, mx, my, rx, ry);
+    strokeOnly(g, INK, LW * 0.8);
+  }
+
   function drawShapeOctopus(g, P, t, st) {
     var i;
     // 触手
@@ -728,6 +802,12 @@
       var w1 = sin(t * 3 + i * 1.1) * 0.14;
       var w2 = sin(t * 3 + i * 1.1 + 1.2) * 0.18;
       g.moveTo(bx, 0.3);
+      if (BITE > 0) {
+        // 张开触手要抱：外侧的触手抬起来往两边伸
+        var ob = BITE * Math.abs(bx) / 0.6;
+        g.quadraticCurveTo(bx * (1.3 + 0.7 * ob) + w1, 0.8 - 0.1 * ob, bx * (1.55 + 0.75 * ob) + w2, 1.12 - Math.abs(bx) * 0.35 - 0.75 * ob);
+        continue;
+      }
       g.quadraticCurveTo(bx * 1.3 + w1, 0.8, bx * 1.55 + w2, 1.12 - Math.abs(bx) * 0.35);
     }
     tube(g, 0.25, P.body, P.line);
@@ -737,6 +817,7 @@
     var br = sin(t * 2.4) * 0.025;
     g.translate(0, -0.22);
     g.scale(1 + br, 1 - br);
+    if (FULL > 0) g.scale(1 + 0.14 * FULL, 1 + 0.05 * FULL);   // 吃撑了：脑袋圆鼓鼓
     circ(g, 0, 0, 0.88);
     g.fillStyle = P.body;
     g.fill();
@@ -751,11 +832,12 @@
     circ(g, 0, 0, 0.88);
     strokeOnly(g, P.line);
 
-    eye(g, P, -0.3, 0.02, 0.23, st, 0.5);
-    eye(g, P, 0.3, 0.02, 0.23, st, 0.5);
-    cheek(g, P, -0.6, 0.3, 0.13, 0.09);
-    cheek(g, P, 0.6, 0.3, 0.13, 0.09);
-    mouth(g, P, 0, 0.34, 0.14, st);
+    eye(g, P, -0.3, 0.02, 0.23 * (1 + 0.1 * BITE), predEye(st), 0.5);
+    eye(g, P, 0.3, 0.02, 0.23 * (1 + 0.1 * BITE), predEye(st), 0.5);
+    cheek(g, P, -0.6, 0.3, 0.13 * (1 + 0.4 * FULL), 0.09 * (1 + 0.4 * FULL));
+    cheek(g, P, 0.6, 0.3, 0.13 * (1 + 0.4 * FULL), 0.09 * (1 + 0.4 * FULL));
+    if (BITE > 0) predMouth(g, P, t, 0, 0.36, 0.085, st, 0, 0.06, false);
+    else predMouth(g, P, t, 0, 0.34, 0.14, st, 0, 0, false);
     g.restore();
   }
 
@@ -1005,6 +1087,7 @@
     strokeOnly(g, P.line, LW * 0.7);
     sharkBody(g);
     strokeOnly(g, P.line);
+    if (FULL > 0) bellyBulge(g, 0.12, 0.5, 0.46, 0.3, 0.09, P.body2, P.line);
 
     // 胸鳍
     g.save();
@@ -1018,9 +1101,9 @@
     fillStroke(g, P.shade, P.line);
     g.restore();
 
-    eye(g, P, 0.7, -0.16, 0.18, st, 1);
-    cheek(g, P, 0.58, 0.12, 0.11, 0.07);
-    mouth(g, P, 0.88, 0.2, 0.13, st);   // 只有微笑，不画牙
+    eye(g, P, 0.7, -0.16, 0.18 * (1 + 0.12 * BITE), predEye(st), 1);
+    cheek(g, P, 0.58, 0.12, 0.11 * (1 + 0.5 * FULL), 0.07 * (1 + 0.5 * FULL));
+    predMouth(g, P, t, 0.88, 0.2, 0.13, st, -0.1, 0.12, true);   // 平时只有微笑；张嘴时是圆钝的小白牙
   }
 
   function mantaBody(g, flap) {
@@ -1115,6 +1198,7 @@
       for (k = 1; k <= 5; k++) {
         lx = sgn * (0.2 + k * 0.07) + sin(t * 1.7 + k * 0.8 + sgn) * 0.03 * k;
         ly = 0.5 + k * 0.15;
+        if (BITE > 0) { lx += sgn * k * 0.09 * BITE; ly -= k * 0.03 * BITE; }   // 长触腕往两边伸出去要抱
         g.lineTo(lx, ly);
       }
       tips.push(lx, ly);
@@ -1130,6 +1214,13 @@
     for (i = 0; i < 6; i++) {
       var bx = -0.42 + i * 0.168;
       g.moveTo(bx, 0.42);
+      if (BITE > 0) {
+        var qb = BITE * Math.abs(bx) / 0.42;
+        g.quadraticCurveTo(
+          bx * (1.2 + 0.5 * qb) + sin(t * 2 + i * 1.1) * 0.08, 0.78,
+          bx * (1.35 + 0.8 * qb) + sin(t * 2 + i * 1.1 + 1.2) * 0.12, 1.02 - Math.abs(bx) * 0.3 + 0.02 * pulse - 0.22 * qb);
+        continue;
+      }
       g.quadraticCurveTo(
         bx * 1.2 + sin(t * 2 + i * 1.1) * 0.08, 0.78,
         bx * 1.35 + sin(t * 2 + i * 1.1 + 1.2) * 0.12, 1.02 - Math.abs(bx) * 0.3 + 0.02 * pulse);
@@ -1149,6 +1240,7 @@
     // 外套膜
     g.save();
     g.scale(1 - 0.025 * pulse, 1 + 0.025 * pulse);
+    if (FULL > 0) g.scale(1 + 0.2 * FULL, 1 + 0.03 * FULL);   // 吃撑了：外套膜圆鼓鼓
     squidMantle(g);
     g.fillStyle = P.body;
     g.fill();
@@ -1168,11 +1260,12 @@
     squidMantle(g);
     strokeOnly(g, P.line);
 
-    eye(g, P, -0.27, 0.0, 0.2, st, 0.5);
-    eye(g, P, 0.27, 0.0, 0.2, st, 0.5);
-    cheek(g, P, -0.42, 0.28, 0.1, 0.07);
-    cheek(g, P, 0.42, 0.28, 0.1, 0.07);
-    mouth(g, P, 0, 0.3, 0.12, st);
+    eye(g, P, -0.27, 0.0, 0.2 * (1 + 0.1 * BITE), predEye(st), 0.5);
+    eye(g, P, 0.27, 0.0, 0.2 * (1 + 0.1 * BITE), predEye(st), 0.5);
+    cheek(g, P, -0.42, 0.28, 0.1 * (1 + 0.4 * FULL), 0.07 * (1 + 0.4 * FULL));
+    cheek(g, P, 0.42, 0.28, 0.1 * (1 + 0.4 * FULL), 0.07 * (1 + 0.4 * FULL));
+    if (BITE > 0) predMouth(g, P, t, 0, 0.32, 0.075, st, 0, 0.07, false);
+    else predMouth(g, P, t, 0, 0.3, 0.12, st, 0, 0, false);
     g.restore();
   }
 
@@ -1879,6 +1972,7 @@
     g.fillStyle = P.body;
     g.fill();
     shine(g, P, 0.55, -0.52, 0.18, 0.06, -0.3);
+    if (FULL > 0) bellyBulge(g, -0.12, 0.7, 0.55, 0.26, 0.11, P.body2, P.line);
 
     // 前鳍
     g.save();
@@ -1907,10 +2001,10 @@
       g.fill();
     }
 
-    eye(g, P, 0.54, -0.32, 0.17, st, 0.8);
-    eye(g, P, 0.94, -0.32, 0.15, st, 0.8);
-    cheek(g, P, 0.42, -0.1, 0.08, 0.05);
-    mouth(g, P, 0.82, 0.02, 0.07, st);
+    eye(g, P, 0.54, -0.32, 0.17 * (1 + 0.1 * BITE), predEye(st), 0.8);
+    eye(g, P, 0.94, -0.32, 0.15 * (1 + 0.1 * BITE), predEye(st), 0.8);
+    cheek(g, P, 0.42, -0.1, 0.08 * (1 + 0.5 * FULL), 0.05 * (1 + 0.5 * FULL));
+    predMouth(g, P, t, 0.82, 0.02, 0.07, st, 0, 0.13, false);
   }
 
   function drawShapeSword(g, P, t, st) {
@@ -1955,6 +2049,7 @@
     g.restore();
     ell(g, 0, 0, 0.92, 0.4);
     strokeOnly(g, P.line);
+    if (FULL > 0) bellyBulge(g, -0.05, 0.4, 0.42, 0.26, 0.05, P.body2, P.line);
 
     // 胸鳍
     g.save();
@@ -1964,9 +2059,9 @@
     fillStroke(g, P.shade, P.line);
     g.restore();
 
-    eye(g, P, 0.5, -0.06, 0.17, st, 1);
-    cheek(g, P, 0.4, 0.14, 0.08, 0.05);
-    mouth(g, P, 0.72, 0.1, 0.07, st);
+    eye(g, P, 0.5, -0.06, 0.17 * (1 + 0.1 * BITE), predEye(st), 1);
+    cheek(g, P, 0.4, 0.14, 0.08 * (1 + 0.5 * FULL), 0.05 * (1 + 0.5 * FULL));
+    predMouth(g, P, t, 0.72, 0.1, 0.07, st, 0.05, 0.09, false);
   }
 
   function dolphinBody(g) {
@@ -2317,6 +2412,7 @@
     g.restore();
     orcaBody(g);
     strokeOnly(g, P.line);
+    if (FULL > 0) bellyBulge(g, 0.15, 0.55, 0.45, 0.28, 0.1, P.body2, P.line);
 
     // 圆圆的胸鳍
     g.save();
@@ -2326,9 +2422,9 @@
     fillStroke(g, P.body, P.line);
     g.restore();
 
-    eye(g, P, 0.8, -0.1, 0.15, st, 1);
-    cheek(g, P, 0.72, 0.22, 0.09, 0.06);
-    mouth(g, P, 0.98, 0.2, 0.11, st);   // 只有微笑，不露牙
+    eye(g, P, 0.8, -0.1, 0.15 * (1 + 0.12 * BITE), predEye(st), 1);
+    cheek(g, P, 0.72, 0.22, 0.09 * (1 + 0.5 * FULL), 0.06 * (1 + 0.5 * FULL));
+    predMouth(g, P, t, 0.98, 0.2, 0.11, st, -0.08, 0.12, true);   // 平时只有微笑；张嘴时是圆钝的小白牙
   }
 
   /* ───────────── v9：翻车鱼 / 叶海龙 / 水晶水母 / 锤头鲨 ───────────── */
@@ -2681,6 +2777,7 @@
     strokeOnly(g, P.line, LW * 0.7);
     hammerBody(g);
     strokeOnly(g, P.line);
+    if (FULL > 0) bellyBulge(g, 0.02, 0.41, 0.42, 0.28, 0.09, P.body2, P.line);
 
     // 胸鳍
     g.save();
@@ -2707,11 +2804,13 @@
     rrect(g, 0.8, -0.7, 0.42, 1.4, 0.21);
     strokeOnly(g, P.line);
 
-    eye(g, P, 1.01, -0.45, 0.155, st, 0.6);
-    eye(g, P, 1.01, 0.45, 0.155, st, 0.6);
-    cheek(g, P, 0.95, -0.2, 0.075, 0.05);
-    cheek(g, P, 0.95, 0.22, 0.075, 0.05);
-    mouth(g, P, 1.03, 0.02, 0.085, st);   // 只有微笑，不画牙
+    eye(g, P, 1.01, -0.45, 0.155 * (1 + 0.08 * BITE), predEye(st), 0.6);
+    eye(g, P, 1.01, 0.45, 0.155 * (1 + 0.08 * BITE), predEye(st), 0.6);
+    if (!(BITE > 0.4)) {
+      cheek(g, P, 0.95, -0.2, 0.075 * (1 + 0.4 * FULL), 0.05 * (1 + 0.4 * FULL));
+      cheek(g, P, 0.95, 0.22, 0.075 * (1 + 0.4 * FULL), 0.05 * (1 + 0.4 * FULL));
+    }
+    predMouth(g, P, t, 1.03, 0.02, 0.085, st, -0.01, 0, true);   // 平时只有微笑；张嘴时是圆钝的小白牙
   }
 
   /* ───────────── v11：电鳗 ───────────── */
@@ -2896,6 +2995,8 @@
     AMPF = 0.75 + 0.5 * clamp(num(opts ? opts.effort : 0.5, 0.5), 0, 1);
     PUFF = opts ? clamp(num(opts.puff, 0), 0, 1) : 0;
     TUCK = opts ? clamp(num(opts.tuck, 0), 0, 1) : 0;
+    BITE = opts ? clamp(num(opts.bite, 0), 0, 1) : 0;
+    FULL = opts ? clamp(num(opts.full, 0), 0, 1) : 0;
 
     var shape = type.shape;
     var fn = (typeof shape === 'string' && Object.prototype.hasOwnProperty.call(SHAPES, shape))
@@ -5144,6 +5245,198 @@
     ctx.restore();
   }
 
+  /* ───────────── v12：小爱心 / 事件提示图标 ───────────── */
+
+  function drawHeart(ctx, x, y, r, alpha) {
+    if (!ctx) return;
+    r = num(r, 0);
+    if (!(r > 0.5)) return;
+    alpha = clamp(num(alpha, 1), 0, 1);
+    if (alpha <= 0) return;
+    ctx.save();
+    try {
+      if (alpha < 1) ctx.globalAlpha *= alpha;
+      var lw = clamp(r * 0.13, 1, 1.5 + r * 0.06);
+      var k = r - lw * 0.6;             // 连描边一起收进半径 r 以内
+      ctx.translate(num(x, 0), num(y, 0) - k * 0.1);
+      ctx.beginPath();
+      ctx.moveTo(0, k * 0.95);
+      ctx.bezierCurveTo(-k * 1.45, k * 0.05, -k * 0.85, -k * 1.05, 0, -k * 0.38);
+      ctx.bezierCurveTo(k * 0.85, -k * 1.05, k * 1.45, k * 0.05, 0, k * 0.95);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = '#ff6f9c';
+      ctx.fill();
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = '#c23a69';
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(-k * 0.4, -k * 0.34, k * 0.2, k * 0.11, -0.7, 0, TAU);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fill();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  // 图标里用的小鱼（单位坐标里画，s 为大小，dir ±1 朝向，open 张嘴程度 0~1）
+  function miniFish(g, x, y, s, dir, fill, line, open) {
+    g.save();
+    g.translate(x, y);
+    g.scale(dir * s, s);
+    var lw = LW / s;
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(-0.62, 0);
+    g.lineTo(-1.22, -0.5);
+    g.lineTo(-1.05, 0);
+    g.lineTo(-1.22, 0.5);
+    g.closePath();
+    fillStroke(g, fill, line, lw);
+    g.beginPath();
+    if (open > 0) {
+      g.moveTo(0.2, 0.08);
+      g.ellipse(0, 0, 0.86, 0.62, 0, 0.5 * open, TAU - 0.34 * open);
+      g.closePath();
+    } else {
+      g.ellipse(0, 0, 0.86, 0.62, 0, 0, TAU);
+    }
+    fillStroke(g, fill, line, lw);
+    if (line !== fill) {
+      circ(g, 0.3, -0.2, 0.17);
+      g.fillStyle = '#ffffff';
+      g.fill();
+      circ(g, 0.34, -0.19, 0.1);
+      g.fillStyle = INK;
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // 感叹号：一根圆头小棒 + 一个圆点
+  function bang(g, x, y, s, fill, line) {
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(x, y - s);
+    g.lineTo(x, y + s * 0.15);
+    strokeOnly(g, line, s * 0.42 + LW * 2);
+    circ(g, x, y + s * 0.82, s * 0.21 + LW);
+    g.fillStyle = line;
+    g.fill();
+    g.beginPath();
+    g.moveTo(x, y - s);
+    g.lineTo(x, y + s * 0.15);
+    strokeOnly(g, fill, s * 0.42);
+    circ(g, x, y + s * 0.82, s * 0.21);
+    g.fillStyle = fill;
+    g.fill();
+  }
+
+  // 鱼群：三条小鱼排成人字
+  function evSchool(g, t) {
+    var b = sin(t * 2.5) * 0.03;
+    miniFish(g, -0.32, -0.5 - b, 0.32, 1, '#4db8ff', '#1f6fb0', 0);
+    miniFish(g, -0.32, 0.5 + b, 0.32, 1, '#ff8fb8', '#b8527f', 0);
+    miniFish(g, 0.42, b, 0.38, 1, '#ff9a3c', '#b0621a', 0);
+  }
+
+  // 捕食者出没：张嘴的大鱼追一条小鱼，小鱼头上一个感叹号
+  function evHunt(g, t) {
+    var ch = sin(t * 3) * 0.04;
+    miniFish(g, -0.22 + ch, 0.12, 0.56, 1, '#8fb4d9', '#3f5f85', 0.6 + 0.4 * sin(t * 3));
+    miniFish(g, 0.72 + ch * 0.5, 0.2, 0.19, 1, '#ff9a3c', '#b0621a', 0);
+    bang(g, 0.7 + ch * 0.5, -0.42, 0.26, '#ff5e7e', '#a8284a');
+  }
+
+  // 稀有现身：一条带星光的金色小鱼
+  function evRare(g, t) {
+    miniFish(g, 0.1, 0.1 + sin(t * 2.5) * 0.03, 0.56, 1, '#ffc93c', '#b87400', 0);
+    for (var i = 0; i < 3; i++) {
+      var tw = 0.5 + 0.5 * sin(t * 2.2 + i * 2.1);
+      iconSparkle(g, [-0.62, 0.6, -0.1][i], [-0.5, -0.56, 0.72][i], 0.12 + 0.07 * tw, i === 1 ? '#fff6a8' : '#ffffff', '#d98a00');
+    }
+  }
+
+  // 热闹期：彩带和泡泡
+  function evParty(g, t) {
+    var i, k;
+    var cols = ['#ff5e7e', '#ffd93d', '#6bd968'];
+    var lines = ['#a8284a', '#b87400', '#2f8a3a'];
+    for (i = 0; i < 3; i++) {
+      var bx = -0.6 + i * 0.6;
+      g.beginPath();
+      for (k = 0; k <= 8; k++) {
+        var yy = -0.8 + k * 0.17;
+        var xx = bx + sin(k * 1.25 + i * 2 + t * 2) * 0.16 + (i - 1) * k * 0.012;
+        if (k === 0) g.moveTo(xx, yy);
+        else g.lineTo(xx, yy);
+      }
+      tube(g, 0.11, cols[i], lines[i]);
+    }
+    iconSmallBubble(g, -0.34, 0.2 + sin(t * 2) * 0.04, 0.2);
+    iconSmallBubble(g, 0.4, -0.18 - sin(t * 2 + 1) * 0.04, 0.16);
+    iconSmallBubble(g, 0.26, 0.62, 0.13);
+  }
+
+  // 大家伙登场：大鱼的深色剪影 + 感叹号
+  function evBig(g, t) {
+    var b = sin(t * 1.6) * 0.03;
+    g.save();
+    g.translate(-0.14, 0.14 + b);
+    // 尾鳍
+    g.beginPath();
+    g.moveTo(-0.5, 0);
+    g.quadraticCurveTo(-0.66, -0.12, -0.8, -0.42);
+    g.quadraticCurveTo(-0.92, -0.14, -0.74, 0.02);
+    g.quadraticCurveTo(-0.92, 0.2, -0.8, 0.46);
+    g.quadraticCurveTo(-0.64, 0.14, -0.5, 0);
+    g.closePath();
+    fillStroke(g, '#3558a8', '#1c2f66');
+    // 身体
+    ell(g, 0.08, 0, 0.7, 0.5);
+    g.fillStyle = '#3558a8';
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0.2, 0.5, 0.7, 0.3);
+    g.fillStyle = '#6f93e0';
+    g.fill();
+    g.restore();
+    ell(g, 0.08, 0, 0.7, 0.5);
+    strokeOnly(g, '#1c2f66');
+    circ(g, 0.48, -0.08, 0.09);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    circ(g, 0.5, -0.07, 0.055);
+    g.fillStyle = INK;
+    g.fill();
+    g.restore();
+    bang(g, 0.68, -0.48, 0.3, '#ffd93d', '#b87400');
+  }
+
+  var EVENT_ICONS = { school: evSchool, hunt: evHunt, rare: evRare, party: evParty, big: evBig };
+  var EVENT_ICON_FIT = { hunt: 0.89, party: 0.81, big: 0.85 };
+
+  function drawEventIcon(ctx, kind, x, y, r, t) {
+    if (!ctx) return;
+    if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(EVENT_ICONS, kind)) return;
+    r = num(r, 0);
+    if (!(r > 0.5)) return;
+    if (r > 4000) r = 4000;
+    var savedLW = LW;
+    ctx.save();
+    try {
+      ctx.translate(num(x, 0), num(y, 0));
+      r *= EVENT_ICON_FIT[kind] || 0.94;   // 连描边和待机动画一起收进半径 r 以内
+      ctx.scale(r, r);
+      LW = clamp(r * 0.08, 1.2, 2 + r * 0.035) / r;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      EVENT_ICONS[kind](ctx, num(t, 0));
+    } catch (e) { /* ignore */ }
+    LW = savedLW;
+    ctx.restore();
+  }
+
   /* ───────────── 导出 ───────────── */
 
   Game.Art = {
@@ -5161,6 +5454,8 @@
     drawTargetBadge: drawTargetBadge,
     drawInk: drawInk,
     drawDark: drawDark,
-    drawZap: drawZap
+    drawZap: drawZap,
+    drawHeart: drawHeart,
+    drawEventIcon: drawEventIcon
   };
 })();

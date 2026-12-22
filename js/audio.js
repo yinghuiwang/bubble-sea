@@ -11,7 +11,8 @@
  *   语音 → voiceBus┘   （语音播报期间 sfxBus / musicBus 自动压低）
  *
  * 对外接口（与 config.js 契约一致）：
- *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMuted(bool) / isMuted()
+ *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMood(name)
+ *   / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
  */
 (function () {
@@ -539,6 +540,65 @@
     }
   };
 
+  /*
+   * v12：事件开始的提示音 event。EVENT_CUE[kind](t, k) → 时长。0.3 秒后会有语音把它压低，
+   * 所以每个提示音都把"性格"放在开头。
+   */
+  var EVENT_CUE = {
+    // 鱼群过境：一串欢快的泡泡琶音
+    school: function (t, k) {
+      var f = [N.C5, N.E5, N.G5, N.C6, N.E6];
+      for (var i = 0; i < f.length; i++) {
+        tone(sfxBus, 'sine', f[i] * 0.7, f[i], t + i * 0.085, 0.07, 0.15 * k, 0.006);
+      }
+      tone(sfxBus, 'triangle', N.E6, 0, t + 0.4, 0.25, 0.07 * k, 0.006);
+      return 0.68;
+    },
+    // 捕食者出没：俏皮的"噔-噔"——孩子说"呃哦"的那个下行小三度，音区不低，不阴森
+    hunt: function (t, k) {
+      tone(sfxBus, 'sine', N.G5 * 0.85, N.G5, t, 0.03, 0.1 * k, 0.004);
+      tone(sfxBus, 'triangle', N.G5, 0, t + 0.02, 0.13, 0.16 * k, 0.006);
+      tone(sfxBus, 'sine', N.G5 / 2, 0, t + 0.02, 0.12, 0.08 * k, 0.006);
+      tone(sfxBus, 'sine', N.E5 * 0.85, N.E5, t + 0.2, 0.03, 0.1 * k, 0.004);
+      tone(sfxBus, 'triangle', N.E5, 0, t + 0.22, 0.26, 0.16 * k, 0.006);
+      tone(sfxBus, 'sine', N.E5 / 2, 0, t + 0.22, 0.22, 0.08 * k, 0.006);
+      return 0.5;
+    },
+    // 稀有现身：一闪一闪
+    rare: function (t, k) {
+      tone(sfxBus, 'sine', 1000, 2000, t, 0.12, 0.05 * k, 0.02);
+      tone(sfxBus, 'sine', N.E6, 0, t + 0.08, 0.2, 0.1 * k, 0.004);
+      tone(sfxBus, 'sine', N.G6, 0, t + 0.18, 0.2, 0.1 * k, 0.004);
+      tone(sfxBus, 'sine', N.C7, 0, t + 0.28, 0.4, 0.08 * k, 0.004);
+      tone(sfxBus, 'sine', N.C7 + 6, 0, t + 0.28, 0.4, 0.05 * k, 0.004);
+      return 0.7;
+    },
+    // 热闹期：短号角"哒啦哒 哒——"
+    party: function (t, k) {
+      var seq = [[N.G5, 0, 0.08], [N.E5, 0.1, 0.08], [N.G5, 0.2, 0.08], [N.C6, 0.31, 0.42]];
+      for (var i = 0; i < seq.length; i++) {
+        tone(sfxBus, 'triangle', seq[i][0], 0, t + seq[i][1], seq[i][2], 0.15 * k, 0.012);
+        tone(sfxBus, 'sine', seq[i][0] / 2, 0, t + seq[i][1], seq[i][2], 0.07 * k, 0.012);
+      }
+      tone(sfxBus, 'sine', N.E5, 0, t + 0.31, 0.42, 0.07 * k, 0.02);
+      tone(sfxBus, 'sine', N.G6, 0, t + 0.5, 0.25, 0.04 * k, 0.005);
+      return 0.76;
+    },
+    // 大家伙登场：低沉但友好的"咚——"，上面垫一个温暖的大三和弦
+    big: function (t, k) {
+      tone(sfxBus, 'sine', 200, 130.81, t, 0.09, 0.2 * k, 0.006);
+      tone(sfxBus, 'sine', 130.81, 0, t + 0.05, 0.8, 0.24 * k, 0.03);
+      tone(sfxBus, 'triangle', N.C4, 0, t + 0.05, 0.55, 0.09 * k, 0.03);
+      tone(sfxBus, 'sine', 329.63, 0, t + 0.08, 0.6, 0.06 * k, 0.05);
+      tone(sfxBus, 'sine', N.G4, 0, t + 0.08, 0.6, 0.05 * k, 0.05);
+      return 0.88;
+    }
+  };
+
+  // rescue：一条条蹦出来时一条比一条高
+  var RESCUE_LADDER = [N.C5, N.E5, N.G5, N.C6];
+  var rescueLast = { time: -1e9, index: -1 }; // 没给 index 时，短时间内连续触发自动往上数
+
   // secure 用的音阶：加固得越多，音越高
   var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
 
@@ -553,6 +613,83 @@
   }
 
   var SFX = {
+    // 事件开始的提示音：按 opts.kind 分派，各 kind 各自限流；kind 缺省 / 未知时静默
+    event: {
+      gap: 1,
+      sub: function (opts) {
+        var kind = opts && typeof opts === 'object' ? opts.kind : null;
+        if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(EVENT_CUE, kind)) return null;
+        return { id: kind, gap: 1 };
+      },
+      make: function (t, k, opts) {
+        return EVENT_CUE[opts.kind](t, k);
+      }
+    },
+
+    // 大鱼一口吞下小鱼：滑稽的"啊——呜"(上去再掉下来) + 肚子里"咕咚"一下
+    gulp: {
+      gap: 0.2,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 300, 520, t, 0.12, 0.17 * k, 0.015);
+        tone(sfxBus, 'sine', 520, 140, t + 0.12, 0.1, 0.2 * k, 0.008);
+        tone(sfxBus, 'sine', 150, 250, t + 0.25, 0.07, 0.18 * k, 0.008);
+        return 0.34;
+      }
+    },
+
+    // 捕食者扑空：很轻很短的"咔"
+    chomp: {
+      gap: 0.2,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.03, 0.07 * k, 1800, 0, 1.5, 0.002);
+        tone(sfxBus, 'triangle', 520, 360, t, 0.04, 0.06 * k, 0.003);
+        return 0.07;
+      }
+    },
+
+    // 小鱼从大鱼肚子里蹦出来："啵" + 开心的上行两个音。opts.index（第几条，从 0 起）越大音越高；
+    // 没给 index 时，0.5 秒内连续触发自动逐条升高
+    rescue: {
+      gap: 0.1,
+      make: function (t, k, opts) {
+        var idx = opts && typeof opts === 'object' ? opts.index : undefined;
+        if (typeof idx !== 'number' || !isFinite(idx)) {
+          idx = t - rescueLast.time < 0.5 ? rescueLast.index + 1 : 0;
+        }
+        idx = Math.max(0, Math.min(RESCUE_LADDER.length - 1, Math.floor(idx)));
+        rescueLast.time = t;
+        rescueLast.index = idx;
+        var f = RESCUE_LADDER[idx];
+        tone(sfxBus, 'sine', f * 0.6, f, t, 0.06, 0.2 * k, 0.006);           // 啵
+        tone(sfxBus, 'triangle', f, 0, t + 0.06, 0.1, 0.11 * k, 0.006);      // 上行
+        tone(sfxBus, 'triangle', f * 1.5, 0, t + 0.15, 0.34, 0.11 * k, 0.006);
+        tone(sfxBus, 'sine', f * 3, 0, t + 0.15, 0.12, 0.02 * k, 0.006);
+        return 0.5;
+      }
+    },
+
+    // 整群鱼都抓到：小型庆祝号角（约 1 秒）——三个快速上行的音 + 一个带和弦的长音 + 两颗闪光。
+    // 比 cheer 隆重（有和弦、有低音），比 levelUp 轻（不到一半长，不压别的音效）
+    schoolClear: {
+      gap: 1,
+      make: function (t, k) {
+        var up = [N.G4, N.C5, N.E5];
+        for (var i = 0; i < up.length; i++) {
+          tone(sfxBus, 'triangle', up[i], 0, t + i * 0.085, 0.08, 0.19 * k, 0.012);
+          tone(sfxBus, 'sine', up[i] / 2, 0, t + i * 0.085, 0.08, 0.08 * k, 0.012);
+        }
+        var d = t + 0.27;
+        var chord = [N.C5, N.E5, N.G5];
+        for (var j = 0; j < chord.length; j++) {
+          tone(sfxBus, 'triangle', chord[j], 0, d, 0.7, 0.13 * k, 0.015);
+        }
+        tone(sfxBus, 'sine', N.C4, 0, d, 0.65, 0.16 * k, 0.02);
+        tone(sfxBus, 'sine', N.E6, 0, d + 0.18, 0.25, 0.05 * k, 0.005);
+        tone(sfxBus, 'sine', N.G6, 0, d + 0.3, 0.3, 0.05 * k, 0.005);
+        return 1.0;
+      }
+    },
+
     // 生物的反应音：按 opts.kind 分派，各 kind 各自限流；kind 缺省 / 未知时静默
     react: {
       gap: 0.2,
@@ -997,17 +1134,35 @@
   var musicNextTime = 0;
   var musicGain = null;      // 本次播放会话的增益节点（停止时淡出并丢弃）
 
+  /*
+   * 音乐情绪（v12）：setMood('calm' | 'party' | 'hunt')。旋律不变，只改速度并加一层很轻的打击感，
+   * 下一个音符起生效（最多滞后一个预排窗口，约 0.4 秒）。
+   *   party  快约 12%，每个八分音符一下沙锤，二、四拍一下小木鱼
+   *   hunt   快约 6%，每拍一下"踮脚尖"的短拨弦（高低交替）——俏皮，不阴森
+   */
+  var MOODS = { calm: 1, party: 0.88, hunt: 0.94 }; // 值 = 每步时长的倍率
+  var musicMood = 'calm';
+
   function scheduleMusicStep(step, t) {
+    var stepDur = STEP * MOODS[musicMood];
     var m = MELODY[step % MELODY.length];
     if (m) {
       var f = midiToFreq(m);
       // 像小音乐盒：正弦主音 + 很轻的高八度
-      tone(musicGain, 'sine', f, 0, t, STEP * 2.6, 0.5, 0.02);
-      tone(musicGain, 'sine', f * 2, 0, t, STEP * 1.2, 0.07, 0.02);
+      tone(musicGain, 'sine', f, 0, t, stepDur * 2.6, 0.5, 0.02);
+      tone(musicGain, 'sine', f * 2, 0, t, stepDur * 1.2, 0.07, 0.02);
     }
     if (step % 4 === 0) {
       var b = BASS[(step / 4) % BASS.length];
-      if (b) tone(musicGain, 'triangle', midiToFreq(b), 0, t, STEP * 3.8, 0.28, 0.05);
+      if (b) tone(musicGain, 'triangle', midiToFreq(b), 0, t, stepDur * 3.8, 0.28, 0.05);
+    }
+    if (musicMood === 'party') {
+      noise(musicGain, t, 0.05, step % 2 ? 0.2 : 0.12, 5200, 0, 2, 0.004);            // 沙锤，弱拍略重
+      if (step % 4 === 2) tone(musicGain, 'sine', 880, 0, t, 0.06, 0.22, 0.003);      // 小木鱼
+    } else if (musicMood === 'hunt') {
+      if (step % 2 === 0) {
+        tone(musicGain, 'triangle', step % 4 === 0 ? 196 : 293.66, 0, t, 0.09, 0.3, 0.004); // 踮脚尖
+      }
     }
   }
 
@@ -1033,7 +1188,7 @@
       while (musicNextTime < now + LOOKAHEAD && guard++ < 16) {
         scheduleMusicStep(musicStep, musicNextTime);
         musicStep = (musicStep + 1) % MELODY.length;
-        musicNextTime += STEP;
+        musicNextTime += STEP * MOODS[musicMood];
       }
     } catch (e) { /* 绝不向外抛 */ }
   }
@@ -1091,10 +1246,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v11 为 67 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v12 为 73 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 120 = 当前语言全部 104 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
-  var VOICE_CACHE_MAX = 120;
+  // 125 = 当前语言全部 110 段（含 37 段介绍）都放得下，还剩 15 段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 125;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer
@@ -1672,6 +1827,12 @@
     } catch (e) { /* ignore */ }
   }
 
+  function setMood(name) {
+    try {
+      musicMood = typeof name === 'string' && Object.prototype.hasOwnProperty.call(MOODS, name) ? name : 'calm';
+    } catch (e) { /* ignore */ }
+  }
+
   function stopMusic() {
     try {
       musicWanted = false;
@@ -1716,6 +1877,7 @@
     stopVoice: stopVoice,
     startMusic: startMusic,
     stopMusic: stopMusic,
+    setMood: setMood,
     setMuted: setMuted,
     isMuted: isMuted
   };

@@ -33,17 +33,189 @@
 </head>
 <body>
 <canvas id="stage"></canvas>
-<!-- 加载顺序固定：config → voice-data → i18n → art → audio → ui → entities → main -->
-<script src="js/config.js"></script>
-<script src="js/voice-data.js"></script>
-<script src="js/i18n.js"></script>
-<script src="js/art.js"></script>
-<script src="js/audio.js"></script>
-<script src="js/ui.js"></script>
-<script src="js/entities.js"></script>
-<script src="js/main.js"></script>
 <!-- pwa:start -->
-<script src="js/install.js"></script>
+<script>window.BUBBLE_SEA_EXTRA = ['js/install.js'];   // 游戏脚本就绪后再加载：手机浏览器里的安装引导</script>
+<!-- pwa:end -->
+<!-- loader:start（单文件构建会去掉这一段，改为把下面 FILES 里的脚本按顺序直接内联）
+     首次打开要下载约 3 MB（主要是语音）。这里先显示加载画面和真实的下载进度，全部到齐后按固定顺序执行：
+     config → voice-data → i18n → art → audio → ui → entities → main -->
+<style>
+  #loading {
+    position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: linear-gradient(#5cc8f5, #1c8fd8 55%, #0b6fb8); color: #fff; text-align: center;
+    font-family: "Nunito", "Arial Rounded MT Bold", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    box-sizing: border-box; transition: opacity .35s ease; overflow: hidden;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading h1 { margin: 0 0 6px; font-size: min(12vw, 56px); font-weight: 900; letter-spacing: .04em; text-shadow: 0 4px 0 rgba(11, 79, 138, .55); }
+  #loading p { margin: 0 0 26px; font-size: min(5.2vw, 22px); font-weight: 700; opacity: .92; }
+  #loading .track {
+    width: min(72vw, 420px); height: 26px; border-radius: 13px; background: rgba(255, 255, 255, .28);
+    border: 3px solid #fff; box-sizing: border-box; overflow: hidden; box-shadow: 0 4px 0 rgba(11, 79, 138, .35);
+  }
+  #loading .fill { width: 0; height: 100%; border-radius: 10px; background: linear-gradient(90deg, #ffe066, #ffa726); transition: width .2s ease-out; }
+  #loading .pct { margin-top: 12px; font-size: min(5.6vw, 24px); font-weight: 800; font-variant-numeric: tabular-nums; }
+  #loading .hint { margin-top: 6px; min-height: 1.4em; font-size: min(4vw, 16px); font-weight: 600; opacity: .85; }
+  #loading .retry {
+    display: none; margin-top: 16px; height: 48px; padding: 0 28px; border: 0; border-radius: 24px; background: #fff; color: #0b4f8a;
+    font: inherit; font-size: 18px; font-weight: 800; box-shadow: 0 4px 0 rgba(11, 79, 138, .35); cursor: pointer;
+  }
+  #loading.failed .retry { display: inline-block; }
+  #loading i {
+    position: absolute; bottom: -60px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .7);
+    background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, .7), rgba(255, 255, 255, .08) 60%);
+    animation: loading-rise linear infinite;
+  }
+  #loading > :not(i) { position: relative; z-index: 1; }   /* 文字和进度条在装饰泡泡上面 */
+  @keyframes loading-rise { to { transform: translateY(-120vh); } }
+  @media (max-height: 360px) { #loading p { margin-bottom: 12px; } }
+</style>
+<div id="loading" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+  <i style="left:8%;width:34px;height:34px;animation-duration:7s"></i>
+  <i style="left:24%;width:18px;height:18px;animation-duration:5s;animation-delay:1.2s"></i>
+  <i style="left:67%;width:26px;height:26px;animation-duration:6s;animation-delay:.6s"></i>
+  <i style="left:86%;width:44px;height:44px;animation-duration:8s;animation-delay:2s"></i>
+  <h1 id="loading-title">Bubble Sea</h1>
+  <p id="loading-sub">Little Fisher</p>
+  <div class="track"><div class="fill" id="loading-fill"></div></div>
+  <div class="pct" id="loading-pct">0%</div>
+  <div class="hint" id="loading-hint"></div>
+  <button type="button" class="retry" id="loading-retry"></button>
+</div>
+<script>
+(function () {
+  'use strict';
+  // [文件, 大致大小 KB]：大小只用来分配进度条的比例，不需要精确（构建时会检查偏差）
+  var FILES = [
+    ['js/config.js', 82],
+    ['js/voice-data.js', 2804],
+    ['js/i18n.js', 5],
+    ['js/art.js', 160],
+    ['js/audio.js', 70],
+    ['js/ui.js', 130],
+    ['js/entities.js', 125],
+    ['js/main.js', 55]
+  ];
+  var box = document.getElementById('loading');
+  var fill = document.getElementById('loading-fill');
+  var pct = document.getElementById('loading-pct');
+  var hint = document.getElementById('loading-hint');
+  var retry = document.getElementById('loading-retry');
+
+  // 文字跟随上次选择的语言，否则跟随浏览器语言（与 js/i18n.js 的规则一致）
+  var zh = false;
+  try {
+    var saved = window.localStorage.getItem('bubbleSea.lang');
+    var nav = window.navigator || {};
+    var first = (nav.languages && nav.languages.length ? nav.languages[0] : nav.language) || '';
+    zh = saved ? saved === 'zh' : /^zh\b/i.test(String(first));
+  } catch (e) { /* 读不到就用英文 */ }
+  var T = zh
+    ? { title: '泡泡海洋', sub: '小小渔夫', loading: '正在加载…', first: '第一次打开要多等一会儿', fail: '加载失败，请检查网络', retry: '再试一次' }
+    : { title: 'Bubble Sea', sub: 'Little Fisher', loading: 'Loading…', first: 'The first visit takes a little longer', fail: 'Loading failed. Please check your connection.', retry: 'Try again' };
+  document.getElementById('loading-title').textContent = T.title;
+  document.getElementById('loading-sub').textContent = T.sub;
+  hint.textContent = T.loading;
+  retry.textContent = T.retry;
+  retry.addEventListener('click', function () { window.location.reload(); });
+  var slow = window.setTimeout(function () { if (!box.classList.contains('failed')) hint.textContent = T.first; }, 2500);
+
+  var total = 0, got = [], shown = 0, i;
+  for (i = 0; i < FILES.length; i++) { total += FILES[i][1] * 1024; got.push(0); }
+
+  function render() {
+    var sum = 0;
+    for (var k = 0; k < FILES.length; k++) sum += Math.min(got[k], FILES[k][1] * 1024);
+    shown = Math.max(shown, Math.min(1, sum / total));   // 只进不退
+    var n = Math.floor(shown * 100);
+    fill.style.width = (shown * 100).toFixed(1) + '%';
+    pct.textContent = n + '%';
+    box.setAttribute('aria-valuenow', String(n));
+  }
+
+  function finish() {
+    window.clearTimeout(slow);
+    for (var k = 0; k < FILES.length; k++) got[k] = FILES[k][1] * 1024;
+    render();
+    // 游戏之外的附加脚本（如安装引导）此时再加载，不计入进度
+    var extra = window.BUBBLE_SEA_EXTRA || [];
+    for (var e = 0; e < extra.length; e++) {
+      var s = document.createElement('script');
+      s.src = extra[e];
+      document.body.appendChild(s);
+    }
+    window.setTimeout(function () {
+      box.classList.add('done');
+      window.setTimeout(function () { if (box.parentNode) box.parentNode.removeChild(box); }, 400);
+    }, 150);
+  }
+
+  function fail() {
+    window.clearTimeout(slow);
+    box.classList.add('failed');
+    hint.textContent = T.fail;
+  }
+
+  /** 全部下载完成后按顺序执行。 */
+  function runAll(texts) {
+    for (var k = 0; k < texts.length; k++) {
+      var s = document.createElement('script');
+      s.text = texts[k] + '\n//# sourceURL=' + FILES[k][0];
+      document.body.appendChild(s);
+    }
+    finish();
+  }
+
+  /** 退路：逐个用 <script src> 加载（file:// 直接打开、或浏览器不支持流式读取时），进度按文件个数走。 */
+  function loadByTags() {
+    var k = 0;
+    (function next() {
+      if (k >= FILES.length) { finish(); return; }
+      var s = document.createElement('script');
+      s.src = FILES[k][0];
+      s.onload = function () { got[k] = FILES[k][1] * 1024; render(); k++; next(); };
+      s.onerror = fail;
+      document.body.appendChild(s);
+    })();
+  }
+
+  function fetchOne(k) {
+    return window.fetch(FILES[k][0]).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.body || !res.body.getReader || !window.TextDecoder) {
+        return res.text().then(function (t) { got[k] = FILES[k][1] * 1024; render(); return t; });
+      }
+      var reader = res.body.getReader(), dec = new window.TextDecoder('utf-8'), parts = [];
+      return (function pump() {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) {
+            parts.push(dec.decode());
+            got[k] = FILES[k][1] * 1024;
+            render();
+            return parts.join('');
+          }
+          got[k] += chunk.value.byteLength;
+          parts.push(dec.decode(chunk.value, { stream: true }));
+          render();
+          return pump();
+        });
+      })();
+    });
+  }
+
+  var http = /^https?:$/.test(String(window.location.protocol));
+  if (http && window.fetch && window.Promise) {
+    var jobs = [];
+    for (i = 0; i < FILES.length; i++) jobs.push(fetchOne(i));
+    window.Promise.all(jobs).then(runAll, function () { loadByTags(); });
+  } else {
+    loadByTags();
+  }
+})();
+</script>
+<!-- loader:end -->
+<!-- pwa:start -->
 <script>
   // 注册 Service Worker，装到主屏幕后可以离线玩。只在 https（或本机调试）下注册，file:// 直接打开时跳过
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {

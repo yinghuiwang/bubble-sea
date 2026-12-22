@@ -446,6 +446,534 @@
     ctx.restore();
   }
 
+  /* ───────────── 节奏导演、鱼群与大鱼吃小鱼（v12） ───────────── */
+
+  var EVENT_CAP = { school: 60, hunt: 45, rare: 40, big: 25 };   // 各事件最长占用导演多久（秒），到点就让位（生物本身照常）
+  var EAT_TIME = 0.28;          // 被吞的小鱼缩小飞进嘴里的时长
+  var RESCUE_GAP = 0.15;        // 得救的小鱼一条条蹦出来的间隔
+
+  /** 调 Game.actions[name](a, b, c, d, e)；main 缺失或抛错都不影响世界。 */
+  function act(name, a, b, c, d, e) {
+    var A = Game.actions;
+    if (!A || typeof A[name] !== 'function') return;
+    try { A[name](a, b, c, d, e); } catch (err) { warnOnce('actions.' + name, err); }
+  }
+
+  function pacing() {
+    var P = cfg().PACING;
+    return P && typeof P === 'object' ? P : null;
+  }
+
+  function paceK() {
+    try {
+      if (typeof Game.pace === 'function') { var p = Game.pace(); if (p > 0 && isFinite(p)) return p; }
+    } catch (err) { warnOnce('pace', err); }
+    return 1;
+  }
+
+  function span(a, lo, hi) {
+    if (Array.isArray(a) && a.length >= 2) { lo = num(a[0], lo); hi = num(a[1], hi); }
+    return rand(Math.min(lo, hi), Math.max(lo, hi));
+  }
+
+  function huntMul() {
+    var h = diff().hunt;
+    return typeof h === 'number' && isFinite(h) ? Math.max(0, h) : 1;
+  }
+
+  function allTypes() {
+    var a = cfg().FISH_TYPES;
+    return Array.isArray(a) ? a : [];
+  }
+
+  function typeById(id) {
+    var a = allTypes();
+    for (var i = 0; i < a.length; i++) if (a[i] && a[i].id === id) return a[i];
+    return null;
+  }
+
+  function bigRoom(world) { return countBig(world) < Math.max(0, Math.round(num(cfg().BIG_MAX_ON_SCREEN, 1))); }
+
+  /** 这只捕食者爱吃的、已解锁的小型生物。 */
+  function preyTypes(type) {
+    var out = [], eats = type.predator && type.predator.eats;
+    if (!Array.isArray(eats)) return out;
+    for (var i = 0; i < eats.length; i++) {
+      var ty = typeById(eats[i]);
+      if (ty && !ty.big && !ty.legend && unlocked(ty)) out.push(ty);
+    }
+    return out;
+  }
+
+  /** 某种事件现在可用的素材（已解锁的生物种类）；party 没有素材要求。 */
+  function eventTypes(world, kind) {
+    var a = allTypes(), out = [], i, ty;
+    for (i = 0; i < a.length; i++) {
+      ty = a[i];
+      if (!ty || !unlocked(ty)) continue;
+      if (kind === 'school') { if (ty.school && !ty.big) out.push(ty); }
+      else if (kind === 'rare') { if (ty.rare && !ty.big) out.push(ty); }
+      else if (kind === 'big') { if (ty.big) out.push(ty); }
+      else if (kind === 'hunt') { if (ty.predator && (!ty.big || bigRoom(world)) && preyTypes(ty).length) out.push(ty); }
+    }
+    return out;
+  }
+
+  function eventAvailable(world, kind) {
+    if (kind === 'party') return true;
+    if (kind === 'school' && world.school) return false;
+    if (kind === 'big' && !bigRoom(world)) return false;
+    return eventTypes(world, kind).length > 0;
+  }
+
+  function newDirector(P) {
+    return { phase: 'calm', t: Math.max(0, num(P.firstEvent, 8)), first: true, last: null, ev: null };
+  }
+
+  /** 加权随机选下一个事件：需达到 fromLevel、有素材、不和上一个重复（只剩它一种可用时除外）。 */
+  function pickEvent(world, P, D) {
+    var evs = P.events || {}, n = num(level().n, 1), pool = [], total = 0, k, e, w;
+    if (D.first && n <= 1 && evs.school && eventAvailable(world, 'school')) return 'school';   // 第 1 关的第一个事件一定是鱼群
+    for (var pass = 0; pass < 2 && !pool.length; pass++) {
+      for (k in evs) {
+        if (!Object.prototype.hasOwnProperty.call(evs, k)) continue;
+        e = evs[k]; w = e ? num(e.weight, 0) : 0;
+        if (!(w > 0) || n < num(e.fromLevel, 1)) continue;
+        if (pass === 0 && k === D.last) continue;
+        if (!eventAvailable(world, k)) continue;
+        pool.push(k); total += w;
+      }
+    }
+    if (!pool.length) return null;
+    var roll = Math.random() * total;
+    for (var i = 0; i < pool.length; i++) {
+      roll -= num(evs[pool[i]].weight, 0);
+      if (roll <= 0) return pool[i];
+    }
+    return pool[pool.length - 1];
+  }
+
+  function weightedType(types, legendK) {
+    var total = 0, i;
+    var wOf = function (ty) { return Math.max(0.01, num(ty.weight, 1)) * (ty.legend ? legendK : 1); };
+    for (i = 0; i < types.length; i++) total += wOf(types[i]);
+    var roll = Math.random() * total;
+    for (i = 0; i < types.length; i++) { roll -= wOf(types[i]); if (roll <= 0) return types[i]; }
+    return types[types.length - 1];
+  }
+
+  /** 开始一个事件；素材不足返回 false。正在进行的事件会先结束。 */
+  function startEvent(world, kind, view) {
+    var P = pacing();
+    if (!P || !P.events || !P.events[kind]) return false;
+    var D = world.dir || (world.dir = newDirector(P));
+    if (D.phase === 'event') endEvent(world, view);
+    if (!eventAvailable(world, kind)) return false;
+    var types = kind === 'party' ? null : eventTypes(world, kind);
+    var ev = { kind: kind, t: 0, f: null, info: {} }, type, f, i;
+
+    if (kind === 'school') {
+      type = pick(types);
+      var sc = spawnSchool(world, type, view);
+      if (!sc) return false;
+      ev.info = { type: type, total: sc.total };
+    } else if (kind === 'rare') {
+      type = weightedType(types, 0.3);                     // 传说级也可能来，概率低一些
+      f = spawnFish(world, view, false, { type: type });
+      if (!f) return false;
+      f.evRare = true;
+      f.slow = 0.8;                                        // 比平时慢一点，给孩子机会
+      ev.f = f; ev.info = { type: type };
+    } else if (kind === 'big') {
+      f = spawnBigFish(world, view);
+      if (!f) return false;
+      ev.f = f; ev.info = { type: f.type };
+    } else if (kind === 'hunt') {
+      type = pick(types);
+      f = type.big ? spawnBigFish(world, view, type, true) : spawnFish(world, view, false, { type: type });
+      if (!f) return false;
+      predInit(f);
+      f.pd.cd = 0.8;                                       // 进屏后很快开始第一次捕食
+      // 补充几条它爱吃的小鱼，从两侧游进来
+      var prey = preyTypes(type), n = 3 + Math.floor(Math.random() * 3), lag = [0, 0];
+      for (i = 0; i < n && prey.length; i++) {
+        var side = i % 2, q = spawnFish(world, view, false, { type: pick(prey), dir: side ? -1 : 1, lag: lag[side] });
+        if (q) lag[side] += q.r * 1.6 + rand(10, 50) * view.s;
+      }
+      ev.f = f; ev.info = { type: type };
+    } else if (kind === 'party') {
+      var pe = P.events.party;
+      ev.dur = Math.max(1, num(pe.duration, 12));
+      ev.info = { duration: ev.dur };
+      world.party = { maxFish: num(pe.maxFish, 14), interval: Math.max(0.1, num(pe.spawnInterval, 0.45)) };
+    } else {
+      return false;
+    }
+    D.phase = 'event'; D.ev = ev; D.last = kind; D.first = false;
+    act('onEvent', kind, 'start', ev.info);
+    return true;
+  }
+
+  function endEvent(world, view) {
+    var D = world.dir, P = pacing();
+    if (!D || D.phase !== 'event' || !D.ev) return;
+    var ev = D.ev;
+    if (ev.kind === 'party') world.party = null;           // 上限恢复，多出来的鱼自然游走
+    if (ev.kind === 'school' && world.school) dissolveSchool(world, view);
+    D.ev = null;
+    D.phase = 'rest';
+    D.t = span(P && P.rest, 3, 5) * paceK();
+    act('onEvent', ev.kind, 'end', ev.info);
+  }
+
+  function eventDone(world, ev) {
+    if (ev.kind === 'party') return ev.t >= ev.dur;
+    if (ev.t >= num(EVENT_CAP[ev.kind], 40)) return true;
+    if (ev.kind === 'school') return !world.school;
+    return !ev.f || ev.f.out || ev.f.state === 'caught';   // 它游走了或被抓到了
+  }
+
+  /** 导演：calm → 事件 → rest → calm → ……；暂停时计时停住。返回 false 表示没有 PACING（走旧的大家伙定时出场）。 */
+  function updateDirector(world, dt, view) {
+    var P = pacing();
+    if (!P) return false;
+    var D = world.dir || (world.dir = newDirector(P));
+    if (!playing()) return true;
+    if (D.phase === 'event') {
+      D.ev.t += dt;
+      if (eventDone(world, D.ev)) endEvent(world, view);
+      return true;
+    }
+    D.t -= dt;
+    if (D.t > 0) return true;
+    if (D.phase === 'rest') { D.phase = 'calm'; D.t = span(P.calm, 10, 18) * paceK(); return true; }
+    var kind = pickEvent(world, P, D);
+    if (!kind || !startEvent(world, kind, view)) D.t = span(P.calm, 10, 18) * paceK() * 0.5;   // 这会儿没有可用的事件：过一阵再看
+    return true;
+  }
+
+  /* —— 鱼群 —— */
+
+  /** 队形（单位：身体半径）：x 是落在领头后面多远，y 是上下偏移。 */
+  function formation(form, n) {
+    var out = [], i, k;
+    for (i = 0; i < n; i++) {
+      if (form === 'line') out.push({ x: i * 2.15, y: Math.sin(i * 1.3) * 0.28 });
+      else if (form === 'ball') {
+        var rr = 1.3 * Math.sqrt(i + 0.5), a = i * 2.39996;       // 向日葵式排布：一团，但彼此不重叠
+        out.push({ x: 5 + Math.cos(a) * rr, y: Math.sin(a) * rr });
+      } else {
+        k = Math.ceil(i / 2);
+        // 人字形：领头在尖上；两条边前后错开半个身位，队形被压扁（矮屏幕）时也不会挤在一起
+        out.push({ x: k * 2 + (i % 2 ? 1.1 : 0), y: (i % 2 ? 1 : -1) * k * 1.15 });
+      }
+    }
+    return out;
+  }
+
+  function spawnSchool(world, type, view) {
+    var S = type.school || {}, s = view.s;
+    var lo = Math.max(2, Math.round(num(S.min, 6))), hi = Math.max(lo, Math.round(num(S.max, lo)));
+    var n = Math.round(lo + (hi - lo) * clamp((view.w / s - 400) / 880, 0, 1));   // 窄竖屏取小值，宽屏取大值
+    var dir = Math.random() < 0.5 ? 1 : -1;
+    var lead = {
+      type: type, state: 'lead', rk: 1, sk: 1, dir: dir, fy: 0.5, phase: rand(0, TAU),
+      age: 0, rise: 0, trail: 0, hop: HOP_TIME, x: 0, y: 0, r: 0
+    };
+    lead.r = fishRadius(lead, view);
+    lead.x = dir > 0 ? -lead.r * 2 : view.w + lead.r * 2;
+    initMove(lead);
+    moveBand(lead, view, moveAmp(lead, lead.mv, view));
+    lead.ybase = YB.base;
+    lead.yo = moveYOffset(lead, lead.mv, lead.mt) * YB.amp;
+    lead.y = lead.ybase + lead.yo;
+    var sc = { id: ++world.schoolSeq, type: type, lead: lead, total: n, caught: 0, t: 0, form: S.form, hs: 1, vs: 1, slots: formation(S.form, n) };
+    world.school = sc;
+    schoolScale(sc, view);
+    for (var i = 0; i < n; i++) {
+      var f = spawnFish(world, view, false, { type: type, dir: dir });
+      if (!f) continue;
+      f.boost = 0;
+      f.rk = 1; f.r = fishRadius(f, view);
+      f.sch = sc; f.schOf = sc;
+      f.so = sc.slots[i];
+      f.wob = rand(0, TAU);
+      placeMember(f, sc, view, 0);
+    }
+    return sc;
+  }
+
+  /** 队形按屏幕收紧：上下不出活动范围，前后不比屏幕还长。 */
+  function schoolScale(sc, view) {
+    var L = sc.lead, r = L.r, H = 0, W = 0, i;
+    for (i = 0; i < sc.slots.length; i++) { H = Math.max(H, Math.abs(sc.slots[i].y)); W = Math.max(W, sc.slots[i].x); }
+    moveBand(L, view, moveAmp(L, L.mv, view));
+    var half = (bandBottom(view, r) - bandTop(view, r)) / 2 - YB.amp - r * 0.15;
+    sc.vs = H > 0 ? clamp(half / (H * r), 0.35, 1) : 1;
+    sc.hs = W > 0 ? clamp(view.w * 0.85 / (W * r), 0.6, 1) : 1;
+  }
+
+  function placeMember(f, sc, view, t) {
+    var L = sc.lead, r = L.r, o = f.so;
+    f.dir = L.dir;
+    f.face = L.mv.back ? -L.dir : L.dir;
+    f.x = L.x - L.dir * o.x * r * sc.hs + Math.sin(t * 1.7 + f.wob) * r * 0.12;          // 在队形位置附近轻轻摆动，各有各的相位
+    f.y = clamp(L.y + o.y * r * sc.vs + Math.cos(t * 2.1 + f.wob * 1.3) * r * 0.12, bandTop(view, f.r), Math.max(bandTop(view, f.r), bandBottom(view, f.r)));
+    f.ybase = f.y; f.yo = 0;
+    f.effort = L.effort; f.pitch = L.pitch; f.k = L.k; f.vavg = L.vavg;
+  }
+
+  function updateSchool(world, dt, view) {
+    var sc = world.school;
+    if (!sc) return;
+    var L = sc.lead, s = view.s;
+    L.r = fishRadius(L, view);
+    schoolScale(sc, view);
+    // 整群共用领头的路线与节奏（它自己的游动方式），速度 × SCHOOL_SPEED
+    // 暂停（图鉴 / 休息提醒）时整群原地摆动等着，不让小朋友错过它们
+    if (!playing()) { L.age += dt; return; }
+    var speed = stepMove(L, dt, view, world.spd * num(cfg().SCHOOL_SPEED, 0.9));
+    var tail = L.x - L.dir * sc.slots[sc.slots.length - 1].x * L.r * sc.hs;
+    if (L.dir > 0 ? L.x < L.r : L.x > view.w - L.r) speed = Math.max(speed * 2.5, 240 * s * world.freezeK);   // 还没露头：快点游进来
+    L.x += L.dir * speed * dt;
+    L.y = L.ybase + L.yo;
+    L.age += dt;
+    sc.t += dt;
+
+    var alive = 0, busy = 0;
+    for (var i = 0; i < world.fishes.length; i++) {
+      var f = world.fishes[i];
+      if (f.sch === sc && f.state === 'swim') alive++;
+      else if (f.schOf === sc && f.state === 'struggle') busy++;
+    }
+    // 全抓到了 / 整群游出去了（挣扎中的等它有结果）→ 鱼群结束
+    if (sc.caught >= sc.total || (alive === 0 && busy === 0)) world.school = null;
+  }
+
+  /** 鱼群成员：跟着领头走，不走自己的路线。返回 false 表示已游出屏幕。 */
+  function updateMember(world, f, dt, view) {
+    var sc = f.sch;
+    if (world.school !== sc) { leaveSchool(f, view); return true; }
+    placeMember(f, sc, view, sc.lead.age);
+    if (f.scare > 0) f.scare -= dt;
+    if (f.shiver > 0) f.shiver -= dt;
+    if (f.hideT > 0) f.hideT -= dt;
+    var m = f.r * 2.5;
+    return !(sc.lead.dir > 0 ? f.x > view.w + m : f.x < -m);
+  }
+
+  /** 离开队形变回普通的鱼（被泡泡包住 / 鱼群解散）：记下高度差，之后慢慢回到自己的路线上，不会跳一下。 */
+  function leaveSchool(f, view) {
+    if (!f.sch) return;
+    f.sch = null;
+    moveBand(f, view, moveAmp(f, f.mv, view));
+    f.yfix = f.y - (YB.base + moveYOffset(f, f.mv, f.mt) * YB.amp);
+  }
+
+  function dissolveSchool(world, view) {
+    var sc = world.school;
+    world.school = null;
+    for (var i = 0; i < world.fishes.length; i++) if (world.fishes[i].sch === sc) leaveSchool(world.fishes[i], view);
+  }
+
+  /** 鱼群成员被正式捕获：记一条，通知 main（全抓到的奖励由 main 结算）。 */
+  function creditSchool(world, f) {
+    var sc = f.schOf;
+    if (!sc || world.school !== sc) return;
+    f.schOf = null;
+    sc.caught = Math.min(sc.total, sc.caught + 1);
+    act('onSchool', f.type, sc.caught, sc.total, f.x, f.y);
+  }
+
+  /* —— 大鱼吃小鱼 —— */
+
+  function predInit(f) {
+    var P = f.type.predator || {};
+    f.pd = { st: 'idle', t: 0, prey: null, belly: [], sid: 0, cd: num(P.every, 8) / Math.max(0.25, huntMul()) * rand(0.3, 0.8) };
+    return f.pd;
+  }
+
+  /** 放弃 / 结束这一次捕食（被泡泡打断、猎物没了、自己离场……）。 */
+  function endHunt(f, cd) {
+    var pd = f.pd;
+    if (!pd) return;
+    if (pd.prey && pd.prey.hunted === f) pd.prey.hunted = null;
+    pd.prey = null;
+    pd.st = 'idle';
+    pd.t = 0;
+    if (cd !== undefined) pd.cd = Math.max(pd.cd, cd);
+    f.bite = 0;
+  }
+
+  function findPrey(world, f, view) {
+    var P = f.type.predator, eats = P.eats, pd = f.pd, range = num(P.range, 300) * view.s, best = null, bestD = range;
+    if (!Array.isArray(eats)) return null;
+    var mx = f.x + (f.face || f.dir) * f.r * 0.7;
+    for (var i = 0; i < world.fishes.length; i++) {
+      var q = world.fishes[i];
+      if (q === f || q.big || q.state !== 'swim' || q.flee > 0 || q.hunted || q.type.legend || q.rise > 0) continue;
+      if (eats.indexOf(q.type.id) < 0) continue;
+      if (q.sch && q.sch.id === pd.sid) continue;                       // 同一群鱼，这只捕食者一次路过最多吃 1 条
+      if (q.x < q.r || q.x > view.w - q.r) continue;                    // 只吃已经在屏幕里的
+      var d = Math.sqrt((q.x - mx) * (q.x - mx) + (q.y - f.y) * (q.y - f.y));
+      if (d < bestD) { best = q; bestD = d; }
+    }
+    return best;
+  }
+
+  /**
+   * 捕食者的状态机：idle（冷却）→ chase（发现并追）→ bite（张嘴预警）→ gulp（吞下）/ miss（扑空）→ idle。
+   * 返回这一帧的水平速度。
+   */
+  function predStep(world, f, dt, view, speed) {
+    var P = f.type.predator, pd = f.pd || predInit(f), s = view.s, h = huntMul();
+    var every = num(P.every, 8) / (h > 0 ? h : 1);
+    var busy = f.big && f.merged > 0;                                   // 身上有泡泡：忙着挣扎，不捕食
+    if (busy && pd.st !== 'idle') endHunt(f, every);
+    if (pd.st !== 'chase' && pd.st !== 'bite' && f.cy) {               // 不追的时候慢慢回到自己的高度
+      f.cy *= Math.max(0, 1 - dt * 1.2);
+      if (Math.abs(f.cy) < 0.5) f.cy = 0;
+    }
+    if (!playing()) return speed;
+
+    if (pd.st === 'idle') {
+      if (busy) return speed;
+      if (f.x > f.r * 0.3 && f.x < view.w - f.r * 0.3) pd.cd -= dt;     // 进了屏幕才开始算
+      if (pd.cd <= 0 && pd.belly.length < Math.max(1, Math.round(num(P.belly, 1)))) {
+        var q0 = findPrey(world, f, view);
+        if (q0) { pd.st = 'chase'; pd.t = 0; pd.prey = q0; q0.hunted = f; }
+        else pd.cd = 0.4;
+      }
+      return speed;
+    }
+
+    if (pd.st === 'gulp' || pd.st === 'miss') {
+      pd.t += dt;
+      f.bite = Math.max(0, 1 - pd.t / 0.3);
+      if (pd.t >= (pd.st === 'gulp' ? 0.5 : 0.7)) { pd.st = 'idle'; pd.t = 0; f.bite = 0; }
+      return pd.st === 'miss' ? speed * 0.5 : speed;
+    }
+
+    // chase / bite
+    var q = pd.prey, face = f.face || f.dir;
+    var mx = f.x + face * f.r * 0.7, my = f.y;
+    var d = q ? Math.sqrt((q.x - mx) * (q.x - mx) + (q.y - my) * (q.y - my)) : Infinity;
+    var ok = q && !q.out && q.state === 'swim' && !(q.flee > 0);
+    if (!ok || d > num(P.range, 300) * s * 1.7 || (pd.st === 'chase' && pd.t > num(cfg().PRED_CHASE_TIME, 4))) {
+      var saved = q && (q.state === 'struggle' || q.state === 'caught');
+      if (pd.st === 'bite' || saved) {
+        // 扑空：猎物被泡泡包走了 / 逃出去了 → "咔"的一声，晃晃脑袋
+        playSound('chomp');
+        endHunt(f, every);
+        pd.st = 'miss';
+      } else {
+        endHunt(f, every * 0.5);                                         // 追不上：放弃，过一会儿再说
+      }
+      return speed;
+    }
+
+    pd.t += dt;
+    q.scare = Math.max(num(q.scare, 0), 0.3);                            // 被追的小鱼受惊加速逃，头上冒惊叹号
+    if (Math.abs(q.x - f.x) > f.r * 0.35) f.dir = q.x > f.x ? 1 : -1;    // 转向它
+    var sp = Math.max(speed, num(f.vavg, speed)) * num(cfg().PRED_CHASE_SPEED, 1.7);
+    if (pd.st === 'bite') sp *= clamp(d / (f.r * 0.9), 0.35, 1);         // 张着嘴贴上去，别冲过头
+    var want = q.y - (f.ybase + f.yo), vr = 260 * s * world.freezeK * dt;
+    f.cy = num(f.cy, 0) + clamp(want - num(f.cy, 0), -vr, vr);
+    f.effort = 1;
+
+    if (pd.st === 'chase') {
+      if (d < f.r * 0.6 + q.r * 1.2) { pd.st = 'bite'; pd.t = 0; }
+    } else {
+      var biteT = Math.max(0.1, num(cfg().PRED_BITE_TIME, 0.9));
+      f.bite = clamp(pd.t / biteT, 0, 1);                                // 张大嘴：明显的预警
+      if (pd.t >= biteT) {
+        if (h > 0 && d < f.r + q.r * 1.8) swallow(world, f, q, every);
+        else { playSound('chomp'); endHunt(f, every); pd.st = 'miss'; }  // hunt 为 0：只追着玩，不吃
+      }
+    }
+    return sp;
+  }
+
+  function swallow(world, f, q, every) {
+    var pd = f.pd;
+    if (q.sch) { pd.sid = q.sch.id; q.sch = null; }
+    q.schOf = null;
+    q.hunted = null;
+    q.state = 'eaten';                    // 不再是可抓的生物：不触发 onCatch / 反应
+    q.eat = { t: 0, by: f };
+    if (world.hintFish === q) world.hintFish = null;
+    pd.belly.push(q.type);
+    pd.prey = null;
+    pd.st = 'gulp'; pd.t = 0;
+    pd.cd = every;
+    act('onEaten', f.type, q.type, q.x, q.y);
+  }
+
+  /** 捕食者被抓到：肚子里的小鱼一条条蹦出来。 */
+  function startRescue(world, f) {
+    var pd = f.pd;
+    if (!pd || !pd.belly.length) return;
+    var types = pd.belly.slice();
+    pd.belly.length = 0;
+    world.rescues.push({ f: f, types: types, i: 0, t: 0.3 });
+    act('onRescue', types, f.x, f.y);
+  }
+
+  function updateRescues(world, dt, view) {
+    var s = view.s, i, w;
+    for (i = 0, w = 0; i < world.rescues.length; i++) {
+      var R = world.rescues[i];
+      R.t -= dt;
+      if (R.t <= 0) {
+        R.t += RESCUE_GAP;
+        var type = R.types[R.i], side = R.i % 2 ? -1 : 1;
+        R.i++;
+        var q = spawnFish(world, view, false, { type: type, dir: side });
+        if (q) {
+          // 从捕食者的位置蹦出来，带一颗爱心；之后就是普通的可抓生物
+          q.boost = 0;
+          q.x = clamp(R.f.x + side * R.f.r * 0.4, q.r, Math.max(q.r, view.w - q.r));
+          var py = clamp(R.f.y, bandTop(view, q.r), Math.max(bandTop(view, q.r), bandBottom(view, q.r)));
+          q.yfix = py - q.y;
+          q.y = py;
+          q.hop = 0;
+          q.flee = 0.6;                   // 蹦出来的一瞬间先别被路过的泡泡顺手包走
+          addParticle(world, { kind: 'heart', x: q.x, y: q.y - q.r, vx: rand(-20, 20) * s, vy: -90 * s, g: -30 * s, r: Math.max(10, 20 * s), color: '#ff7aa8', age: 0, life: 1.1 });
+          burstSparkles(world, q.x, q.y, 5, view, 180);
+        }
+      }
+      if (R.i < R.types.length) world.rescues[w++] = R;
+    }
+    world.rescues.length = w;
+  }
+
+  /** 被吞的小鱼：缩小着飞进嘴里。 */
+  function updateEaten(f, dt) {
+    var e = f.eat, by = e.by;
+    e.t += dt;
+    var k = Math.min(1, dt * 16);
+    f.x += (by.x + (by.face || by.dir) * by.r * 0.6 - f.x) * k;
+    f.y += (by.y - f.y) * k;
+    return e.t < EAT_TIME;
+  }
+
+  /** 被追的小鱼头上的惊叹号。 */
+  function drawAlert(ctx, f, t) {
+    ctx.save();
+    try {
+      var r = Math.max(5, f.r * 0.24), x = f.x, y = f.y - f.r * (1.5 + 0.12 * Math.sin(t * 16));
+      ctx.fillStyle = '#ff5a4d';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1.5, r * 0.3);
+      ctx.lineJoin = 'round';
+      roundRectPath(ctx, x - r * 0.45, y - r * 2.1, r * 0.9, r * 2.3, r * 0.45);
+      ctx.stroke(); ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y + r * 0.95, r * 0.5, 0, TAU);
+      ctx.stroke(); ctx.fill();
+    } catch (err) { warnOnce('drawAlert', err); }
+    ctx.restore();
+  }
+
   function hitScale() { return num(cfg().HIT_SCALE, 1.35) * num(diff().hit, 1); }
 
   /* ───────────── 布局（全部按 view 实时计算） ───────────── */
@@ -479,9 +1007,9 @@
   }
 
   /** 同屏上限：按屏幕"设计面积"收缩，竖屏再降一点，下限 4。 */
-  function fishLimits(view) {
+  function fishLimits(view, partyMax) {
     var C = cfg();
-    var max = num(C.MAX_FISH, 9), min = num(C.MIN_FISH, 5);
+    var max = partyMax > 0 ? partyMax : num(C.MAX_FISH, 9), min = num(C.MIN_FISH, 5);
     var s = view.s || 1;
     var k = Math.min(1, ((view.w / s) * (view.h / s)) / (1280 * 720));
     if (view.w < view.h) k *= 0.8;
@@ -673,11 +1201,19 @@
   /** 预测 T 秒后这条鱼在哪里（泡泡的提前量用）。结果放在 PRED。 */
   var PRED = { x: 0, y: 0 };
   function predictFish(world, f, T, view) {
+    if (f.sch) {
+      // 鱼群成员：跟着领头的位移走
+      var L = f.sch.lead;
+      predictFish(world, L, T, view);
+      PRED.x = f.x + (PRED.x - L.x);
+      PRED.y = f.y + (PRED.y - L.y);
+      return;
+    }
     var m = f.mv;
     var scale = world.spd * (f.big ? (1 - 0.45 * f.merged / f.need) : 1);
     PRED.x = f.x + f.dir * num(f.vavg, 0) * (0.5 + 0.5 * num(f.k, 1)) * T * (f.scare > 0 ? num(cfg().SCARE_SPEED, 1.8) : 1);
     moveBand(f, view, moveAmp(f, m, view));
-    PRED.y = YB.base + moveYOffset(f, m, f.mt + T * scale) * YB.amp + (f.rise > 0 ? f.rise : 0);
+    PRED.y = YB.base + moveYOffset(f, m, f.mt + T * scale) * YB.amp + (f.rise > 0 ? f.rise : 0) + (f.cy || 0) + (f.yfix || 0);
   }
 
   function initMove(f) {
@@ -805,8 +1341,16 @@
     }
 
     if (f.state === 'struggle') return updateStruggle(world, f, dt, view);
+    if (f.state === 'eaten') return updateEaten(f, dt);
+    if (f.sch) return updateMember(world, f, dt, view);       // 鱼群成员跟着领头走（v12）
 
     var speed = stepMove(f, dt, view, world.spd);   // 按各自的游动方式（v8）
+    if (f.slow) speed *= f.slow;                    // "稀有现身"的那一只：慢一点
+    if (f.type.predator) speed = predStep(world, f, dt, view, speed);   // 大鱼吃小鱼（v12）
+    if (f.yfix) {                                   // 刚离开鱼群 / 刚被救出来：慢慢回到自己的路线上
+      f.yfix *= Math.max(0, 1 - dt * 0.9);
+      if (Math.abs(f.yfix) < 0.5) f.yfix = 0;
+    }
     if (f.scare > 0) {                              // 受惊（v11）：加速游一阵
       speed *= num(cfg().SCARE_SPEED, 1.8);
       f.scare -= dt;
@@ -828,7 +1372,7 @@
     f.x += f.dir * speed * dt;
     if (f.rise > 0) f.rise = Math.max(0, f.rise - Math.max(speed * 1.6, 70 * s) * dt);
 
-    f.y = f.ybase + f.yo + f.rise;
+    f.y = f.ybase + f.yo + f.rise + (f.cy || 0) + (f.yfix || 0);
     f.face = f.mv.back ? -f.dir : f.dir;   // 朝向跟随实际运动方向；backflick 是倒着弹，朝向相反
 
     // 大家伙被捕获时，附近的小鱼开心地跳一下
@@ -841,7 +1385,7 @@
     if (f.type.rare) {
       f.trail -= dt;
       if (f.trail <= 0) {
-        f.trail = 0.05;
+        f.trail = f.evRare ? 0.025 : 0.05;   // "稀有现身"的拖尾更密
         addParticle(world, {
           kind: 'sparkle',
           x: f.x - f.dir * f.r * rand(0.8, 1.2), y: f.y + rand(-0.4, 0.4) * f.r,
@@ -860,7 +1404,7 @@
   /** 自由游动的普通鱼数量（大家伙不占名额）。 */
   function countSwimming(world) {
     var n = 0;
-    for (var i = 0; i < world.fishes.length; i++) if ((world.fishes[i].state === 'swim' || world.fishes[i].state === 'struggle') && !world.fishes[i].big) n++;
+    for (var i = 0; i < world.fishes.length; i++) if ((world.fishes[i].state === 'swim' || world.fishes[i].state === 'struggle') && !world.fishes[i].big && !world.fishes[i].sch) n++;   // 鱼群不占名额
     return n;
   }
 
@@ -878,8 +1422,8 @@
     return f.r * (lo + (hi - lo) * clamp(f.merged / f.need, 0, 1));
   }
 
-  function spawnBigFish(world, view) {
-    var type = pickType(true, world.lastBigId);
+  function spawnBigFish(world, view, forced, quiet) {
+    var type = forced || pickType(true, world.lastBigId);
     if (!type) return null;
     var f = {
       type: type,
@@ -899,7 +1443,7 @@
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
     };
     // 语音提示：「大家伙来啦！多吐几个泡泡，把它包起来！」（等它游进屏幕再说）
-    try { if (Game.Audio && typeof Game.Audio.say === 'function') Game.Audio.say('ui.big', { priority: 1, delay: 1.5 }); } catch (err) { warnOnce('Audio.say', err); }
+    try { if (!quiet && Game.Audio && typeof Game.Audio.say === 'function') Game.Audio.say('ui.big', { priority: 1, delay: 1.5 }); } catch (err) { warnOnce('Audio.say', err); }
     var r = (f.r = fishRadius(f, view));
     f.x = f.dir > 0 ? -r * 2.4 : view.w + r * 2.4;
     initMove(f);
@@ -971,8 +1515,9 @@
     var speed = stepMove(f, dt, view, world.spd * (1 - 0.45 * f.merged / f.need));
     var out = Math.max(sl + margin - f.x, f.x - (w - sr - margin), 0) / (2 * f.r);
     speed *= 1 + 2.5 * clamp(out, 0, 1);
+    if (f.type.predator) speed = predStep(world, f, dt, view, speed);   // 大家伙也会追小鱼（v12）
     f.x += f.dir * speed * dt;
-    f.y = f.ybase + f.yo;
+    f.y = f.ybase + f.yo + (f.cy || 0);
     f.face = f.mv.back ? -f.dir : f.dir;
 
     if (f.x > sl && f.x < w - sr) f.idleT += dt; else f.idleT = 0;
@@ -995,6 +1540,7 @@
     f.idleT = 0;
     f.popT = 0;                   // 有新泡泡融合：掉层计时重置
     f.warn = 0;
+    if (f.pd && f.pd.st !== 'idle') endHunt(f, 2);   // v12：泡泡打到大型捕食者身上，打断这次捕食
     if (first) triggerReact(world, f, 'wrap', view);
     if (world.hintFish === f) world.hintFish = null;
 
@@ -1025,7 +1571,9 @@
     if (world.hintFish === f) world.hintFish = null;
     bigGone(world);
     bigCatchFx(world, f, view);
+    if (f.pd) endHunt(f);
     notifyCatch(f.type, f.x, f.y);
+    startRescue(world, f);                  // v12：肚子里的小鱼得救
     triggerReact(world, f, 'catch', view);
   }
 
@@ -1240,6 +1788,9 @@
     f.oy = b.y - f.y;
     if (world.hintFish === f) world.hintFish = null;
 
+    if (f.sch) leaveSchool(f, view);        // v12：被包住的鱼群成员离开队形
+    if (f.pd) endHunt(f);                   //      泡泡打中捕食者：打断这次捕食
+    if (f.hunted) f.hunted = null;          //      被包住的小鱼安全了（捕食者扑空）
     triggerReact(world, f, 'wrap', view);   // v11：泡泡刚包住的那一刻（进入挣扎 / 直接捕获之前）
 
     var pop = f.type.pop, fer = ferocity();
@@ -1266,7 +1817,12 @@
     if (world.hintFish === f) world.hintFish = null;
     burstStars(world, f.x, f.y, num(f.type.stars, 1) * (fx('double') ? 2 : 1), view);   // 双倍星星：星星特效也更多
     burstSparkles(world, f.x, f.y, 10, view, 260);
+    if (f.sch) leaveSchool(f, view);
+    if (f.pd) endHunt(f);
+    f.hunted = null;
     notifyCatch(f.type, f.x, f.y);
+    creditSchool(world, f);                 // v12：鱼群进度
+    startRescue(world, f);                  //      肚子里的小鱼得救
     triggerReact(world, f, 'catch', view);
   }
 
@@ -1282,7 +1838,7 @@
     moveBand(f, view, moveAmp(f, f.mv, view));
     f.ybase = YB.base;
     f.yo = moveYOffset(f, f.mv, f.mt) * YB.amp;
-    f.y = f.ybase + f.yo;
+    f.y = f.ybase + f.yo + (f.yfix || 0);
     f.effort = 1;
 
     var k = Math.min(1, dt * 10);
@@ -2004,8 +2560,11 @@
       // 表演（v11）：游动中的只用得上 puff / tuck（大海龟被第一个泡泡碰到时缩一下、河豚逃走后慢慢瘪回去）
       if (f.cheer) { cheerPose(f); o.puff = CH.puff; o.tuck = CH.tuck; f.posed = true; }
       else if (f.posed) { o.puff = 0; o.tuck = 0; f.posed = false; }
+      // 捕食者（v12）：张嘴程度、肚子鼓起程度
+      if (f.pd) { o.bite = clamp(num(f.bite, 0), 0, 1); o.full = clamp(f.pd.belly.length / Math.max(1, num(f.type.predator.belly, 1)), 0, 1); }
     }
     var rot = f.pitch ? f.pitch * (f.face || f.dir) : 0;
+    if (f.pd && f.pd.st === 'miss') rot += Math.sin(t * 34) * 0.22 * Math.max(0, 1 - f.pd.t / 0.7);   // 扑空：晃晃脑袋
     var hidden = f.hideT > 0, shaky = f.scare > 0 || f.shiver > 0;
     if (Math.abs(rot) < 0.02 && !hidden && !shaky) { paintFish(ctx, f, f.x, f.y, t, o); return; }
     ctx.save();
@@ -2020,7 +2579,8 @@
       paintFish(ctx, f, 0, 0, t, o);
     } catch (err) { warnOnce('paintSwimmer', err); }
     ctx.restore();
-    if (shaky) drawSweat(ctx, f, t);
+    if (f.hunted) drawAlert(ctx, f, t);
+    else if (shaky) drawSweat(ctx, f, t);
   }
 
   function paintFish(ctx, f, x, y, t, opts) {
@@ -2158,6 +2718,8 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.r0 + (p.r1 - p.r0) * e), 0, TAU); ctx.stroke();
       } catch (_) { /* ignore */ }
       ctx.restore();
+    } else if (p.kind === 'heart') {
+      art('drawHeart', ctx, p.x, p.y, p.r * (0.6 + 0.6 * Math.min(1, u * 4)), u > 0.6 ? (1 - u) / 0.4 : 1);   // 美术未就绪时跳过
     } else if (p.kind === 'blob') {
       fbCircle(ctx, p.x, p.y, p.r * (0.6 + 0.9 * u), p.color, null, (1 - u) * 0.85);
     } else if (p.kind === 'bub') {
@@ -2246,6 +2808,7 @@
           if (f.state === 'caught') f.y = clamp(f.y, -m, view.h - 60 * view.s);
         }
       }
+      if (world.school) world.school.lead.x *= kx;
       for (i = 0; i < world.bubbles.length; i++) {
         var b = world.bubbles[i];
         b.x = clamp(b.x * kx, 0, view.w); b.y = clamp(b.y * ky, 0, view.h);
@@ -2294,6 +2857,11 @@
         flights: [],        // 正在飞向作用对象的道具图标（v10）
         glow: 0,            // 贝壳被道具点亮的余辉
         glowColor: '#ffffff',
+        dir: null,          // 节奏导演（v12；没有 CONFIG.PACING 时不用）
+        school: null,       // 正在过境的鱼群
+        schoolSeq: 0,
+        party: null,        // 热闹期的放宽参数
+        rescues: [],        // 正在从捕食者肚子里蹦出来的小鱼
         zaps: [],           // 正在闪的电（v11）
         dimT: 0,            // 熄灯不生效时的那一下闪
         puffs: [],          // 泡泡升级时贝壳吐出来展示的小泡泡
@@ -2324,14 +2892,22 @@
       updateRain(world, dt, view);
       updateNet(world, dt, view);
 
+      var directed = updateDirector(world, dt, view);   // v12：节奏导演（可能生成鱼群 / 捕食者 / 稀有 / 大家伙）
+      updateSchool(world, dt, view);
+
       // 鱼
       var fs = world.fishes;
       for (i = 0, w = 0; i < fs.length; i++) {
         if (fs[i].cheer) stepCheer(fs[i], dt);
         if (updateFish(world, fs[i], dt, view)) fs[w++] = fs[i];
-        else if (world.hintFish === fs[i]) world.hintFish = null;
+        else {
+          fs[i].out = true;                               // 离场了（导演 / 捕食者据此收尾）
+          if (fs[i].pd) endHunt(fs[i]);
+          if (world.hintFish === fs[i]) world.hintFish = null;
+        }
       }
       fs.length = w;
+      if (world.rescues.length) updateRescues(world, dt, view);
 
       // 泡泡
       var bs = world.bubbles;
@@ -2342,7 +2918,8 @@
       bs.length = w;
 
       // 生成（放在碰撞之后：刚被包走的鱼当帧就补上）
-      var lim = fishLimits(view), n = countSwimming(world);
+      var party = world.party;                            // 热闹期：同屏上限提高、生成间隔缩短
+      var lim = fishLimits(view, party ? party.maxFish : 0), n = countSwimming(world);
       if (!world.seeded) {
         // 开场直接在屏幕里放几只，避免一开始空荡荡
         world.seeded = true;
@@ -2350,12 +2927,12 @@
       }
       while (n < lim.min) { if (!spawnFish(world, view, false)) break; n++; }
       world.spawnTimer += dt;
-      if (world.spawnTimer >= num(cfg().SPAWN_INTERVAL, 1.2)) {
+      if (world.spawnTimer >= (party ? party.interval : num(cfg().SPAWN_INTERVAL, 1.2))) {
         world.spawnTimer = 0;
         if (n < lim.max) spawnFish(world, view, false);
       }
 
-      updateBigSpawn(world, dt, view);
+      if (!directed) updateBigSpawn(world, dt, view);     // 有导演时，大家伙由 big 事件安排
       updateTimers(world, dt, view);
       updateParticles(world, dt, view);
       updateHint(world, dt, view);
@@ -2515,6 +3092,20 @@
         if (f.state === 'swim' && !f.big) paintSwimmer(ctx, f, t);
       }
 
+      // 被吞的小鱼：缩小着飞进嘴里（v12）
+      for (i = 0; i < world.fishes.length; i++) {
+        f = world.fishes[i];
+        if (f.state !== 'eaten') continue;
+        var ek = clamp(1 - f.eat.t / EAT_TIME, 0.05, 1);
+        ctx.save();
+        try {
+          ctx.translate(f.x, f.y);
+          ctx.scale(ek, ek);
+          paintFish(ctx, f, 0, 0, t, null);
+        } catch (err) { warnOnce('drawEaten', err); }
+        ctx.restore();
+      }
+
       // 大家伙 + 它身上正在长大的泡泡（没包满时头尾会露在外面）
       for (i = 0; i < world.fishes.length; i++) {
         f = world.fishes[i];
@@ -2618,6 +3209,21 @@
      * 直接在 (x, y) 处触发某种生物某个时机（'wrap' | 'catch' | 'escape'，省略则三个都触发）的全部反应。
      * 调试 / 自动化测试用（Game.debug.react）。
      */
+    /** 立刻触发一个导演事件（调试 / Game.debug.event）；素材不足或没有 PACING 时返回 false。 */
+    event: function (world, kind, view) {
+      if (!world || !validView(view)) return false;
+      return startEvent(world, kind, view);
+    },
+
+    /** 导演重置（跳关后）：结束当前事件，回到"第一个事件之前"。 */
+    resetDirector: function (world, view) {
+      if (!world) return;
+      if (world.dir && world.dir.phase === 'event' && validView(view)) endEvent(world, view);
+      var P = pacing();
+      world.dir = P ? newDirector(P) : null;
+      world.party = null;
+    },
+
     react: function (world, type, on, x, y, view) {
       if (!world || !type || !validView(view)) return false;
       var f = { type: type, x: num(x, view.w / 2), y: num(y, view.h / 2), r: num(type.size, 40) * view.s, dir: 1, face: 1, cyc: 0, state: 'ghost', big: !!type.big };

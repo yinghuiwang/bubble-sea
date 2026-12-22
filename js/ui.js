@@ -190,6 +190,11 @@
       case 'unlocked': return '新解锁';
       case 'reset': return '重新开始';
       case 'resetConfirm': return '再点一次清空进度';
+      case 'event.school': return '鱼群来啦！';
+      case 'event.hunt': return '保护小鱼！';
+      case 'event.rare': return '稀有的朋友！';
+      case 'event.party': return '好热闹！';
+      case 'event.big': return '大家伙来啦！';
     }
     return '';
   }
@@ -3179,6 +3184,184 @@
   }
 
   // ───────────── 对外接口 ─────────────
+  // ───────────── 事件提示条 + 鱼群计数（v12） ─────────────
+  // 位置：HUD 下方水平居中。只画不拦截点击；庆祝层 / 设置面板画在它上面。
+  var EVENT_SHOW = 2.5;       // 提示条显示的秒数（state.event.time 的前 2.5 秒）
+  var EV = { y: 0, H: 0, maxW: 0 };
+  var evRef = null;           // 当前事件对象（换了就重置下面几个量）
+  var evT0 = 0;               // 事件开始的 t（event.time 缺失时用它估算）
+  var evCaught = -1;          // 上一帧的 caught
+  var evBumpT = -100;         // 数字弹跳开始时刻
+  var evClearT = -100;        // 抓完闪金开始时刻
+  var evCntC = -1, evCntN = -1, evCntStr = '';   // 计数文字缓存
+
+  function eventFill(kind) {
+    switch (kind) {
+      case 'school': return '#2f8fe0';
+      case 'hunt': return '#f08a24';
+      case 'rare': return '#7b4fd0';
+      case 'party': return '#ff6fa5';
+      case 'big': return '#1f4f9c';
+    }
+    return '';
+  }
+  function eventLayout(state, view) {
+    var w = view.w, h = view.h, s = view.s;
+    var L = hudLayout(state, view);
+    var bd = L.br * 2;
+    // HUD 的最低处：按钮行、进度条（含末端星星）、关卡徽章
+    var bot = Math.max(L.m + bd, L.barY + L.barH * 1.6, L.lby + L.lbh);
+    EV.H = Math.min(Math.max(64 * s, 40), Math.max(h * 0.1375, 32));
+    EV.y = bot + Math.max(8 * s, 5);
+    EV.maxW = w - L.m * 2;
+    return EV;
+  }
+  function miniFish(ctx, x, y, r, dir, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(x, y, r, r * 0.62, 0, 0, TAU);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - dir * r * 0.7, y);
+    ctx.lineTo(x - dir * r * 1.45, y - r * 0.55);
+    ctx.lineTo(x - dir * r * 1.45, y + r * 0.55);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function artEventIcon(ctx, kind, x, y, r, t) {
+    var A = Game.Art;
+    if (A && typeof A.drawEventIcon === 'function') {
+      var d = saveDepth;
+      try { A.drawEventIcon(ctx, kind, x, y, r, t); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    if (kind === 'school') {
+      miniFish(ctx, x + r * 0.42, y, r * 0.36, 1, '#ffffff');
+      miniFish(ctx, x - r * 0.3, y - r * 0.5, r * 0.3, 1, '#ffffff');
+      miniFish(ctx, x - r * 0.3, y + r * 0.5, r * 0.3, 1, '#ffffff');
+    } else if (kind === 'hunt') {
+      miniFish(ctx, x - r * 0.25, y, r * 0.52, 1, '#ffffff');
+      miniFish(ctx, x + r * 0.7, y, r * 0.2, 1, '#fff3b0');
+    } else if (kind === 'rare') {
+      miniFish(ctx, x + r * 0.1, y + r * 0.1, r * 0.55, 1, '#ffffff');
+      R(ctx);
+      artStar(ctx, x + r * 0.5, y - r * 0.55, r * 0.34, 0, 1);
+      return;
+    } else if (kind === 'party') {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(x - r * 0.4, y + r * 0.25, r * 0.36, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(x + r * 0.35, y - r * 0.3, r * 0.44, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#fff3b0';
+      ctx.beginPath(); ctx.arc(x + r * 0.4, y + r * 0.55, r * 0.2, 0, TAU); ctx.fill();
+    } else {
+      miniFish(ctx, x - r * 0.15, y, r * 0.6, 1, '#ffffff');
+      ctx.fillStyle = '#ffd84d';
+      ctx.fillRect(x + r * 0.68, y - r * 0.7, r * 0.2, r * 0.85);
+      ctx.beginPath(); ctx.arc(x + r * 0.78, y + r * 0.5, r * 0.13, 0, TAU); ctx.fill();
+    }
+    R(ctx);
+  }
+  function drawEvent(ctx, state, view, t) {
+    var ev = state.event;
+    if (!ev || typeof ev !== 'object') { evRef = null; return; }
+    if (ev !== evRef) {
+      evRef = ev; evT0 = t; evCaught = -1; evBumpT = -100; evClearT = -100;
+    }
+    var kind = ev.kind;
+    var time = num(ev.time, t - evT0);
+    if (time < 0) time = 0;
+    var L = eventLayout(state, view);
+    var H = L.H, cx = view.w / 2;
+
+    if (time < EVENT_SHOW) {
+      var fill = eventFill(kind);
+      var label = fill ? tr('event.' + kind) : '';
+      if (!label) return;
+      // 滑入 0.35 秒、滑出 0.35 秒：从上方滑一个胶囊的高度并淡入
+      var p = time < 0.35 ? easeOutBack(time / 0.35) : (time > EVENT_SHOW - 0.35 ? (EVENT_SHOW - time) / 0.35 : 1);
+      var a = clamp(time < 0.35 ? time / 0.2 : p, 0, 1);
+      var ir = H * 0.36;
+      var padL = H * 0.14, gp = H * 0.18, padR = H * 0.42;
+      var fs = fitSize(ctx, label, H * 0.46, L.maxW - padL - ir * 2 - gp - padR, 9);
+      var tw = mw(ctx, label, fs);
+      var W = padL + ir * 2 + gp + tw + padR;
+      var x = cx - W / 2, y = L.y - (1 - p) * H * 1.1;
+      S(ctx);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(0,30,70,0.22)';
+      rr(ctx, x, y + H * 0.08, W, H, H / 2);
+      ctx.fill();
+      ctx.fillStyle = fill;
+      rr(ctx, x, y, W, H, H / 2);
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, H * 0.07);
+      ctx.strokeStyle = kind === 'rare' ? '#ffd84d' : '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.beginPath();
+      ctx.arc(x + padL + ir, y + H / 2, ir, 0, TAU);
+      ctx.fill();
+      artEventIcon(ctx, kind, x + padL + ir, y + H / 2, ir * 0.86, t);
+      txt(ctx, label, x + padL + ir * 2 + gp, y + H / 2 + H * 0.02, fs, '#ffffff', 'rgba(0,30,70,0.55)', 0.16, 'left');
+      R(ctx);
+      if (kind === 'school') evCaught = Math.floor(num(ev.caught, -1));   // 提示条期间抓到的不补弹
+      return;
+    }
+
+    // 鱼群计数
+    if (kind !== 'school') return;
+    var type = fishByRef(ev.type);
+    var total = Math.floor(num(ev.total, 0));
+    if (!type || total <= 0 || typeof ev.caught !== 'number' || !isFinite(ev.caught)) return;
+    var caught = clamp(Math.floor(ev.caught), 0, total);
+    if (evCaught >= 0 && caught > evCaught) {
+      evBumpT = t;
+      if (caught >= total) evClearT = t;
+    }
+    evCaught = caught;
+    if (caught !== evCntC || total !== evCntN) {
+      evCntC = caught; evCntN = total; evCntStr = caught + ' / ' + total;
+    }
+    var done = caught >= total;
+    var h2 = Math.max(H * 0.8, 32);
+    var fr = h2 * 0.3;
+    var pl = h2 * 0.3, g2 = h2 * 0.22, pr = h2 * 0.4;
+    var f2 = h2 * 0.5;
+    var w2 = pl + fr * 2.5 + g2 + mw(ctx, evCntStr, f2) + pr;
+    var x2 = cx - w2 / 2, y2 = L.y;
+    var kb = (t - evBumpT) / 0.4;
+    var bump = (kb >= 0 && kb < 1) ? Math.sin(kb * PI) : 0;
+    var kc = (t - evClearT) / 0.7;
+    var flash = (kc >= 0 && kc < 1) ? Math.sin(kc * PI) : 0;       // 只亮一下，不频闪
+    S(ctx);
+    ctx.globalAlpha = clamp((time - EVENT_SHOW) / 0.25, 0, 1);
+    if (flash > 0) {
+      var sc = 1 + flash * 0.12;
+      ctx.translate(cx, y2 + h2 / 2);
+      ctx.scale(sc, sc);
+      ctx.translate(-cx, -(y2 + h2 / 2));
+    }
+    ctx.fillStyle = 'rgba(10,50,110,0.5)';
+    rr(ctx, x2, y2, w2, h2, h2 / 2);
+    ctx.fill();
+    if (flash > 0) {
+      S(ctx);
+      ctx.globalAlpha *= flash * 0.85;
+      ctx.fillStyle = '#ffd84d';
+      ctx.fill();
+      R(ctx);
+    }
+    ctx.lineWidth = Math.max(1.5, h2 * 0.06);
+    ctx.strokeStyle = done ? '#ffd84d' : 'rgba(255,255,255,0.8)';
+    ctx.stroke();
+    artFish(ctx, type, x2 + pl + fr * 1.35, y2 + h2 / 2, fr, 1, t, null);
+    var tx = x2 + pl + fr * 2.5 + g2;
+    ctx.translate(tx, y2 + h2 / 2);
+    ctx.scale(1 + bump * 0.35, 1 + bump * 0.35);
+    txt(ctx, evCntStr, 0, h2 * 0.03, f2, done ? '#fff3b0' : '#ffffff', done ? '#7a4a00' : 'rgba(0,30,70,0.6)', 0.18, 'left');
+    R(ctx);
+  }
+
   function draw(ctx, state, view, t) {
     if (!ctx || !state) return;
     var v = getView(view);
@@ -3216,7 +3399,7 @@
       // 之后的坐标系原点是安全矩形左上角；电脑上安全区为 0，不做任何变换
       if (v.ox !== 0 || v.oy !== 0) ctx.translate(v.ox, v.oy);
       if (state.scene === 'title') drawTitle(ctx, state, v, t);
-      else if (state.scene === 'play') drawHUD(ctx, state, v, t);
+      else if (state.scene === 'play') { drawHUD(ctx, state, v, t); drawEvent(ctx, state, v, t); }
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
 
       if (state.celebration) drawCelebration(ctx, state, v, t);

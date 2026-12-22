@@ -64,7 +64,9 @@
     // v10：贝壳等级、泡泡等级（各 1 ~ 上限）
     gear: { shell: 1, bubble: 1 },
     // v11：正在生效的捣乱 { ink?, stun?, sting?, dark? }，每项 { left, total, ... }；不进存档
-    debuffs: {}
+    debuffs: {},
+    // v12：导演正在进行的事件 null | { kind, time, duration, type?, total?, caught? }；不进存档
+    event: null
   });
 
   /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
@@ -178,6 +180,9 @@
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
   var celQueue = [];              // 排队等着播的庆祝（levelUp 排最前；newFriend 最多排 3 个）
   var pendingUp = { shell: 0, bubble: 0 };   // 已用掉、图标还没飞到的升级数
+  var lastEventSay = {};          // 各种事件上一次语音播报的游戏时间（至少间隔 45 秒）
+  var saidEaten = false;          // 本次打开游戏后是否已经说过 'ui.eaten'
+  var lastRescueSay = -99;
   var saidReact = {};             // 本次打开游戏后哪些捣乱已经用语音解释过
   var lastStunnedAt = -99;        // 上一次播 'stunned' 提示音的游戏时间
   var saidStruggle = false;       // 本次打开游戏后是否已经说过 'ui.struggle'
@@ -553,18 +558,7 @@
       } else if (kind === 'dark' && active) {
         took = setDebuff('dark', posNum(reaction.time, 3) * m);
       } else if (kind === 'bonus') {
-        var n = Math.floor(posNum(reaction.stars, 0));
-        if (n > 0) {
-          state.stars += n;                      // 不乘任何倍率；计入总星星和本关进度，可以过关
-          var levelUp = advanceLevel(n);
-          if (levelUp) {
-            var cur = state.celebration;
-            // 这次捕获自己的庆祝刚刚上场（或已有 levelUp）：排在后面；否则立刻亮相
-            if ((cur && (cur.kind === 'levelUp' || cur.time < 0.05)) || (celQueue.length > 0 && celQueue[0].kind === 'levelUp')) queueLevelUp(levelUp);
-            else showCelebration(levelUp);
-          }
-          save();
-        }
+        addBonusStars(Math.floor(posNum(reaction.stars, 0)));
       }
 
       call('Audio', 'play', 'react', { kind: kind, anim: reaction.anim });
@@ -575,6 +569,56 @@
       }
     },
 
+    /** v12：导演的事件开始 / 结束（Entities 通知）。 */
+    onEvent: function (kind, phase, info) {
+      if (typeof kind !== 'string') return;
+      if (phase === 'start') {
+        info = info || {};
+        var ev = { kind: kind, time: 0, duration: posNum(info.duration, 0) };
+        if (info.type) ev.type = info.type;
+        if (typeof info.total === 'number') { ev.total = info.total; ev.caught = 0; }
+        state.event = ev;
+        call('Audio', 'play', 'event', { kind: kind });
+        if (kind === 'school' || kind === 'hunt' || kind === 'rare') {
+          var last = lastEventSay[kind];
+          if (last === undefined || t - last >= 45) {
+            lastEventSay[kind] = t;
+            call('Audio', 'say', 'ui.event.' + kind, { priority: 0, delay: 0.3 });
+          }
+        }
+        if (kind === 'party' || kind === 'hunt') call('Audio', 'setMood', kind);
+      } else {
+        if (state.event && state.event.kind === kind) state.event = null;
+        if (kind === 'party' || kind === 'hunt') call('Audio', 'setMood', 'calm');
+      }
+    },
+
+    /** v12：鱼群里每抓到一条。全抓到时额外奖励 SCHOOL_CLEAR_STARS × total 颗星（向上取整，不乘倍率）。 */
+    onSchool: function (type, caught, total, x, y) {
+      var ev = state.event;
+      if (ev && ev.kind === 'school') { ev.caught = caught; if (typeof total === 'number') ev.total = total; }
+      if (typeof total === 'number' && total > 0 && caught === total) {
+        call('Audio', 'play', 'schoolClear');
+        call('Audio', 'say', 'ui.school.clear', { priority: 1, delay: 0.3 });
+        addBonusStars(Math.ceil(posNum(Game.CONFIG && Game.CONFIG.SCHOOL_CLEAR_STARS, 0.5) * total - 1e-9));
+      }
+    },
+
+    /** v12：小鱼被捕食者吞了。没有任何惩罚。 */
+    onEaten: function (predType, preyType, x, y) {
+      call('Audio', 'play', 'gulp');
+      if (!saidEaten) { saidEaten = true; call('Audio', 'say', 'ui.eaten', { priority: 0, delay: 0.3 }); }
+    },
+
+    /** v12：捕食者被抓、肚子里的小鱼得救：每条加 RESCUE_STARS 颗星（不乘倍率、不计入图鉴）。 */
+    onRescue: function (preyTypes, x, y) {
+      var n = Array.isArray(preyTypes) ? preyTypes.length : 0;
+      if (!(n > 0)) return;
+      call('Audio', 'play', 'rescue');
+      if (t - lastRescueSay >= 20) { lastRescueSay = t; call('Audio', 'say', 'ui.rescue', { priority: 0, delay: 0.6 }); }
+      addBonusStars(Math.floor(posNum(Game.CONFIG && Game.CONFIG.RESCUE_STARS, 2)) * n);
+    },
+
     /** v9：重新开始 —— 清空关卡、星星、图鉴、道具，回到第 1 关。难度、语言、静音不动。 */
     resetProgress: function () {
       var k;
@@ -583,6 +627,8 @@
       for (k in state.items) if (Object.prototype.hasOwnProperty.call(state.items, k)) delete state.items[k];
       for (k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
       clearDebuffs();
+      if (state.event && (state.event.kind === 'party' || state.event.kind === 'hunt')) call('Audio', 'setMood', 'calm');
+      state.event = null;
       setLevel(1, 0);
       state.gear.shell = 1;
       state.gear.bubble = 1;
@@ -603,6 +649,20 @@
       save();
     }
   };
+
+  /** 奖励星星（反应的 bonus、鱼群全抓、救援）：不乘任何倍率；计入总星星和本关进度，可以过关；存档。 */
+  function addBonusStars(n) {
+    if (!(n > 0)) return;
+    state.stars += n;
+    var levelUp = advanceLevel(n);
+    if (levelUp) {
+      var cur = state.celebration;
+      // 这次捕获自己的庆祝刚刚上场（或已有 levelUp）：排在后面；否则立刻亮相
+      if ((cur && (cur.kind === 'levelUp' || cur.time < 0.05)) || (celQueue.length > 0 && celQueue[0].kind === 'levelUp')) queueLevelUp(levelUp);
+      else showCelebration(levelUp);
+    }
+    save();
+  }
 
   function posNum(v, d) { return typeof v === 'number' && isFinite(v) && v > 0 ? v : d; }
 
@@ -702,6 +762,7 @@
   /** 直接跳到第 n 关：同步 goal、本关星星清零、不触发庆祝。 */
   debug.setLevel = function (n) {
     setLevel(n, 0);
+    if (world) call('Entities', 'resetDirector', world, Game.view);   // 跳关后导演重置
     save();
     return state.level.n;
   };
@@ -729,6 +790,11 @@
     return list;
   };
   debug.clearDebuffs = function () { clearDebuffs(); };
+  /** 立刻触发指定的导演事件（'school' | 'hunt' | 'rare' | 'party' | 'big'）；素材不足时返回 false。 */
+  debug.event = function (kind) {
+    if (!world || !has('Entities', 'event')) return false;
+    return call('Entities', 'event', world, kind, Game.view) === true;
+  };
   debug.clearEffects = function () {
     for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
   };
@@ -781,6 +847,9 @@
     } else if (state.scene === 'title') {
       clearDebuffs();
     }
+
+    // v12：事件已进行的时间（暂停时停）
+    if (state.event && state.scene === 'play' && !state.restReminder) state.event.time += dt;
 
     // 道具爆出动画
     var drop = state.itemDrop;

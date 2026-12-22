@@ -127,6 +127,20 @@ Every creature reacts in its own way when a bubble wraps it, when it is caught, 
 
 On Easy, and while Bubble Shield is active, the mischievous reactions are played as animation only and have no effect. A repeated reaction never stacks; the longer remaining time wins.
 
+### Pacing: schools, big fish eating little fish, and other events
+
+The sea does not stay the same. After a calm stretch an event arrives, then there is a short rest before calm returns; the higher the level, the more often events come. A banner at the top announces each one.
+
+| Event | What happens | From level |
+|---|---|---|
+| A school arrives | A whole school of one kind of small fish swims past in formation (a line, a V or a ball), with a "caught / total" counter above. Catching all of them earns extra stars | 1 |
+| Bubble party | For a while there are more fish and they arrive faster, and the music picks up | 2 |
+| A big one arrives | One of the big creatures appears | 3 |
+| Protect the little fish | A predator shows up together with a few of the fish it likes to eat | 4 |
+| A rare visitor | A rare creature glides past slowly, sparkling | 5 |
+
+**Big fish eat little fish.** The swordfish, seal, octopus, shark, hammerhead, orca and giant squid chase small fish: first the chase, then a wide-open mouth, then one gulp and a round belly. The fish being chased gets an exclamation mark and speeds away. Wrap it in a bubble while the mouth is open and the predator misses. Catch a predator with a full belly and the fish it swallowed pop back out one by one, each worth extra stars. It all stays cartoonish, with nothing frightening; legendary creatures are never eaten. On Easy, predators hunt half as often.
+
 ### Big ones
 
 A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed. Once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
@@ -159,7 +173,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 3.1 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 3.4 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -186,7 +200,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 2.9 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 3.1 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -231,6 +245,8 @@ Gameplay parameters live in `js/config.js`:
 |---|---|
 | Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
+| Event pacing, kinds and weights | `PACING` |
+| Which creatures school and which hunt | `school` and `predator` in `FISH_TYPES` |
 | Levels: star goals, speed, popping, what unlocks and what is given | `LEVELS`, `LEVEL_ENDLESS` |
 | Which creatures struggle, and how hard | `pop` in `FISH_TYPES`, `POP_MIN_TIME` |
 | How a creature reacts | `react` in `FISH_TYPES`; `INK_WIPE`, `SCARE_SPEED` |
@@ -258,7 +274,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 104 clips per language (37 catch announcements, 37 self-introductions, 30 lines for the interface, items, levels and upgrades), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 110 clips per language (37 catch announcements, 37 self-introductions, 36 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs
