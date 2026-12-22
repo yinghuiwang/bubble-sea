@@ -4,7 +4,8 @@
  * 全部用 WebAudio 实时合成（振荡器 + 增益包络 + 少量噪声），不使用任何音频文件。
  *
  * 信号链：
- *   音效 → sfxBus ─┐
+ *   音效 → sfxBus → sfxDip ─┐   （sfxDip：过关号角响起时把其他音效临时压低）
+ *   过关号角 → fanfareBus ──┤
  *                  ├→ master(0.5，静音时平滑到 0) → DynamicsCompressor → destination
  *   音乐 → musicBus┤
  *   语音 → voiceBus┘   （语音播报期间 sfxBus / musicBus 自动压低）
@@ -29,6 +30,8 @@
   var ctx = null;            // AudioContext（unlock 时创建）
   var master = null;
   var sfxBus = null;
+  var sfxDip = null;         // 串在 sfxBus 后面，只由 levelUp 自动压低/恢复（与语音 ducking 互不干扰）
+  var fanfareBus = null;     // levelUp 专用总线：不受 sfxDip 影响，但同样被语音压低
   var musicBus = null;
   var voiceBus = null;
   var noiseBuffer = null;
@@ -126,7 +129,14 @@
 
       var s = c.createGain();
       s.gain.value = SFX_VOLUME;
-      s.connect(m);
+      var dip = c.createGain();
+      dip.gain.value = 1;
+      dip.connect(m);
+      s.connect(dip);
+
+      var fan = c.createGain();
+      fan.gain.value = SFX_VOLUME;
+      fan.connect(m);
 
       var mu = c.createGain();
       mu.gain.value = MUSIC_VOLUME;
@@ -140,11 +150,13 @@
       voiceBus = vo;
       master = m;
       sfxBus = s;
+      sfxDip = dip;
+      fanfareBus = fan;
       musicBus = mu;
       return true;
     } catch (e) {
       try { if (c.close) safeCall(c, 'close'); } catch (e2) { /* ignore */ }
-      ctx = master = sfxBus = musicBus = voiceBus = null;
+      ctx = master = sfxBus = sfxDip = fanfareBus = musicBus = voiceBus = null;
       return false;
     }
   }
@@ -318,6 +330,34 @@
     }
   };
 
+  // v9：泡泡护盾 —— 厚实的五度"嗡" + 带金属光泽的"叮"（非整数倍泛音）
+  ITEM_USE.shield = function (t, k) {
+    tone(sfxBus, 'sine', 110, 0, t, 0.62, 0.17 * k, 0.1);
+    tone(sfxBus, 'sine', 165, 0, t, 0.62, 0.09 * k, 0.1);
+    tone(sfxBus, 'triangle', 220, 0, t, 0.55, 0.05 * k, 0.12);
+    var d = t + 0.1;
+    tone(sfxBus, 'sine', N.C6, 0, d, 0.5, 0.1 * k, 0.003);
+    tone(sfxBus, 'sine', N.C6 * 2.76, 0, d, 0.28, 0.03 * k, 0.003);
+    tone(sfxBus, 'sine', N.C6 * 5.4, 0, d, 0.12, 0.012 * k, 0.003);
+    return 0.66;
+  };
+
+  // v9：彩虹网 —— 像织网一样"进两步退一步"的上行琶音（约 1 秒）
+  ITEM_USE.net = function (t, k) {
+    var notes = [N.C5, N.E5, N.D5, N.G5, N.E5, N.A5, N.G5, N.C6, N.A5, N.D6, N.C6, N.E6];
+    var step = 0.07;
+    for (var i = 0; i < notes.length; i++) {
+      var st = t + i * step;
+      tone(sfxBus, i % 2 ? 'sine' : 'triangle', notes[i], 0, st, 0.2, 0.12 * k, 0.006);
+      tone(sfxBus, 'sine', notes[i] * 2, 0, st, 0.1, 0.02 * k, 0.006);
+    }
+    tone(sfxBus, 'sine', N.G6, 0, t + notes.length * step, 0.3, 0.07 * k, 0.005);
+    return notes.length * step + 0.32;
+  };
+
+  // secure 用的音阶：加固得越多，音越高
+  var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
+
   // 未知道具 / 没给 id：通用的魔法音（上滑 + 三颗小闪光）
   function itemUseGeneric(t, k) {
     tone(sfxBus, 'sine', 440, 990, t, 0.18, 0.2 * k, 0.01);
@@ -329,6 +369,93 @@
   }
 
   var SFX = {
+    // 生物在泡泡里挣扎：三下很轻的橡皮"吱扭"。挣扎期间约每 0.5 秒响一次，所以要轻、短
+    struggle: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 600, 790, t, 0.06, 0.09 * k, 0.008);
+        tone(sfxBus, 'sine', 720, 560, t + 0.075, 0.06, 0.08 * k, 0.008);
+        tone(sfxBus, 'sine', 640, 830, t + 0.15, 0.07, 0.09 * k, 0.008);
+        return 0.24;
+      }
+    },
+
+    // 加固泡泡成功：一点"咔"+ 结实饱满的"啵"，带低八度的身体感；progress 越大音越高
+    secure: {
+      gap: 0.07,
+      make: function (t, k, opts) {
+        var p = clamp01(opts && typeof opts === 'object' ? opts.progress : 0);
+        var f = SECURE_LADDER[Math.round(p * (SECURE_LADDER.length - 1))];
+        noise(sfxBus, t, 0.025, 0.07 * k, 2600, 0, 1.2, 0.002);            // 咔
+        tone(sfxBus, 'sine', f * 0.5, f, t + 0.01, 0.07, 0.26 * k, 0.006);  // 啵
+        tone(sfxBus, 'triangle', f, 0, t + 0.06, 0.16, 0.15 * k, 0.006);
+        tone(sfxBus, 'sine', f * 0.5, 0, t + 0.06, 0.14, 0.12 * k, 0.006);  // 身体
+        if (p >= 1) {
+          tone(sfxBus, 'sine', f * 2, 0, t + 0.12, 0.25, 0.07 * k, 0.005); // 全部加固好：小闪光
+          return 0.4;
+        }
+        return 0.24;
+      }
+    },
+
+    // 泡泡被刺破、生物溜走："啵"一声破掉 → 滑稽的滑哨往下溜 → 末尾调皮地往上"哟"一下。
+    // 不用低沉的错误音；结尾上翘，听起来是好笑而不是挫败
+    escape: {
+      gap: 0.25,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.05, 0.09 * k, 2200, 3200, 0.8, 0.004);
+        tone(sfxBus, 'sine', 800, 1300, t, 0.045, 0.16 * k, 0.004);
+        tone(sfxBus, 'sine', 1150, 420, t + 0.06, 0.3, 0.15 * k, 0.02);
+        tone(sfxBus, 'sine', 2300, 840, t + 0.06, 0.3, 0.025 * k, 0.02);
+        tone(sfxBus, 'triangle', 390, 620, t + 0.4, 0.13, 0.13 * k, 0.01);
+        return 0.56;
+      }
+    },
+
+    // 过关号角（约 2.2 秒）：号角上行 → 下属-属-主的收束和弦（"升级"感）→ 闪光。
+    // 它常紧跟在 bigCatch / rare 后面：自己走 fanfareBus，并把其他音效临时压到 35%，起音延后 0.12 秒，不糊成一片
+    levelUp: {
+      gap: 1.5,
+      make: function (t, k) {
+        var out = fanfareBus;
+        var total = 2.25;
+        try {
+          var g = sfxDip.gain;
+          g.cancelScheduledValues(t);
+          g.setTargetAtTime(0.35, t, 0.04);
+          g.setTargetAtTime(1, t + total - 0.35, 0.15);
+        } catch (e) { /* 压不了就算了 */ }
+
+        var t0 = t + 0.12;
+        var horn = function (freqs, st, d, v) {
+          for (var j = 0; j < freqs.length; j++) {
+            tone(out, 'triangle', freqs[j], 0, st, d, v * k, 0.018);
+            tone(out, 'sine', freqs[j] / 2, 0, st, d, v * 0.45 * k, 0.018);
+          }
+        };
+        // 1) 号角上行："哒哒 哒— 哒 哒——"
+        horn([N.G4], t0, 0.08, 0.2);
+        horn([N.G4], t0 + 0.1, 0.08, 0.2);
+        horn([N.C5], t0 + 0.2, 0.2, 0.2);
+        horn([N.E5], t0 + 0.42, 0.13, 0.2);
+        horn([N.G5], t0 + 0.57, 0.3, 0.2);
+        // 2) 收束：F → G → 高位 C
+        horn([349.23, N.A4, N.C5], t0 + 0.9, 0.16, 0.11);
+        horn([N.G4, 493.88, N.D5], t0 + 1.08, 0.16, 0.11);
+        horn([N.C5, N.E5, N.G5, N.C6], t0 + 1.26, 0.8, 0.11);
+        tone(out, 'sine', N.C4, 0, t0 + 1.26, 0.8, 0.14 * k, 0.03);
+        tone(out, 'sine', N.C4 / 2, 0, t0 + 1.26, 0.8, 0.12 * k, 0.03);
+        // 3) 闪光
+        var tw = [[N.E6, 1.42], [N.G6, 1.52], [N.C7, 1.62]];
+        for (var i = 0; i < tw.length; i++) {
+          tone(out, 'sine', tw[i][0], 0, t0 + tw[i][1], 0.28, 0.055 * k, 0.005);
+        }
+        tone(out, 'sine', N.G6, 0, t0 + 1.74, 0.36, 0.04 * k, 0.01);
+        tone(out, 'sine', N.C7, 0, t0 + 1.74, 0.36, 0.03 * k, 0.01);
+        return total;
+      }
+    },
+
     // 道具爆出：清脆的"叮铃"上行，三个音 + 一点铃铛颤音。
     // 故意只用很少的声部、音量也轻：它常和 bigCatch / rare 同时响，不能糊成一片
     itemDrop: {
@@ -714,7 +841,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  var VOICE_CACHE_MAX = 120;     // 缓存的 AudioBuffer 段数上限，超过就淘汰最久未用的 intro.*
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v9 约 57 段）；
+  // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
+  // 110 = 当前语言全部约 93 段（含 36 段介绍）都放得下，还剩十几段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 110;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer
@@ -746,18 +876,26 @@
     voiceUsed[ck] = ++voiceUseTick;
   }
 
-  // 超过上限时淘汰最久未用的 intro.*（捕获播报和 ui.* 短且常用，不淘汰）
+  // 超过上限时淘汰：先是"不是当前语言"的（最久未用优先），都没有了再淘汰当前语言的 intro.*。
+  // 当前语言的捕获播报 / ui.* / item.* 常驻，不淘汰。
   function trimVoiceCache() {
+    var prefix = currentLang() + '|';
     while (voiceCacheCount > VOICE_CACHE_MAX) {
-      var oldest = null, oldestTick = Infinity;
+      var other = null, otherTick = Infinity;
+      var intro = null, introTick = Infinity;
       for (var ck in voiceCache) {
-        if (!hasOwn(voiceCache, ck) || ck.indexOf('|intro.') < 0) continue;
+        if (!hasOwn(voiceCache, ck)) continue;
         var tick = voiceUsed[ck] || 0;
-        if (tick < oldestTick) { oldestTick = tick; oldest = ck; }
+        if (ck.indexOf(prefix) !== 0) {
+          if (tick < otherTick) { otherTick = tick; other = ck; }
+        } else if (ck.indexOf('|intro.') >= 0) {
+          if (tick < introTick) { introTick = tick; intro = ck; }
+        }
       }
-      if (oldest === null) return;
-      delete voiceCache[oldest];
-      delete voiceUsed[oldest];
+      var victim = other !== null ? other : intro;
+      if (victim === null) return;
+      delete voiceCache[victim];
+      delete voiceUsed[victim];
       voiceCacheCount--;
     }
   }
@@ -930,6 +1068,7 @@
     if (ducked) return;
     ducked = true;
     setBusGain(sfxBus, SFX_VOLUME * DUCK_SFX);
+    setBusGain(fanfareBus, SFX_VOLUME * DUCK_SFX);
     setBusGain(musicBus, MUSIC_VOLUME * DUCK_MUSIC);
   }
 
@@ -938,6 +1077,7 @@
     if (!ducked) return;
     ducked = false;
     setBusGain(sfxBus, SFX_VOLUME);
+    setBusGain(fanfareBus, SFX_VOLUME);
     setBusGain(musicBus, MUSIC_VOLUME);
   }
 

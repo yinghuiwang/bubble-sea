@@ -58,8 +58,43 @@
     settingsOpen: false,
     items: {},          // 道具库存 { [itemId]: 数量 }，随存档保存
     effects: {},        // 正在生效的持续型道具 { [itemId]: { left, total } }，不存档
-    itemDrop: null      // 刚爆出的道具 { item, x, y, time, duration }
+    itemDrop: null,     // 刚爆出的道具 { item, x, y, time, duration }
+    // v9：关卡
+    level: { n: 1, stars: 0, goal: levelDefOf(1).goal }
   });
+
+  /** 第 n 关的定义（config 的 Game.levelDef）；取不到时给一个永远过不了关的兜底，其余逻辑照常。 */
+  function levelDefOf(n) {
+    try {
+      if (typeof Game.levelDef === 'function') {
+        var d = Game.levelDef(n);
+        if (d && typeof d.goal === 'number' && d.goal > 0) return d;
+      }
+    } catch (e) { warnOnce('levelDef', e); }
+    return { n: n, goal: Infinity, speed: 1, pop: 0, rare: 1, fish: [], items: [] };
+  }
+
+  function unlockedNow(def) {
+    try {
+      if (typeof Game.isUnlocked === 'function') return !!Game.isUnlocked(def);
+    } catch (e) { warnOnce('isUnlocked', e); }
+    return true;
+  }
+
+  function setLevel(n, stars) {
+    var lv = state.level;
+    lv.n = Math.max(1, Math.floor(Number(n) || 1));
+    lv.goal = levelDefOf(lv.n).goal;
+    lv.stars = Math.max(0, Math.floor(Number(stars) || 0));
+    if (isFinite(lv.goal) && lv.stars > lv.goal - 1) lv.stars = Math.max(0, lv.goal - 1);
+  }
+
+  function fishDef(id) {
+    var list = Game.CONFIG && Game.CONFIG.FISH_TYPES;
+    if (!Array.isArray(list)) return null;
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].id === id) return list[i];
+    return null;
+  }
 
   function difficultyLevels() {
     var D = Game.CONFIG && Game.CONFIG.DIFFICULTY;
@@ -108,8 +143,9 @@
   applyDocLang();
 
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
-  var pendingMilestone = false;   // newFriend / bigCatch 播完后接着播的里程碑
-  var pendingFriends = [];        // bigCatch 播放期间捕到的新朋友，排在它后面播
+  var celQueue = [];              // 排队等着播的庆祝（levelUp 排最前；newFriend 最多排 3 个）
+  var saidStruggle = false;       // 本次打开游戏后是否已经说过 'ui.struggle'
+  var lastEscapeSay = -99;        // 上一次说 'ui.escape' 的游戏时间（限流）
   var soundQueue = [];            // 延迟音效 [{ name, delay }]
   var musicWanted = false;
   var albumFrom = 'play';
@@ -157,28 +193,78 @@
         for (var j = 0; j < defs.length; j++) {
           var id = defs[j] && defs[j].id;
           var q = Object.prototype.hasOwnProperty.call(it, id) ? it[id] : 0;
-          if (typeof q === 'number' && isFinite(q) && q >= 1) {
-            state.items[id] = Math.min(cap, Math.floor(q));
-            everDropped = true;   // 有库存说明肯定掉过
-          }
+          if (typeof q === 'number' && isFinite(q) && q >= 1) state.items[id] = Math.min(cap, Math.floor(q));
         }
       }
+      // 过关会送道具，所以"有库存"不再代表"掉过"；只认存档里的标记
       if (data.itemDropped === true) everDropped = true;
+      // v9：关卡 —— n 为 ≥1 的整数，stars 夹到 0~goal-1；旧存档没有 level 时从第 1 关开始（图鉴和星星保留）
+      var lv = data.level;
+      if (lv && typeof lv === 'object' && typeof lv.n === 'number' && isFinite(lv.n) && lv.n >= 1) {
+        setLevel(lv.n, typeof lv.stars === 'number' && isFinite(lv.stars) ? lv.stars : 0);
+      }
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
   function save() {
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify({
-        stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped
+        stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped,
+        level: { n: state.level.n, stars: state.level.stars }
       }));
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
   }
 
-  function startMilestone() {
-    state.celebration = { kind: 'milestone', time: 0, duration: 3 };
-    call('Audio', 'play', 'cheer');
-    call('Audio', 'say', 'ui.great', { delay: 0.9 });
+  /* ───────────── 庆祝 ───────────── */
+
+  /** 让一个庆祝上场；levelUp 的号角和语音在它真正亮相的那一刻播（排在 bigCatch 后面时不会抢话）。 */
+  function showCelebration(c) {
+    state.celebration = c;
+    if (c && c.kind === 'levelUp') {
+      call('Audio', 'play', 'levelUp');
+      call('Audio', 'say', 'ui.levelup', { priority: 1, delay: 0.8 });
+    }
+  }
+
+  function queuedCount(kind) {
+    var n = 0;
+    for (var i = 0; i < celQueue.length; i++) if (celQueue[i].kind === kind) n++;
+    return n;
+  }
+
+  /** levelUp 永远排在所有非 levelUp 的前面（多个 levelUp 之间按先后）。 */
+  function queueLevelUp(c) {
+    var i = 0;
+    while (i < celQueue.length && celQueue[i].kind === 'levelUp') i++;
+    celQueue.splice(i, 0, c);
+  }
+
+  /**
+   * 本关星星攒够了 → 进入下一关（一次捕获最多过一关，溢出的星星不带入）。
+   * 返回 levelUp 庆祝对象；没过关返回 null。
+   */
+  function advanceLevel(gain) {
+    var lv = state.level;
+    lv.stars += gain;
+    if (!(lv.stars >= lv.goal)) return null;
+
+    var def = levelDefOf(lv.n + 1);
+    lv.n = def.n;
+    lv.stars = 0;
+    lv.goal = def.goal;
+
+    var fish = [], items = [], i, d, cap = maxStack();
+    for (i = 0; def.fish && i < def.fish.length; i++) { d = fishDef(def.fish[i]); if (d) fish.push(d); }
+    for (i = 0; def.items && i < def.items.length; i++) {
+      d = itemDef(def.items[i]);
+      if (!d) continue;
+      items.push(d);
+      state.items[d.id] = Math.min(cap, (state.items[d.id] || 0) + 1);   // 新解锁的道具每种送 1 个
+    }
+    return {
+      kind: 'levelUp', level: lv.n, fish: fish, items: items,
+      time: 0, duration: (fish.length || items.length) ? 5 : 3.2
+    };
   }
 
   Game.actions = {
@@ -272,17 +358,18 @@
       var dbl = state.effects.double ? itemDef('double') : null;
       // 得星 = ceil(stars × 难度倍率 × 双倍星星倍率)；减一个极小量防止 3×1.5×2 这类浮点误差多进一位
       var gain = Math.max(1, Math.ceil(base * mulOr1(currentDifficulty().starMul) * (dbl ? mulOr1(dbl.starMul) : 1) - 1e-9));
-      var every = cfgNum('MILESTONE_EVERY', 20);
-      var before = state.stars;
       var isNew = !state.caught[type.id];
 
-      state.stars = before + gain;
+      state.stars += gain;
       state.caught[type.id] = (state.caught[type.id] || 0) + 1;
 
-      var crossed = Math.floor(state.stars / every) > Math.floor(before / every);
+      var levelUp = advanceLevel(gain);   // v9：本关进度；过关了就返回 levelUp 庆祝
 
       var cur = state.celebration;
       var bigPlaying = !!cur && cur.kind === 'bigCatch';
+      // 过关庆祝正在播、或已经排在队首马上要播：谁也不能打断 / 插到它前面
+      var lvPlaying = (!!cur && cur.kind === 'levelUp') || (celQueue.length > 0 && celQueue[0].kind === 'levelUp');
+      var own = null;                                    // 这一次捕获自己立刻上场的庆祝
 
       // 连锁捕获（泡泡雨一次包住很多只）：1 秒内的第 2 只起算"连击"，语音和庆祝都限流
       catchBurst = (t - lastCatchAt < 1) ? catchBurst + 1 : 0;
@@ -293,9 +380,10 @@
         // 大家伙：一律播 bigCatch，优先级最高（打断正在播的任何庆祝），不再另播 newFriend
         call('Audio', 'play', 'bigCatch');
         for (var i = 0; i < 4; i++) soundQueue.push({ name: 'star', delay: 0.7 + i * 0.35 });   // 随流星分几次响
-        state.celebration = { kind: 'bigCatch', type: type, isNew: isNew, time: 0, duration: 4 };
+        var bigCel = { kind: 'bigCatch', type: type, isNew: isNew, time: 0, duration: 4 };
+        if (lvPlaying) { if (queuedCount('bigCatch') < 2) celQueue.push(bigCel); }
+        else { state.celebration = bigCel; own = bigCel; }
         call('Audio', 'say', type.id, { priority: 1, delay: 0.5 });   // 语音播报：「哇！抓到大鲨鱼啦！」
-        if (crossed) pendingMilestone = true;
       } else {
         call('Audio', 'play', type.rare ? 'rare' : 'catch');
         soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
@@ -304,23 +392,65 @@
 
         if (isNew) {
           var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
-          if (bigPlaying) {
-            if (pendingFriends.length < 3) pendingFriends.push(friend);   // 不打断 bigCatch，排在它后面
+          if (bigPlaying || lvPlaying) {
+            if (queuedCount('newFriend') < 3) celQueue.push(friend);   // 不打断 bigCatch / levelUp，排在它后面
           } else if (chained && cur && cur.kind === 'newFriend' && cur.time < 1) {
             // 连击里上一位新朋友才刚亮相：别一闪而过，排到后面缩短播放；最多排 3 位，再多的不排（图鉴里照样记上了）
             friend.duration = 1.4;
-            if (pendingFriends.length < 3) pendingFriends.push(friend);
+            if (queuedCount('newFriend') < 3) celQueue.push(friend);
           } else {
-            state.celebration = friend;   // 新朋友优先；同时跨过的里程碑排到它后面
+            state.celebration = friend;
+            own = friend;
           }
-          if (crossed) pendingMilestone = true;
-        } else if (crossed) {
-          if (cur && (cur.kind === 'newFriend' || bigPlaying)) pendingMilestone = true;
-          else startMilestone();
         }
       }
 
+      if (levelUp) {
+        // 过关庆祝优先级最高、绝不丢：这一次捕获自己的 bigCatch / newFriend 先亮相，紧接着就是它；
+        // 否则立刻上场（顶掉正在播的普通庆祝）；上一个 levelUp 还在播 / 还在排队（彩虹网连过两关）就排在它后面
+        if (own || lvPlaying) queueLevelUp(levelUp);
+        else showCelebration(levelUp);
+      }
+
       rollItemDrop(type, x, y);
+      save();
+    },
+
+    /** v9：有生物开始在泡泡里挣扎（Entities 通知）。本次启动内第一次时用语音教一下"快点它"。 */
+    onStruggle: function (type, x, y) {
+      if (saidStruggle) return;
+      saidStruggle = true;
+      call('Audio', 'say', 'ui.struggle');
+    },
+
+    /** v9：泡泡被刺破、生物溜走了。不扣星星，只说一句轻松的话（至少间隔 8 秒）。 */
+    onEscape: function (type, x, y) {
+      if (!saidStruggle) { saidStruggle = true; call('Audio', 'say', 'ui.struggle'); return; }
+      if (t - lastEscapeSay < 8) return;
+      lastEscapeSay = t;
+      call('Audio', 'say', 'ui.escape', { priority: 0 });
+    },
+
+    /** v9：重新开始 —— 清空关卡、星星、图鉴、道具，回到第 1 关。难度、语言、静音不动。 */
+    resetProgress: function () {
+      var k;
+      state.stars = 0;
+      for (k in state.caught) if (Object.prototype.hasOwnProperty.call(state.caught, k)) delete state.caught[k];
+      for (k in state.items) if (Object.prototype.hasOwnProperty.call(state.items, k)) delete state.items[k];
+      for (k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
+      setLevel(1, 0);
+      everDropped = false;
+      state.itemDrop = null;
+      state.celebration = null;
+      celQueue.length = 0;
+      soundQueue.length = 0;
+      catchBurst = 0;
+      lastCatchAt = -99;
+      call('Audio', 'stopVoice');
+      // 重建世界：清掉所有生物 / 泡泡 / 特效，让第 1 关的生物重新出现
+      var fresh = call('Entities', 'create');
+      if (fresh) { world = fresh; Game.world = world; }
+      resetPointers();
       save();
     }
   };
@@ -328,18 +458,20 @@
   /** 道具掉落结算（在加星之后）。 */
   function rollItemDrop(type, x, y) {
     var base = 0;
-    if (type.big) base = cfgNum('ITEM_DROP_BIG', 0);
+    if (type.legend) base = cfgNum('ITEM_DROP_LEGEND', 1);        // v9：传说级
+    else if (type.big) base = cfgNum('ITEM_DROP_BIG', 0);
     else if (type.rare) base = cfgNum('ITEM_DROP_RARE', 0);
     else if (typeof type.stars === 'number' && type.stars >= cfgNum('ITEM_DROP_SPECIAL_STARS', Infinity)) base = cfgNum('ITEM_DROP_SPECIAL', 0);
     var d = currentDifficulty().itemDrop;
     var p = Math.min(1, base * (typeof d === 'number' && isFinite(d) && d >= 0 ? d : 1));
-    var sure = !everDropped && (type.big || type.rare);   // 从没掉过：第一只大家伙或稀有生物必掉
+    var sure = !everDropped && (type.big || type.rare || type.legend);   // 从没掉过：第一只大家伙或稀有生物必掉
     if (!sure && !(p > 0)) return;
 
-    // 候选：没存满的道具
+    // 候选：当前关已解锁、且没存满的道具（第 1 关什么都没解锁时不掉，也不消耗"首掉必中"）
     var defs = itemDefs(), cap = maxStack(), pool = [], total = 0, i, wgt;
     for (i = 0; i < defs.length; i++) {
       if (!defs[i] || defs[i].id === undefined) continue;
+      if (!unlockedNow(defs[i])) continue;
       if ((state.items[defs[i].id] || 0) >= cap) continue;
       wgt = typeof defs[i].weight === 'number' && defs[i].weight > 0 ? defs[i].weight : 0;
       if (wgt <= 0) continue;
@@ -391,6 +523,12 @@
     state.effects[id] = { left: dur, total: dur };
     return true;
   };
+  /** 直接跳到第 n 关：同步 goal、本关星星清零、不触发庆祝。 */
+  debug.setLevel = function (n) {
+    setLevel(n, 0);
+    save();
+    return state.level.n;
+  };
   debug.clearEffects = function () {
     for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
   };
@@ -402,14 +540,10 @@
       cel.time += dt;
       if (cel.time >= cel.duration) {
         state.celebration = null;
-        if (pendingFriends.length) state.celebration = pendingFriends.shift();
-        else if (pendingMilestone) { pendingMilestone = false; startMilestone(); }
+        if (celQueue.length) showCelebration(celQueue.shift());
       }
-    } else if (pendingFriends.length) {
-      state.celebration = pendingFriends.shift();
-    } else if (pendingMilestone) {
-      pendingMilestone = false;
-      startMilestone();
+    } else if (celQueue.length) {
+      showCelebration(celQueue.shift());
     }
 
     if (soundQueue.length) {

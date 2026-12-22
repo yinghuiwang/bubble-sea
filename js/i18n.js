@@ -32,6 +32,11 @@
       on: 'On',
       off: 'Off',
       itemGet: 'New item!',
+      level: 'Level {n}',
+      levelUp: 'Level Up!',
+      unlocked: 'New!',
+      reset: 'Start over',
+      resetConfirm: 'Tap again to erase',
       close: 'OK',
       docTitle: 'Bubble Sea · Little Fisher',
       htmlLang: 'en'
@@ -59,6 +64,11 @@
       on: '开',
       off: '关',
       itemGet: '得到道具！',
+      level: '第 {n} 关',
+      levelUp: '过关啦！',
+      unlocked: '新解锁',
+      reset: '重新开始',
+      resetConfirm: '再点一次清空进度',
       close: '好的',
       docTitle: '泡泡海洋 · 小小渔夫',
       htmlLang: 'zh-CN'

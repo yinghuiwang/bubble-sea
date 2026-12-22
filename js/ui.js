@@ -50,8 +50,8 @@
   var lastLang = null;    // 用于检测语言切换
 
   // 复用的布局对象
-  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0 };
-  var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, gearX: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
+  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0, bh: 0, badgeY: 0 };
+  var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, gearX: 0, lbx: 0, lby: 0, lbw: 0, lbh: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
   var AL = { px: 0, py: 0, pw: 0, ph: 0, hh: 0, gx: 0, gy: 0, gw: 0, gh: 0, cols: 1, rows: 1, cellW: 0, cellH: 0, contentH: 0, maxScroll: 0, closeX: 0, closeY: 0, closeR: 0, titleSize: 0 };
   var RL = { x: 0, y: 0, w: 0, h: 0, cx: 0, iconY: 0, u: 0, textY: 0, font: 0, btnY: 0, btnR: 0 };
 
@@ -183,6 +183,11 @@
       case 'diffHint.normal': return '适合大多数小朋友';
       case 'diffHint.hard': return '小鱼游得快，泡泡小，星星多';
       case 'itemGet': return '得到道具！';
+      case 'level': return '第 {n} 关';
+      case 'levelUp': return '过关啦！';
+      case 'unlocked': return '新解锁';
+      case 'reset': return '重新开始';
+      case 'resetConfirm': return '再点一次清空进度';
     }
     return '';
   }
@@ -580,6 +585,85 @@
     ctx.stroke();
   }
 
+  // ───────────── v9：关卡 ─────────────
+  function levelN(state) {
+    var lv = state.level;
+    return Math.max(1, Math.floor(num(lv ? lv.n : 1, 1)));
+  }
+  function levelProgress(state) {
+    var lv = state.level;
+    if (!lv) return 0;
+    var goal = num(lv.goal, 0);
+    if (!(goal > 0)) {
+      try {
+        if (typeof Game.levelDef === 'function') goal = num((Game.levelDef(levelN(state)) || {}).goal, 0);
+      } catch (e) { goal = 0; }
+    }
+    if (!(goal > 0)) return 0;
+    return clamp(num(lv.stars, 0) / goal, 0, 1);
+  }
+  var lvlCacheN = -1, lvlCacheLang = '', lvlCacheTpl = '', lvlCacheS = '';
+  function levelText(n) {
+    var tpl = tr('level') || '{n}';
+    if (n !== lvlCacheN || tpl !== lvlCacheTpl) {
+      lvlCacheN = n; lvlCacheTpl = tpl;
+      lvlCacheS = tpl.indexOf('{n}') >= 0 ? tpl.replace('{n}', String(n)) : tpl + ' ' + n;
+    }
+    return lvlCacheS;
+  }
+  // 关卡徽章的宽度（不依赖 ctx 的估算，布局和命中共用）；文字在绘制时量宽后缩进徽章
+  function badgeW(text, hgt) { return estW(text, 0.62) * hgt * 0.52 + hgt * 0.9; }
+  function drawLevelBadge(ctx, x, y, wB, hB, text, scale) {
+    S(ctx);
+    ctx.translate(x + wB / 2, y + hB / 2);
+    if (scale && scale !== 1) ctx.scale(scale, scale);
+    ctx.fillStyle = '#5a48c8';
+    rr(ctx, -wB / 2, -hB / 2 + hB * 0.08, wB, hB, hB / 2);
+    ctx.fill();
+    ctx.fillStyle = '#8f7bff';
+    rr(ctx, -wB / 2, -hB / 2, wB, hB, hB / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, hB * 0.08);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    var fs = fitSize(ctx, text, hB * 0.52, wB - hB * 0.5);
+    txt(ctx, text, 0, hB * 0.03, fs, '#ffffff', '#3d2f9e', 0.22);
+    R(ctx);
+  }
+  function isLocked(type) {
+    try {
+      if (typeof Game.isUnlocked === 'function') return !Game.isUnlocked(type);
+    } catch (e) { /* 忽略 */ }
+    return false;
+  }
+  function unlockLv(type) {
+    try {
+      if (typeof Game.unlockLevel === 'function') return Math.max(1, Math.floor(num(Game.unlockLevel(type), 1)));
+    } catch (e) { /* 忽略 */ }
+    return 1;
+  }
+  function artLock(ctx, x, y, r) {
+    var A = Game.Art;
+    if (A && typeof A.drawLock === 'function') {
+      var d = saveDepth;
+      try { A.drawLock(ctx, x, y, r); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    ctx.strokeStyle = '#8a97a8';
+    ctx.lineWidth = Math.max(1.5, r * 0.26);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(x, y - r * 0.2, r * 0.42, PI, TAU); ctx.stroke();
+    ctx.fillStyle = '#ffc94d';
+    rr(ctx, x - r * 0.7, y - r * 0.2, r * 1.4, r * 1.1, r * 0.25);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, r * 0.12);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.fillStyle = '#8a5a00';
+    ctx.beginPath(); ctx.arc(x, y + r * 0.3, r * 0.17, 0, TAU); ctx.fill();
+    R(ctx);
+  }
+
   // ───────────── 标题页 ─────────────
   function titleLayout(view) {
     var w = view.w, h = view.h, s = view.s;
@@ -589,7 +673,8 @@
     var sub = ts * 0.42;
     var Rb = Math.max(Math.min(110 * s, h * 0.2), 40);
     var g1 = ts * 0.15, g2 = ts * 0.5;
-    var total = ts + g1 + sub + g2 + Rb * 2.2;
+    var bhT = Math.max(48 * s, 28), gB = ts * 0.16;   // 副标题下面的关卡徽章
+    var total = ts + g1 + sub + gB + bhT + g2 + Rb * 2.2;
     var top = Math.max(m, (h - total) / 2);
     // 左上角语言按钮：标题横向会碰到它时，整组下移；放不下再整体缩小
     pillRect(LP, m, m, Math.max(72 * s, 56));
@@ -607,9 +692,11 @@
         var topMin = m + gH + gapP * 0.6 + ts * 0.24;   // 标题有起伏和粗描边，多留一点
         if (top < topMin) {
           top = topMin;
-          if (top + total > h - m) {
-            var k = Math.max(0.5, (h - m - top) / total);
-            ts *= k; sub *= k; g1 *= k; g2 *= k;
+          var need = total + Rb * 0.3;                 // 开始按钮外圈的脉冲光圈也留在屏内
+          if (top + need > h - m) {
+            var k = Math.max(0.5, (h - m - top) / need);
+            ts *= k; sub *= k; g1 *= k; g2 *= k; gB *= k;
+            bhT = Math.max(bhT * k, 22);
             Rb = Math.max(Rb * k, 32);
           }
         }
@@ -621,7 +708,9 @@
     TL.sub = sub;
     TL.subY = top + ts + g1 + sub / 2;
     TL.R = Rb;
-    TL.btnY = top + ts + g1 + sub + g2 + Rb * 1.1;
+    TL.bh = bhT;
+    TL.badgeY = top + ts + g1 + sub + gB;
+    TL.btnY = top + ts + g1 + sub + gB + bhT + g2 + Rb * 1.1;
     return TL;
   }
 
@@ -684,6 +773,11 @@
     if (subT) {
       txt(ctx, subT, L.cx, L.subY, fitSize(ctx, subT, L.sub, w * 0.9), '#ffffff', '#0b4f8a', 0.26);
     }
+
+    // 当前关卡徽章
+    var lvT = levelText(levelN(state));
+    var lvW = Math.min(w * 0.8, badgeW(lvT, L.bh));
+    drawLevelBadge(ctx, L.cx - lvW / 2, L.badgeY, lvW, L.bh, lvT, 1);
 
     // 语言切换
     drawLangPill(ctx, LP, 'lang');
@@ -761,6 +855,22 @@
     HL.barW = Math.min(avail - HL.barH, Math.max(pw, 190 * s));
     HL.barX = m;
     HL.barY = m + bd + Math.max(8 * s, 5);
+    // 关卡徽章：星星底板右边放得下就放右边，否则放到进度条那一行的右侧
+    var lbh = Math.max(40 * s, 26);
+    var lbw = badgeW(levelText(levelN(state)), lbh);
+    HL.lbh = lbh;
+    if (m + pw + gap + lbw <= HL.albumX - br - gap) {
+      HL.lbw = lbw;
+      HL.lbx = m + pw + gap;
+      HL.lby = HL.by - lbh / 2;
+    } else {
+      if (lbh > HL.barH) HL.barY += (lbh - HL.barH) / 2;      // 整行下移，徽章顶部不碰到上面的按钮
+      var off = HL.barH * 1.15 + gap * 0.8;                    // 进度条末端的星星 + 间距
+      HL.lbw = Math.min(lbw, w - m * 2 - off - 40);
+      if (HL.barX + HL.barW + off + HL.lbw > w - m) HL.barW = Math.max(40, w - m - HL.lbw - off - HL.barX);
+      HL.lbx = HL.barX + HL.barW + off;
+      HL.lby = HL.barY + HL.barH / 2 - lbh / 2;
+    }
     return HL;
   }
 
@@ -794,9 +904,11 @@
     txt(ctx, String(stars), 0, L.ph * 0.03, L.font, '#fff3b0', '#7a4a00', 0.2, 'left');
     R(ctx);
 
-    // 里程碑进度条
-    var every = Math.max(1, Math.floor(num(C.MILESTONE_EVERY, 20)));
-    var prog = (stars % every) / every;
+    // 关卡徽章
+    drawLevelBadge(ctx, L.lbx, L.lby, L.lbw, L.lbh, levelText(levelN(state)), 1);
+
+    // 本关进度条（level.stars / level.goal）
+    var prog = levelProgress(state);
     S(ctx);
     ctx.fillStyle = 'rgba(10,50,110,0.45)';
     rr(ctx, L.barX, L.barY, L.barW, L.barH, L.barH / 2);
@@ -858,6 +970,7 @@
     if (x >= 0 && y >= 0 && x <= L.px + Math.max(L.pw, L.barW + L.barH) && y <= L.barY + L.barH + L.pad) {
       return true;
     }
+    if (x >= L.lbx && x <= L.lbx + L.lbw && y >= L.lby && y <= L.lby + L.lbh) return true;   // 关卡徽章
     return false;
   }
 
@@ -950,7 +1063,7 @@
     var m = Math.max(12 * s, 8);
     IB.d = Math.max(76 * s, 56);
     IB.gap = Math.max(10 * s, 6);
-    var limit = w / 2 - Math.max(100 * s, 60);         // 发射器左缘（含余量）
+    var limit = w / 2 - Math.max(70 * s, 30);          // 发射器外壳（半径 54*s）左缘，留一点余量；320 宽时正好两列
     IB.per = Math.max(1, Math.floor((limit - m + IB.gap) / (IB.d + IB.gap)));
     IB.x0 = m + IB.d / 2;
     IB.y0 = h - m - IB.d / 2;
@@ -958,7 +1071,7 @@
     // 这时第二行起（已在发射器上方）改用整行宽度
     IB.per2 = IB.per;
     var n = itemDefs().length;
-    var hudBottom = m + Math.max(84 * s, 56) + Math.max(8 * s, 5) + Math.max(20 * s, 12) + IB.gap;
+    var hudBottom = m + Math.max(84 * s, 56) + Math.max(8 * s, 5) + Math.max(40 * s, 26) + IB.gap;
     var maxRows = Math.max(1, Math.floor((h - m - hudBottom + IB.gap) / (IB.d + IB.gap)));
     if (Math.ceil(n / IB.per) > maxRows) {
       IB.per2 = Math.max(IB.per, Math.floor((w - m * 2 + IB.gap) / (IB.d + IB.gap)));
@@ -1033,12 +1146,15 @@
       ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
       var lw = Math.max(3, r * 0.16);
       ctx.lineWidth = lw;
-      ctx.strokeStyle = eff ? 'rgba(120,130,160,0.35)' : (item.color || '#ffb347');
+      // 外圈按品阶：1 铜 / 2 银 / 3 金
+      ctx.strokeStyle = item.tier === 3 ? '#ffc21f' : (item.tier === 2 ? '#aebdcc' : (item.tier === 1 ? '#c98a4b' : (item.color || '#ffb347')));
       ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, 0, TAU); ctx.stroke();
-      // 生效中：环形剩余时间
+      // 生效中：环形剩余时间（深色轨道 + 亮绿色进度，和三种品阶色都能区分）
       if (eff) {
         var fr = clamp(num(eff.left, 0) / Math.max(0.001, num(eff.total, 1)), 0, 1);
-        ctx.strokeStyle = '#ff9a3c';
+        ctx.strokeStyle = 'rgba(30,40,80,0.55)';
+        ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, 0, TAU); ctx.stroke();
+        ctx.strokeStyle = '#3fe08a';
         ctx.lineCap = 'round';
         ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, -PI / 2, -PI / 2 + TAU * fr); ctx.stroke();
       }
@@ -1165,7 +1281,10 @@
 
   // ───────────── v7：设置面板（任何 scene，最上层） ─────────────
   var SL = { x: 0, y: 0, w: 0, h: 0, p: 0, closeX: 0, closeY: 0, closeR: 0, titleY: 0, titleS: 0, labelY: 0, labelS: 0,
-    dx0: 0, dy: 0, dw: 0, dh: 0, dgap: 0, n: 0, hintY: 0, hintS: 0, rowY: 0, rowH: 0, sndX: 0, sndW: 0 };
+    dx0: 0, dy: 0, dw: 0, dh: 0, dgap: 0, n: 0, hintY: 0, hintS: 0, rowY: 0, rowH: 0, sndX: 0, sndW: 0,
+    rsX: 0, rsY: 0, rsW: 0, rsH: 0 };
+  var resetArmT = -100;     // "重新开始"进入确认态的时刻；3 秒内再点才真正清空
+  function resetArmed() { return lastT - resetArmT >= 0 && lastT - resetArmT < 3; }
   var SP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 设置面板里的语言按钮
   var DEF_ORDER = ['easy', 'normal', 'hard'];
   var DIFF_COLORS = ['#5fcf80', '#4db8ff', '#ff9a3c'];
@@ -1191,7 +1310,8 @@
     var hdrH = Math.max(64 * s, 56), labelH = Math.max(30 * s, 18), bh = Math.max(150 * s, 84);
     var hintH = Math.max(30 * s, 18) * 1.3, rowH = Math.max(72 * s, 56);
     var avail = h - pm * 2;
-    var fixed = p + hdrH + g + g * 0.7 + hintH + g + rowH + p;
+    var rsH = Math.max(46 * s, 36);                 // "重新开始"：放在最底部，比其他按钮小
+    var fixed = p + hdrH + g + g * 0.7 + hintH + g + rowH + g + rsH + p;
     var withLabel = fixed + bh + labelH + g * 0.5 <= avail;       // 矮屏省略"难度"小标题
     var extra = withLabel ? labelH + g * 0.5 : 0;
     if (fixed + extra + bh > avail) bh = Math.max(64, avail - fixed - extra);
@@ -1224,6 +1344,11 @@
     if (rowW > cw - p * 2) { rg = Math.max(4, rg - (rowW - (cw - p * 2))); rowW = SL.sndW + rg + SP.w; }
     SL.sndX = x + (cw - rowW) / 2;
     SP.x = SL.sndX + SL.sndW + rg;
+    yy += rowH + g;
+    SL.rsH = rsH; SL.rsY = yy;
+    var longer = Math.max(estW(tr('reset'), 0.6), estW(tr('resetConfirm'), 0.6));
+    SL.rsW = Math.min(cw - p * 2, longer * rsH * 0.44 + rsH * 1.1);
+    SL.rsX = x + (cw - SL.rsW) / 2;
     return SL;
   }
 
@@ -1342,6 +1467,22 @@
     // 语言
     drawLangPill(ctx, SP, 'setLang');
 
+    // 重新开始（两步确认：点一次变红并换成确认文字，3 秒后自动恢复）
+    var armed = resetArmed();
+    var rsT = tr(armed ? 'resetConfirm' : 'reset');
+    var rsc = pressScale('reset');
+    S(ctx);
+    ctx.translate(L.rsX + L.rsW / 2, L.rsY + L.rsH / 2);
+    ctx.scale(rsc, rsc);
+    ctx.fillStyle = armed ? '#ff5a5a' : '#eef1f6';
+    rr(ctx, -L.rsW / 2, -L.rsH / 2, L.rsW, L.rsH, L.rsH / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, L.rsH * 0.07);
+    ctx.strokeStyle = armed ? '#c93636' : '#c3ccd8';
+    ctx.stroke();
+    txt(ctx, rsT, 0, L.rsH * 0.03, fitSize(ctx, rsT, L.rsH * 0.44, L.rsW - L.rsH * 0.7, 9), armed ? '#ffffff' : '#8793a5', null, 0);
+    R(ctx);
+
     // 关闭
     beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('setClose'));
     iconCross(ctx, L.closeR);
@@ -1376,6 +1517,19 @@
       return true;
     }
     if (inPill(SP, x, y, 2)) { tapLang('setLang'); return true; }
+    var rpad = Math.max(0, (44 - L.rsH) / 2);
+    if (x >= L.rsX && x <= L.rsX + L.rsW && y >= L.rsY - rpad && y <= L.rsY + L.rsH + rpad) {
+      press('reset');
+      play('tap');
+      if (resetArmed()) {
+        resetArmT = -100;
+        act('resetProgress');
+        act('closeSettings');
+      } else {
+        resetArmT = lastT;
+      }
+      return true;
+    }
     // 卡片以外的遮罩 → 关闭；卡片内空白只吃掉点击
     if (x < L.x || x > L.x + L.w || y < L.y || y > L.y + L.h) {
       play('page');
@@ -1543,6 +1697,19 @@
           txt(ctx, nf.l1, ccx, y + chh * 0.69, nf.fs, '#7a4a00', '#ffffff', 0.28);
           txt(ctx, '×' + count, ccx, y + chh * 0.86, nameSize * 0.92, '#ff7a1a', '#ffffff', 0.28);
         }
+      } else if (isLocked(type)) {
+        // 尚未解锁：剪影 + 小锁 + 解锁关卡数字
+        S(ctx);
+        ctx.globalAlpha = 0.55;
+        artFish(ctx, type, ccx, y + chh * 0.36, cr, 1, 0, OPT_SIL);
+        R(ctx);
+        var lkR = nameSize * 0.95;
+        var lkN = unlockLv(type);
+        var lkS = lkN < 10 ? DIG[lkN] : String(lkN);
+        var lkW = mw(ctx, lkS, nameSize * 1.35);
+        var lkX = ccx - (lkR * 1.6 + lkW) / 2;
+        artLock(ctx, lkX + lkR * 0.7, y + chh * 0.77, lkR);
+        txt(ctx, lkS, lkX + lkR * 1.6, y + chh * 0.78, nameSize * 1.35, '#ffffff', '#6f94b8', 0.26, 'left');
       } else {
         artFish(ctx, type, ccx, y + chh * 0.36, cr, 1, 0, OPT_SIL);
         txt(ctx, isCJK() ? '？' : '?', ccx, y + chh * 0.77, nameSize * 1.5, '#ffffff', '#6f94b8', 0.26);
@@ -2272,6 +2439,223 @@
     R(ctx);
   }
 
+  // ───────────── v9：过关庆祝（解锁展示） ─────────────
+  var GL_LVL = newGL();
+  var NF_LV = [];
+  var UL = { T: 0, bh: 0, ls: 0, n: 0, rows: 0, cols: 0, cw: 0, ch: 0, top: 0 };
+  var MAX_UNLOCK = 8;
+
+  function fishByRef(f) {
+    if (f && typeof f === 'object') return f;
+    var types = fishTypes();
+    for (var i = 0; i < types.length; i++) if (types[i].id === f) return types[i];
+    return null;
+  }
+  function itemByRef(it) {
+    if (it && typeof it === 'object') return it.id ? it : null;
+    var defs = itemDefs();
+    for (var i = 0; i < defs.length; i++) if (defs[i].id === it) return defs[i];
+    return null;
+  }
+
+  function levelUpLayout(view, n) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8);
+    var T = Math.min(Math.max(96 * s, 38), h * 0.16);
+    var bh = T * 0.82, ls = n > 0 ? T * 0.44 : 0;
+    var g = T * 0.22;
+    var head = T * 1.3 + g + bh + (n > 0 ? g * 1.2 + ls * 1.3 + g * 0.6 : 0);
+    var rows = 0, cols = 0, cw = 0, ch = 0;
+    if (n > 0) {
+      var W = w - m * 2, Hrem = Math.max(40, h - m * 2 - head);
+      var maxCell = Math.max(170 * s, 84);
+      // 1~3 行里选格子最大的排法（一样大时行数少的优先）
+      for (var r = 1; r <= 3; r++) {
+        var c = Math.ceil(n / r);
+        var cellW = Math.min(W / c, maxCell, Hrem / r / 1.24);
+        if (cellW > cw + 0.5) { cw = cellW; rows = r; cols = c; }
+      }
+      ch = cw * 1.24;
+    }
+    var total = head + rows * ch;
+    UL.T = T; UL.bh = bh; UL.ls = ls; UL.n = n; UL.rows = rows; UL.cols = cols; UL.cw = cw; UL.ch = ch;
+    UL.g = g;
+    UL.top = Math.max(m, (h - total) / 2);
+    return UL;
+  }
+
+  function drawLevelUp(ctx, c, view, t, time, dur) {
+    var w = view.w, h = view.h, s = view.s;
+    var out = clamp((dur - time) / 0.5, 0, 1);
+    if (out <= 0) return;
+    var fadeIn = clamp(time / 0.3, 0, 1);
+    var fishArr = (c.fish && c.fish.length) ? c.fish : EMPTY;
+    var itemArr = (c.items && c.items.length) ? c.items : EMPTY;
+    var nF = Math.min(fishArr.length, MAX_UNLOCK);
+    var nI = Math.min(itemArr.length, MAX_UNLOCK - nF);
+    var n = nF + nI;
+    var L = levelUpLayout(view, n);
+    var cx = w / 2, T = L.T;
+    var i, a;
+
+    S(ctx);
+    // 1) 压暗背景
+    ctx.globalAlpha = out * fadeIn * 0.5;
+    ctx.fillStyle = '#1a1466';
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
+
+    // 2) 缓慢旋转的金色光芒 + 光晕（以标题和徽章为中心）
+    var rcY = L.top + T * 1.3;
+    var reach = Math.sqrt(view.fw * view.fw + view.fh * view.fh);
+    S(ctx);
+    ctx.translate(cx, rcY);
+    ctx.rotate(time * 0.22);
+    ctx.globalAlpha = out * fadeIn * 0.2;
+    for (i = 0; i < 16; i++) {
+      ctx.fillStyle = (i % 2 === 0) ? '#ffe066' : '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      a = TAU / 16 * 0.5;
+      ctx.lineTo(reach, 0);
+      ctx.lineTo(Math.cos(a) * reach, Math.sin(a) * reach);
+      ctx.closePath();
+      ctx.fill();
+      ctx.rotate(TAU / 16);
+    }
+    R(ctx);
+    var glowR = T * 3.4 * easeOutBack(time / 0.6);
+    if (glowR > 1) {
+      ctx.globalAlpha = out;
+      var gg = ctx.createRadialGradient(cx, rcY, 0, cx, rcY, glowR);
+      if (gg && gg.addColorStop) {
+        gg.addColorStop(0, 'rgba(255,250,210,0.85)');
+        gg.addColorStop(0.5, 'rgba(255,225,120,0.4)');
+        gg.addColorStop(1, 'rgba(255,225,120,0)');
+        ctx.fillStyle = gg;
+      } else {
+        ctx.fillStyle = 'rgba(255,240,160,0.35)';
+      }
+      ctx.beginPath(); ctx.arc(cx, rcY, glowR, 0, TAU); ctx.fill();
+    }
+
+    // 3) 彩带 + 星星雨 + 上升的泡泡（铺满整个画布）
+    ctx.globalAlpha = out * fadeIn;
+    for (i = 0; i < 8; i++) {
+      var ub = frac(rnd(i + 470) + time * (0.15 + 0.1 * rnd(i + 480)));
+      artBubble(ctx, view.fx + view.fw * rnd(i + 490) + Math.sin(time * 1.5 + i) * 14 * s, view.fy + view.fh * (1.1 - ub * 1.2), (14 + 24 * rnd(i + 500)) * s, t + i);
+    }
+    for (i = 0; i < 60; i++) {
+      var ha = rnd(i + 600), hb = rnd(i + 700);
+      var px = view.fx + ha * view.fw + Math.sin(time * 2 + i) * 26 * s;
+      var py = view.fy + (frac(hb * 1.7 + time * (0.26 + 0.3 * hb)) * 1.2 - 0.1) * view.fh;
+      if (i % 3 === 0) {
+        artStar(ctx, px, py, (13 + 15 * hb) * s, time * 2 + i, out * fadeIn);
+      } else {
+        S(ctx);
+        ctx.translate(px, py);
+        ctx.rotate(time * (2 + hb * 3) + i);
+        ctx.scale(1, 0.4 + 0.6 * Math.abs(Math.sin(time * 4 + i)));
+        ctx.fillStyle = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+        var cs = (9 + 10 * ha) * s;
+        rr(ctx, -cs, -cs * 0.5, cs * 2, cs, cs * 0.3);
+        ctx.fill();
+        R(ctx);
+      }
+    }
+
+    // 4) 大字：逐字弹跳
+    ctx.globalAlpha = out;
+    var bigT = tr('levelUp');
+    var G = glyphs(ctx, GL_LVL, bigT, T, w * 0.9, 0.03);
+    var fs = G.fs, nCh = bigT.length;
+    var x0 = cx - G.total / 2, titleY = L.top + T * 0.65;
+    var stepD = Math.min(0.07, 0.42 / Math.max(1, nCh)), ci = 0;
+    ctx.font = 'bold ' + fs + 'px ' + FF;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (i = 0; i < nCh; i++) {
+      var chh = bigT.charAt(i);
+      if (chh === ' ') continue;
+      ci++;
+      var ce = easeOutBack((time - 0.1 - i * stepD) / 0.4);
+      if (ce <= 0.02) continue;
+      S(ctx);
+      ctx.translate(x0 + G.xs[i], titleY - Math.abs(Math.sin(time * 4 - i * 0.55)) * fs * 0.1);
+      ctx.scale(ce, ce);
+      ctx.rotate(Math.sin(time * 4 - i * 0.55) * 0.06);
+      ctx.lineWidth = fs * 0.3;
+      ctx.strokeStyle = '#b3421f';
+      ctx.strokeText(chh, 0, 0);
+      ctx.lineWidth = fs * 0.13;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText(chh, 0, 0);
+      ctx.fillStyle = RAINBOW[ci % RAINBOW.length];
+      ctx.fillText(chh, 0, 0);
+      R(ctx);
+    }
+
+    // 5) 第 N 关徽章
+    var yy = L.top + T * 1.3 + L.g;
+    var lvT = levelText(Math.max(1, Math.floor(num(c.level, 1))));
+    var be = easeOutBack((time - 0.35) / 0.4);
+    if (be > 0.02) {
+      var bw = Math.min(w * 0.86, badgeW(lvT, L.bh));
+      drawLevelBadge(ctx, cx - bw / 2, yy, bw, L.bh, lvT, be * (1 + 0.03 * Math.sin(time * 4)));
+    }
+    yy += L.bh;
+
+    // 6) 新解锁：一排（或几排）生物和道具，统一格子大小
+    if (n > 0) {
+      yy += L.g * 1.2;
+      var ue = clamp((time - 0.5) / 0.25, 0, 1);
+      if (ue > 0) {
+        ctx.globalAlpha = out * ue;
+        var ulT = tr('unlocked');
+        txt(ctx, ulT, cx, yy + L.ls * 0.65, fitSize(ctx, ulT, L.ls, w * 0.86), '#fff3b0', '#7a4a00', 0.24);
+        ctx.globalAlpha = out;
+      }
+      yy += L.ls * 1.3 + L.g * 0.6;
+      var cw = L.cw, chH = L.ch;
+      var nameS = Math.max(11, cw * 0.17);
+      for (i = 0; i < n; i++) {
+        var row = Math.floor(i / L.cols), col = i % L.cols;
+        var inRow = (row === L.rows - 1) ? n - row * L.cols : L.cols;      // 最后一行不满时也居中
+        var ccx = cx + (col - (inRow - 1) / 2) * cw;
+        var top = yy + row * chH;
+        var pe = easeOutBack((time - 0.6 - i * 0.12) / 0.4);
+        if (pe <= 0.02) continue;
+        var isFish = i < nF;
+        var obj = isFish ? fishByRef(fishArr[i]) : itemByRef(itemArr[i - nF]);
+        if (!obj) continue;
+        var icY = top + chH * 0.36, icR = cw * 0.25 * pe;
+        // 圆形底板，让图案从光芒里跳出来
+        ctx.fillStyle = isFish ? 'rgba(255,255,255,0.9)' : '#fff3c4';
+        ctx.beginPath(); ctx.arc(ccx, icY, cw * 0.41 * pe, 0, TAU); ctx.fill();
+        ctx.lineWidth = Math.max(2, cw * 0.035);
+        ctx.strokeStyle = isFish ? (obj.big ? '#f5a700' : '#7fd0ff') : '#ffc21f';
+        ctx.stroke();
+        if (isFish) {
+          artFish(ctx, obj, ccx, icY + Math.sin(time * 3 + i) * cw * 0.012, (obj.big ? icR * 0.88 : icR), 1, t + i * 0.6, OPT_HAPPY);
+          if (obj.big) drawCrown(ctx, ccx - cw * 0.3, icY - cw * 0.3, Math.max(cw * 0.09, 8), true);
+        } else {
+          artItem(ctx, obj, ccx, icY, icR * 1.25, t);
+        }
+        if (pe > 0.6) {
+          var nf = NF_LV[i] || (NF_LV[i] = newNF());
+          fitName(ctx, nf, isFish ? nameOf(obj) : itemNameOf(obj), nameS, cw - nameS * 0.7, Math.max(10, nameS * 0.8));
+          if (nf.l2) {
+            txt(ctx, nf.l1, ccx, top + chH * 0.8, nf.fs, '#ffffff', '#0b4f8a', 0.3);
+            txt(ctx, nf.l2, ccx, top + chH * 0.8 + nf.fs * 1.08, nf.fs, '#ffffff', '#0b4f8a', 0.3);
+          } else {
+            txt(ctx, nf.l1, ccx, top + chH * 0.84, nf.fs, '#ffffff', '#0b4f8a', 0.3);
+          }
+        }
+      }
+    }
+    R(ctx);
+  }
+
   // ───────────── 庆祝层 ─────────────
   function drawCelebration(ctx, state, view, t) {
     var c = state.celebration;
@@ -2280,6 +2664,7 @@
     var time = Math.max(0, num(c.time, 0));
     var dur = Math.max(0.1, num(c.duration, 2));
     if (c.kind === 'bigCatch') { drawBigCatch(ctx, c, view, t, time, dur); return; }
+    if (c.kind === 'levelUp') { drawLevelUp(ctx, c, view, t, time, dur); return; }
     if (c.kind !== 'newFriend' && c.kind !== 'milestone') return;   // 未知 kind：什么都不画
     var enter = easeOutBack(time / 0.45);
     var alpha = clamp((dur - time) / 0.4, 0, 1) * clamp(time / 0.12, 0, 1);
@@ -2529,6 +2914,7 @@
     }
     var so = !!state.settingsOpen;
     if (so && !lastSettings) settingsT = t;
+    if (so !== lastSettings) resetArmT = -100;       // 面板每次开关都回到未确认态
     lastSettings = so;
     if (state.scene !== lastScene) {
       if (state.scene === 'album') { scrollY = 0; cardIdx = -1; }
