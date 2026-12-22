@@ -4838,6 +4838,40 @@
     ctx.restore();
   }
 
+  // 小漩涡：慢慢旋转的蓝绿色螺旋 + 两颗被卷着转的小泡泡
+  function iconWhirl(g, t) {
+    var i;
+    var rot = t * 0.9;
+    g.fillStyle = 'rgba(63,193,201,0.22)';
+    circ(g, 0, 0, 0.8);
+    g.fill();
+    g.save();
+    g.rotate(rot);
+    g.beginPath();
+    for (i = 0; i <= 44; i++) {
+      var u = i / 44;
+      var a = u * TAU * 2.1;
+      var rr = 0.07 + 0.68 * u;
+      if (i === 0) g.moveTo(cos(a) * rr, sin(a) * rr);
+      else g.lineTo(cos(a) * rr, sin(a) * rr);
+    }
+    g.lineJoin = 'round';
+    tube(g, 0.15, '#3fc1c9', '#1a7f86');
+    g.beginPath();
+    for (i = 26; i <= 40; i++) {
+      var u2 = i / 44;
+      var a2 = u2 * TAU * 2.1;
+      var r2 = 0.07 + 0.68 * u2 - 0.025;
+      if (i === 26) g.moveTo(cos(a2) * r2, sin(a2) * r2);
+      else g.lineTo(cos(a2) * r2, sin(a2) * r2);
+    }
+    g.lineCap = 'round';
+    strokeOnly(g, 'rgba(255,255,255,0.75)', 0.05);
+    g.restore();
+    iconSmallBubble(g, cos(-rot * 0.7 + 2.4) * 0.6, sin(-rot * 0.7 + 2.4) * 0.6 - 0.02, 0.13);
+    iconSmallBubble(g, cos(-rot * 0.7 - 0.5) * 0.36, sin(-rot * 0.7 - 0.5) * 0.36, 0.09);
+  }
+
   var ITEM_ICONS = {
     giant: iconGiant,
     freeze: iconFreeze,
@@ -4849,11 +4883,12 @@
     net: iconNet,
     pearl: iconPearl,
     soap: iconSoap,
-    triple: iconTriple
+    triple: iconTriple,
+    whirl: iconWhirl
   };
 
   // 各图标实测的最大外伸（含描边和待机动画）不同，这里统一收进外接半径 r 以内
-  var ITEM_ICON_FIT = { giant: 0.85, freeze: 0.95, double: 0.89, rain: 0.95, bait: 0.85, shield: 0.9, net: 0.9, pearl: 0.94, soap: 0.92 };
+  var ITEM_ICON_FIT = { giant: 0.85, freeze: 0.95, double: 0.89, rain: 0.95, bait: 0.85, shield: 0.9, net: 0.9, pearl: 0.94, soap: 0.92, whirl: 1.08 };
 
   function drawItemIcon(ctx, itemId, x, y, r, t, opts) {
     if (!ctx) return;
@@ -5437,6 +5472,130 @@
     ctx.restore();
   }
 
+  /* ───────────── v13：水里的漩涡 / 飘着的鱼饵（都画在生物下层） ───────────── */
+
+  // 漩涡里被卷着转的小泡泡（固定种子：轨道半径、起始角、大小）
+  var WHIRL_BUBBLES = (function () {
+    var rnd = makeRand(13031), a = [], i;
+    for (i = 0; i < 7; i++) a.push({ d: 0.26 + 0.1 * i + rnd() * 0.04, a: rnd() * TAU + i * 2.2, s: 0.6 + rnd() * 0.6 });
+    return a;
+  })();
+
+  // 一条从里到外、两头尖中间宽的螺旋水纹
+  function whirlArm(ctx, r, a0, d0, d1, sweep, w) {
+    var N = 18, i, u, a, d, hw;
+    ctx.beginPath();
+    for (i = 0; i <= N; i++) {
+      u = i / N; a = a0 + sweep * u; d = (d0 + (d1 - d0) * u) * r; hw = w * r * sin(PI * u);
+      if (i === 0) ctx.moveTo(cos(a) * (d + hw), sin(a) * (d + hw));
+      else ctx.lineTo(cos(a) * (d + hw), sin(a) * (d + hw));
+    }
+    for (i = N; i >= 0; i--) {
+      u = i / N; a = a0 + sweep * u; d = (d0 + (d1 - d0) * u) * r; hw = w * r * sin(PI * u);
+      ctx.lineTo(cos(a) * (d - hw), sin(a) * (d - hw));
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawWhirl(ctx, x, y, r, t, alpha) {
+    if (!ctx) return;
+    r = num(r, 0);
+    if (!(r > 1)) return;
+    if (r > 4000) r = 4000;
+    alpha = clamp(num(alpha, 1), 0, 1);
+    if (alpha <= 0) return;
+    t = num(t, 0);
+    ctx.save();
+    try {
+      var base = ctx.globalAlpha * alpha;
+      var i;
+      ctx.translate(num(x, 0), num(y, 0));
+      // 淡淡的一圈水色，边缘渐隐
+      ctx.globalAlpha = base;
+      var gr = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+      gr.addColorStop(0, 'rgba(210,250,252,0.30)');
+      gr.addColorStop(0.55, 'rgba(120,225,232,0.16)');
+      gr.addColorStop(1, 'rgba(63,193,201,0)');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, TAU);
+      ctx.fill();
+      // 外圈慢、里圈快的两层螺旋水纹
+      var rot = t * 0.7;
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
+      for (i = 0; i < 3; i++) whirlArm(ctx, r, rot + i * TAU / 3, 0.34, 0.95, PI * 1.05, 0.034);
+      ctx.fillStyle = 'rgba(190,246,248,0.42)';
+      for (i = 0; i < 3; i++) whirlArm(ctx, r, rot * 1.6 + 1 + i * TAU / 3, 0.1, 0.5, PI * 1.1, 0.03);
+      // 被卷着转的小泡泡
+      var lw = clamp(r * 0.014, 1, 2.5);
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+      ctx.fillStyle = 'rgba(214,244,255,0.22)';
+      for (i = 0; i < WHIRL_BUBBLES.length; i++) {
+        var b = WHIRL_BUBBLES[i];
+        var ba = b.a + t * (1.25 - b.d * 0.75);
+        var bd = (b.d + sin(t * 0.6 + i) * 0.025) * r;
+        var br = clamp(r * 0.038 * b.s, 1.5, 14);
+        ctx.beginPath();
+        ctx.arc(cos(ba) * bd, sin(ba) * bd, br, 0, TAU);
+        ctx.fill();
+        ctx.stroke();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  // 鱼饵颗粒（固定种子）：位置（单位圆内）、大小、颜色、摆动相位、下沉相位
+  var BAIT_BITS = (function () {
+    var rnd = makeRand(20613), a = [], i;
+    var cols = [['#ff9f43', '#c96a12'], ['#ff7fa8', '#c2416f'], ['#ffd93d', '#c59a0c'], ['#7fdc6f', '#3b9a3a'], ['#ffb86b', '#c9772a']];
+    for (i = 0; i < 16; i++) {
+      var ang = rnd() * TAU, d = Math.sqrt(rnd()) * 0.74;
+      a.push({ x: cos(ang) * d, y: sin(ang) * d * 0.8, s: 0.7 + rnd() * 0.6, c: cols[i % cols.length], p: rnd() * TAU, q: rnd(), k: 0.7 + rnd() * 0.6 });
+    }
+    return a;
+  })();
+
+  function drawBait(ctx, x, y, r, t, alpha) {
+    if (!ctx) return;
+    r = num(r, 0);
+    if (!(r > 1)) return;
+    if (r > 4000) r = 4000;
+    alpha = clamp(num(alpha, 1), 0, 1);
+    if (alpha <= 0) return;
+    t = num(t, 0);
+    ctx.save();
+    try {
+      var base = ctx.globalAlpha * alpha;
+      ctx.translate(num(x, 0), num(y, 0));
+      var pr = clamp(r * 0.075, 2.2, 9);
+      ctx.lineWidth = clamp(pr * 0.3, 0.8, 2);
+      for (var i = 0; i < BAIT_BITS.length; i++) {
+        var b = BAIT_BITS[i];
+        // 慢慢往下沉一小段再从上面淡入，全程缓慢，两头渐隐，不会闪
+        var u = (t * 0.045 * b.k + b.q) % 1;
+        if (u < 0) u += 1;
+        var fade = clamp(sin(PI * u) * 2.2, 0, 1);
+        var px = b.x * r + sin(t * 0.9 * b.k + b.p) * r * 0.05;
+        var py = b.y * r + (u - 0.5) * r * 0.34 + sin(t * 1.3 + b.p) * r * 0.012;
+        var s = pr * b.s;
+        ctx.globalAlpha = base * fade * 0.9;
+        ctx.beginPath();
+        ctx.arc(px, py, s, 0, TAU);
+        ctx.fillStyle = b.c[0];
+        ctx.fill();
+        ctx.strokeStyle = b.c[1];
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px - s * 0.3, py - s * 0.32, s * 0.28, 0, TAU);
+        ctx.fillStyle = 'rgba(255,255,255,0.7)';
+        ctx.fill();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   /* ───────────── 导出 ───────────── */
 
   Game.Art = {
@@ -5456,6 +5615,8 @@
     drawDark: drawDark,
     drawZap: drawZap,
     drawHeart: drawHeart,
-    drawEventIcon: drawEventIcon
+    drawEventIcon: drawEventIcon,
+    drawWhirl: drawWhirl,
+    drawBait: drawBait
   };
 })();

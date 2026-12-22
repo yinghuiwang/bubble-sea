@@ -47,7 +47,7 @@ Each level has a star goal, shown as the progress bar under the star counter. Re
 |---|---|---|---|---|
 | 1 | 20 | Orange Fish, Blue Fish, Pink Fish, Clownfish, Shrimp, Starfish | | |
 | 2 | 30 | Crab, Sea Snail, Pufferfish, Jellyfish | Super Bubble | Bubble Soap |
-| 3 | 45 | Seahorse, Angelfish, Hermit Crab, Sea Turtle, Giant Turtle | Snowflake | Upgrade Pearl |
+| 3 | 45 | Seahorse, Angelfish, Hermit Crab, Sea Turtle, Giant Turtle | Snowflake, Whirlpool | Upgrade Pearl |
 | 4 | 60 | Octopus, Eel, Lobster, Shark | Bubble Shield | Bubble Soap |
 | 5 | 80 | Lantern Fish, Penguin, Baby Whale, Rainbow Fish | Magnet | Upgrade Pearl |
 | 6 | 100 | Seal, Swordfish, Electric Eel, Manta Ray | Double Stars, Triple Shot | Bubble Soap |
@@ -58,6 +58,10 @@ Each level has a star goal, shown as the progress bar under the star counter. Re
 
 One of each newly unlocked item is handed out when the level starts. In the album, creatures that are not unlocked yet show a lock and the level that unlocks them. "Start over" in the settings (tap twice to confirm) erases stars, album, items and levels.
 
+### Several in one bubble
+
+If they fit, a bubble wraps every small creature it touches: a plain bubble holds about two or three small fish, and a higher bubble level or Super Bubble holds more, up to five. Each one earns its usual stars, plus one extra star for every additional creature. If any of them is a struggler, the whole bubble needs the extra taps, and if time runs out they all escape. Big creatures are not included and still need several bubbles merged together. Whirlpool and Fish Treats bring small fish together, which pairs well with this.
+
 ### Popping bubbles
 
 From level 3 on, spiky, clawed, horned or especially clever creatures do not give up at once:
@@ -65,7 +69,7 @@ From level 3 on, spiky, clawed, horned or especially clever creatures do not giv
 - **Small ones** (Pufferfish, Crab, Lobster, Swordfish, Rainbow Fish, Goldie, Sunfish, Leafy Seadragon, Crystal Jelly) wriggle inside the bubble. Cracks appear, a ring counts down, and a little hand asks for more taps. Tap the bubble one to three more times in time and the catch is safe; otherwise the bubble pops and the creature darts away. No stars are lost, and it can be caught again.
 - **Big ones** (Shark, Narwhal, Giant Squid, Orca, Hammerhead Shark) burst one merged bubble if no new bubble arrives for a while, with a wobble and cracks as a one-second warning.
 
-The time allowed shrinks with the level and the difficulty setting, but never below 1.6 seconds. A higher bubble level gives more time, Super Bubble takes one tap off, and Bubble Shield stops all popping while it lasts. On Easy, and on levels 1 and 2, nothing pops at all.
+The time allowed shrinks with the level and the difficulty setting, but never below 1.2 seconds. A higher bubble level gives more time, Super Bubble takes one tap off, and Bubble Shield stops all popping while it lasts. On Easy, and on levels 1 and 2, nothing pops at all.
 
 ### The shell and its bubbles
 
@@ -106,8 +110,9 @@ Catching a big one (60%), a rare creature (80%), the legendary Crystal Jelly (al
 | Rainbow Net | Shell | Sweeps the screen and catches every small creature at once; big ones get three bubbles each |
 | Upgrade Pearl | Shell | Raises the shell level by one, permanently |
 | Snowflake | Sea | For 10 seconds every creature swims at a quarter of its speed |
+| Whirlpool | Sea | For 8 seconds small creatures are swirled together into one spot, so a single bubble can wrap several |
 | Double Stars | Sea | For 20 seconds every catch gives twice the stars |
-| Fish Treats | Sea | Eight more creatures swim in at once, at least one of them rare |
+| Fish Treats | Sea | Eight more creatures swim in at once, at least one of them rare; the treats float mid-water and small creatures gather round them for 7 seconds |
 
 ### Reactions
 
@@ -173,7 +178,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 3.4 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 3.5 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -200,7 +205,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 3.1 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 3.2 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -245,6 +250,7 @@ Gameplay parameters live in `js/config.js`:
 |---|---|
 | Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
+| How much fits in one bubble | `MULTI_CATCH` |
 | Event pacing, kinds and weights | `PACING` |
 | Which creatures school and which hunt | `school` and `predator` in `FISH_TYPES` |
 | Levels: star goals, speed, popping, what unlocks and what is given | `LEVELS`, `LEVEL_ENDLESS` |
@@ -274,7 +280,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 110 clips per language (37 catch announcements, 37 self-introductions, 36 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 112 clips per language (37 catch announcements, 37 self-introductions, 38 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs

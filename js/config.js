@@ -357,7 +357,7 @@
  * 【道具的作用对象】ITEMS 每项新增 target：'shell' 作用于贝壳 | 'bubble' 作用于泡泡 | 'sea' 作用于整片海
  *   shell ：magnet 小磁铁、rain 泡泡雨、net 彩虹网、triple 三连发、pearl 升级珍珠
  *   bubble：giant 超级泡泡、shield 泡泡护盾、soap 泡泡水
- *   sea   ：freeze 冰雪花、double 双倍星星、bait 小鱼饵
+ *   sea   ：freeze 冰雪花、double 双倍星星、bait 小鱼饵、whirl 小漩涡（v13）
  *   使用道具时（Entities.useItem）：道具图标从道具栏位置飞到作用对象上（shell → 贝壳；bubble → 贝壳嘴上方冒出的一个大泡泡；
  *   sea → 屏幕中央散开），约 0.5 秒，到达后才播放原有的使用特效。起点由 main 传入：useItem(world, item, view, from)，
  *   from = { x, y } 可省略（省略时从贝壳上方出现）。UI 提供 Game.UI.itemSlotCenter(itemId, view) → { x, y } | null 供 main 取起点。
@@ -432,6 +432,36 @@
  *   'stunned'                 被电麻时点击的"麻麻"提示音（很短，最小间隔 0.3 秒）
  * UI：state.debuffs.stun 存在时，在发射器上方画一个小的倒计时环（可选）；其余无需改动。
  * 语音新增 key：'ui.react.ink'、'ui.react.shock'、'ui.react.sting'、'ui.react.dark'，以及电鳗的捕获播报和自我介绍
+ *
+ * ───────────── 聚集与一泡多鱼（v13） ─────────────
+ * 【一泡多鱼】一个泡泡只要装得下，就把有效范围内的多只小型生物一起包住（CONFIG.MULTI_CATCH）：
+ *   泡泡膨胀到位时，候选 = 所有与泡泡相交的、可捕获的小型生物（判定同单只：圆心距 ≤ 泡泡半径 + r × 命中倍率），
+ *   孩子点中的那只（b.aim / b.target）排第一，其余按离泡泡中心的距离从近到远；依次装入，直到
+ *   Σ(r²) > MULTI_CATCH.fill × 泡泡半径² 或数量达到 MULTI_CATCH.max 为止（第一只总能装入）。
+ *   所以泡泡越大（泡泡等级、超级泡泡、轻松难度）一次能装的越多；大型生物（big）不参与，规则不变。
+ *   装入的生物挤在同一个大泡泡里一起上浮（泡泡半径按装入的总面积适当放大，成员在里面错开排布、各自保留表情和反应）。
+ *   每只照常走 onCatch（星星、图鉴、掉落、catch 反应都照常）；装入 2 只及以上时再调用一次
+ *   Game.actions.onMulti(count, x, y)：额外奖励 MULTI_CATCH.bonus × (count - 1) 颗星（不乘倍率）、
+ *   Audio.play('multi', { count })、Audio.say('ui.multi', { priority: 0, delay: 0.5 })（至少间隔 20 秒），
+ *   Entities 在泡泡旁飘一个"×count"的数字。播报捕获语音只播第一只的（避免叠在一起）。
+ *   挣扎：同一个泡泡里只要有会挣扎的成员，整个泡泡进入挣扎，所需点击数取成员中最大的 taps、限时取最短的；
+ *   点够 → 全部捕获；超时 → 泡泡破掉，全部逃走（每只各调一次 onEscape，escape 反应只触发最凶的那一只的）。
+ *   wrap 反应（如电鳗的电击）每只各自照常触发。彩虹网、泡泡雨、磁铁打出的泡泡同样适用一泡多鱼。
+ *   鱼群成员被一起包住时 onSchool 的 caught 逐只累加。被捕食者追的小鱼被一起包住同样算获救。
+ * 【聚集】world.gather = { x, y, r, time, duration, kind:'bait'|'whirl' } | null（Entities 维护）：
+ *   存在聚集点时，屏幕上自由的小型生物（不含 big、legend、正在被追 / 逃跑 / 挣扎的）转向游到聚集点附近（半径 r × view.s 内）
+ *   并在那里慢慢打转、挤成一团，方便一个泡泡包住好几只；结束后各自按原来的方式游走。捕食者不受吸引。
+ *   道具 whirl 小漩涡（新，持续型，target:'sea'）：在游动带中央偏上生成一个漩涡，duration 秒内把小型生物卷到一起
+ *     （item.radius 为聚集半径）。计时走 state.effects（与其他持续道具一样，UI 已有倒计时显示）。
+ *   道具 bait 小鱼饵（改）：除了原来的"游进 count 只"，鱼饵撒在游动带中央，新来的和原有的小型生物都会围过来吃，
+ *     持续 item.gather 秒（item.radius 为聚集半径）。bait 仍是立即型道具，聚集计时由 Entities 自己管。
+ *   同时只有一个聚集点，新的替换旧的。暂停（设置 / 图鉴 / 休息提醒）时聚集计时不走。
+ * 【挣脱更快】POP_MIN_TIME、各生物 pop.time / pop.idle 都已调短；超时后泡泡应立刻破、生物马上冲走，不要有拖沓的过渡。
+ * Art 新增：drawItemIcon 支持 'whirl'（蓝绿色小漩涡）；drawWhirl(ctx, x, y, r, t, alpha)：水里的漩涡（旋转的螺旋水纹加小泡泡，
+ *   半透明、不遮挡生物，alpha 用于淡入淡出）；drawBait(ctx, x, y, r, t, alpha)：一小撮飘着的彩色鱼饵颗粒。
+ * Audio.play 新增：'multi', { count }（一连串上行的"啵啵啵"，count 越大音越多越高，上限 5）；'itemUse', { id:'whirl' }（旋转的"呼——"水声）；
+ *   'gather'（可选：生物聚到一起时轻轻的"咕噜咕噜"，由 Entities 在聚集开始时播一次）。
+ * 语音新增 key：'item.whirl'、'ui.multi'
  *
  * ───────────── 游戏节奏、鱼群与大鱼吃小鱼（v12） ─────────────
  *
@@ -562,7 +592,10 @@
       'ui.event.rare':   'Wow, look! A very rare friend is swimming by!',
       'ui.school.clear': 'Amazing! You caught the whole school!',
       'ui.eaten':        'Oh no, it swallowed a little fish! Catch the big fish to get it back!',
-      'ui.rescue':       'Hooray! The little fish are safe! Thank you!'
+      'ui.rescue':       'Hooray! The little fish are safe! Thank you!',
+      // v13：聚集与一泡多鱼
+      'item.whirl':      'Whirlpool! Everyone is swirling together!',
+      'ui.multi':        'Wow! So many in one bubble!'
     },
 
     // 界面语音（v4）：key 即 Game.VOICE_DATA / Audio.say 用的 key
@@ -607,7 +640,10 @@
       'ui.event.rare':   '哇，快看！稀有的朋友游过来啦！',
       'ui.school.clear': '太厉害啦！一整群都抓到啦！',
       'ui.eaten':        '哎呀，小鱼被吞掉啦！快抓住大鱼，把小鱼救出来！',
-      'ui.rescue':       '太好啦！小鱼得救啦！谢谢你！'
+      'ui.rescue':       '太好啦！小鱼得救啦！谢谢你！',
+      // v13：聚集与一泡多鱼
+      'item.whirl':      '小漩涡！大家转到一起啦！',
+      'ui.multi':        '哇！一个泡泡抓到好多！'
     },
 
     // 大型鱼（big:true）相关
@@ -632,11 +668,11 @@
     // ── 关卡（v9）：字段含义见顶部契约。fish / items 是"这一关新解锁"的 ──
     INK_WIPE: 0.35,              // 墨还在时每发射一个泡泡，墨的剩余时间减少多少秒（v11）
     SCARE_SPEED: 1.8,            // 受惊的小型生物的速度倍率（v11）
-    POP_MIN_TIME: 1.6,           // 挣扎限时的下限（秒），再凶也给孩子这么多时间
+    POP_MIN_TIME: 1.2,           // 挣扎限时的下限（秒），再凶也给孩子这么多时间
     LEVELS: [
       { goal: 20,  speed: 0.85, pop: 0,    rare: 1,   fish: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'starfish'], items: [], gifts: [] },
       { goal: 30,  speed: 0.9,  pop: 0,    rare: 1,   fish: ['crab', 'snail', 'puffer', 'jelly'],                     items: ['giant'], gifts: ['soap'] },
-      { goal: 45,  speed: 0.95, pop: 0.6,  rare: 1,   fish: ['seahorse', 'angel', 'hermit', 'turtle', 'bigturtle'],   items: ['freeze'], gifts: ['pearl'] },
+      { goal: 45,  speed: 0.95, pop: 0.6,  rare: 1,   fish: ['seahorse', 'angel', 'hermit', 'turtle', 'bigturtle'],   items: ['freeze', 'whirl'], gifts: ['pearl'] },
       { goal: 60,  speed: 1,    pop: 0.8,  rare: 1.2, fish: ['octopus', 'eel', 'lobster', 'shark'],                   items: ['shield'], gifts: ['soap'] },
       { goal: 80,  speed: 1.05, pop: 1,    rare: 1.5, fish: ['lantern', 'penguin', 'whale', 'rainbow'],               items: ['magnet'], gifts: ['pearl'] },
       { goal: 100, speed: 1.1,  pop: 1.1,  rare: 1.8, fish: ['seal', 'sword', 'eleceel', 'manta'],                               items: ['double', 'triple'], gifts: ['soap'] },
@@ -648,6 +684,8 @@
     // 无尽关：最后一关之后每关在上一关基础上递增，直到封顶
     LEVEL_ENDLESS: { goal: 30, speed: 0.03, speedMax: 1.6, pop: 0.05, popMax: 2.2 },
 
+    // ── 一泡多鱼（v13）：fill 泡泡面积里最多用掉多少来装生物；max 一个泡泡最多几只；bonus 每多装一只额外奖励几颗星 ──
+    MULTI_CATCH: { fill: 1.3, max: 5, bonus: 1 },
     // ── 节奏、鱼群、大鱼吃小鱼（v12）：字段含义见顶部契约 ──
     PACING: {
       firstEvent: 8,                       // 进入游戏后多少秒出现第一个事件
@@ -699,7 +737,8 @@
       { id: 'magnet', name: '小磁铁',   nameEn: 'Magnet', tier: 2, target: 'shell',       color: '#ff6b6b', weight: 4, duration: 12 },
       { id: 'double', name: '双倍星星', nameEn: 'Double Stars', tier: 2, target: 'sea', color: '#ffd23f', weight: 4, duration: 20, starMul: 2 },
       { id: 'rain',   name: '泡泡雨',   nameEn: 'Bubble Rain', tier: 3, target: 'shell',  color: '#7fb6ff', weight: 3, count: 12 },
-      { id: 'bait',   name: '小鱼饵',   nameEn: 'Fish Treats', tier: 3, target: 'sea',  color: '#ff9f43', weight: 3, count: 8, rare: 1 },
+      { id: 'bait',   name: '小鱼饵',   nameEn: 'Fish Treats', tier: 3, target: 'sea',  color: '#ff9f43', weight: 3, count: 8, rare: 1, gather: 7, radius: 90 },
+      { id: 'whirl',  name: '小漩涡',   nameEn: 'Whirlpool', tier: 2, target: 'sea',    color: '#3fc1c9', weight: 4, duration: 8, radius: 80 },
       { id: 'shield', name: '泡泡护盾', nameEn: 'Bubble Shield', tier: 2, target: 'bubble', color: '#ffcf5c', weight: 4, duration: 15 },
       { id: 'net',    name: '彩虹网',   nameEn: 'Rainbow Net',   tier: 3, target: 'shell', color: '#c58bff', weight: 2, merge: 3 },
       { id: 'triple', name: '三连发',   nameEn: 'Triple Shot',   tier: 2, target: 'shell',  color: '#4fd1c5', weight: 3, duration: 12, shots: 3 },
@@ -734,15 +773,15 @@
       { id: 'orange',   name: '小橙鱼', intro: '我是小橙鱼，我最喜欢和朋友们一起游泳。', nameEn: "Orange Fish", introEn: "I'm an orange fish. I love swimming with my friends.", shape: 'fish',     color: '#ff9a3c', color2: '#fff3d6', size: 38, speed: 90,  stars: 1, weight: 10, motion: 'swim', move: 'cruise' , react: [{ on: 'catch', kind: 'cheer', anim: 'wiggle' }], school: { min: 8, max: 12, form: 'v' } },
       { id: 'blue',     name: '小蓝鱼', intro: '我是小蓝鱼，我游得可快啦。', nameEn: "Blue Fish", introEn: "I'm a blue fish. I can swim really fast!", shape: 'fish',     color: '#4db8ff', color2: '#ffe66d', size: 36, speed: 110, stars: 1, weight: 10, motion: 'swim', move: 'dart' , react: [{ on: 'catch', kind: 'cheer', anim: 'flip' }], school: { min: 8, max: 12, form: 'line' } },
       { id: 'pink',     name: '粉粉鱼', intro: '我是粉粉鱼，我喜欢在珊瑚旁边玩。', nameEn: "Pink Fish", introEn: "I'm a pink fish. I like to play by the coral.", shape: 'fish',     color: '#ff8fb8', color2: '#ffd9e8', size: 40, speed: 80,  stars: 1, weight: 8,  motion: 'swim', move: 'cruise', moveOpts: { bob: 0.3, period: 3.2 } , react: [{ on: 'catch', kind: 'cheer', anim: 'twirl' }], school: { min: 7, max: 10, form: 'ball' } },
-      { id: 'puffer',   name: '河豚', intro: '我是河豚，一生气就会鼓成一个圆球。', nameEn: "Pufferfish", introEn: "I'm a pufferfish. When I get mad, I puff up like a ball!",   shape: 'puffer',   color: '#ffd84d', color2: '#fff8d9', size: 46, speed: 60,  stars: 2, weight: 6,  motion: 'swim', move: 'hover' , pop: { taps: 1, time: 3 }, react: [{ on: 'wrap', kind: 'cheer', anim: 'puff' }, { on: 'escape', kind: 'burst', radius: 260 }] },
+      { id: 'puffer',   name: '河豚', intro: '我是河豚，一生气就会鼓成一个圆球。', nameEn: "Pufferfish", introEn: "I'm a pufferfish. When I get mad, I puff up like a ball!",   shape: 'puffer',   color: '#ffd84d', color2: '#fff8d9', size: 46, speed: 60,  stars: 2, weight: 6,  motion: 'swim', move: 'hover' , pop: { taps: 1, time: 2 }, react: [{ on: 'wrap', kind: 'cheer', anim: 'puff' }, { on: 'escape', kind: 'burst', radius: 260 }] },
       { id: 'jelly',    name: '水母', intro: '我是水母，我的身体软软的，像一把小雨伞。', nameEn: "Jellyfish", introEn: "I'm a jellyfish. My body is soft, like a little umbrella.",   shape: 'jelly',    color: '#c9a0ff', color2: '#f3e8ff', size: 44, speed: 40,  stars: 2, weight: 6,  motion: 'float', move: 'pulse', moveOpts: { vertical: true }, react: [{ on: 'catch', kind: 'sting', slow: 0.5, time: 4 }] },
-      { id: 'crab',     name: '小螃蟹', intro: '我是小螃蟹，我喜欢横着走路。', nameEn: "Crab", introEn: "I'm a crab. I like to walk sideways.", shape: 'crab',     color: '#ff6b5e', color2: '#ffc2b8', size: 42, speed: 55,  stars: 2, weight: 5,  motion: 'crawl', move: 'scuttle', pop: { taps: 1, time: 3 }, react: [{ on: 'escape', kind: 'burst', radius: 200 }, { on: 'catch', kind: 'cheer', anim: 'hop' }] },
+      { id: 'crab',     name: '小螃蟹', intro: '我是小螃蟹，我喜欢横着走路。', nameEn: "Crab", introEn: "I'm a crab. I like to walk sideways.", shape: 'crab',     color: '#ff6b5e', color2: '#ffc2b8', size: 42, speed: 55,  stars: 2, weight: 5,  motion: 'crawl', move: 'scuttle', pop: { taps: 1, time: 2 }, react: [{ on: 'escape', kind: 'burst', radius: 200 }, { on: 'catch', kind: 'cheer', anim: 'hop' }] },
       { id: 'seahorse', name: '海马', intro: '我是海马，我的尾巴可以卷住海草。', nameEn: "Seahorse", introEn: "I'm a seahorse. My tail can hold on to seaweed.",   shape: 'seahorse', color: '#ffb347', color2: '#ffe2a8', size: 44, speed: 45,  stars: 2, weight: 5,  motion: 'float', move: 'hover', moveOpts: { pause: 0.75 }, react: [{ on: 'catch', kind: 'cheer', anim: 'twirl' }] },
       { id: 'octopus',  name: '小章鱼', intro: '我是小章鱼，我有八条长长的手臂。', nameEn: "Octopus", introEn: "I'm an octopus. I have eight long arms.", shape: 'octopus',  color: '#ff7eb6', color2: '#ffd0e4', size: 50, speed: 55,  stars: 3, weight: 4,  motion: 'swim', move: 'pulse' , react: [{ on: 'catch', kind: 'ink', area: 0.22, time: 2.5 }], predator: { eats: ['shrimp', 'crab', 'hermit'], every: 10, range: 260, belly: 1 } },
       { id: 'turtle',   name: '海龟', intro: '我是海龟，我背着硬硬的壳慢慢游。', nameEn: "Sea Turtle", introEn: "I'm a sea turtle. I swim slowly with my hard shell.",   shape: 'turtle',   color: '#5fcf80', color2: '#c8f2a8', size: 56, speed: 45,  stars: 3, weight: 4,  motion: 'swim', move: 'glide' , react: [{ on: 'wrap', kind: 'cheer', anim: 'tuck' }] },
       { id: 'starfish', name: '海星', intro: '我是海星，我有五个角，像天上的星星。', nameEn: "Starfish", introEn: "I'm a starfish. I have five arms, like a star in the sky.",   shape: 'starfish', color: '#ffa94d', color2: '#ffe0b0', size: 40, speed: 25,  stars: 3, weight: 3,  motion: 'crawl', move: 'creep', react: [{ on: 'catch', kind: 'cheer', anim: 'spin' }] },
       { id: 'whale',    name: '小鲸鱼', intro: '我是小鲸鱼，我会从头顶喷出水花。', nameEn: "Baby Whale", introEn: "I'm a baby whale. I can spray water from the top of my head.", shape: 'whale',    color: '#6aa9ff', color2: '#e6f2ff', size: 78, speed: 50,  stars: 5, weight: 2,  motion: 'swim', move: 'glide', moveOpts: { period: 5.5 } , react: [{ on: 'catch', kind: 'cheer', anim: 'spout' }, { on: 'catch', kind: 'bonus', stars: 2 }] },
-      { id: 'rainbow',  name: '彩虹鱼', intro: '我是彩虹鱼，我的身上有七种颜色。', nameEn: "Rainbow Fish", introEn: "I'm a rainbow fish. I have seven colors on my body.", shape: 'rainbow',  color: '#ff6fa5', color2: '#ffffff', size: 48, speed: 140, stars: 8, weight: 1,  motion: 'swim', move: 'zigzag', rare: true, pop: { taps: 2, time: 3 }, react: [{ on: 'catch', kind: 'bonus', stars: 3 }, { on: 'catch', kind: 'cheer', anim: 'twirl' }] },
+      { id: 'rainbow',  name: '彩虹鱼', intro: '我是彩虹鱼，我的身上有七种颜色。', nameEn: "Rainbow Fish", introEn: "I'm a rainbow fish. I have seven colors on my body.", shape: 'rainbow',  color: '#ff6fa5', color2: '#ffffff', size: 48, speed: 140, stars: 8, weight: 1,  motion: 'swim', move: 'zigzag', rare: true, pop: { taps: 2, time: 2.2 }, react: [{ on: 'catch', kind: 'bonus', stars: 3 }, { on: 'catch', kind: 'cheer', anim: 'twirl' }] },
 
       // ── v3 新增的小伙伴 ──
       { id: 'clown',    name: '小丑鱼', intro: '我是小丑鱼，我住在海葵里面。', nameEn: "Clownfish", introEn: "I'm a clownfish. I live inside a sea anemone.", shape: 'clown',    color: '#ff7a2f', color2: '#ffffff', size: 38, speed: 95,  stars: 1, weight: 9, motion: 'swim', move: 'dart', moveOpts: { period: 1.1, maxBoost: 1.8 } , react: [{ on: 'catch', kind: 'cheer', anim: 'wiggle' }], school: { min: 7, max: 10, form: 'ball' } },
@@ -750,30 +789,30 @@
       { id: 'angel',    name: '神仙鱼', intro: '我是神仙鱼，我的鳍又长又漂亮。', nameEn: "Angelfish", introEn: "I'm an angelfish. My fins are long and pretty.", shape: 'angel',    color: '#ffd23f', color2: '#5b6ee1', size: 42, speed: 70,  stars: 2, weight: 7, motion: 'swim', move: 'hover', moveOpts: { pause: 0.35, bob: 0.5 } , react: [{ on: 'catch', kind: 'cheer', anim: 'twirl' }], school: { min: 6, max: 9, form: 'v' } },
       { id: 'snail',    name: '海螺', intro: '我是海螺，把我放在耳边，能听到大海的声音。', nameEn: "Sea Snail", introEn: "I'm a sea snail. Hold my shell to your ear, and you can hear the sea.",   shape: 'snail',    color: '#f4a6c0', color2: '#fff0c9', size: 38, speed: 20,  stars: 2, weight: 5, motion: 'crawl', move: 'creep', react: [{ on: 'wrap', kind: 'cheer', anim: 'tuck' }] },
       { id: 'hermit',   name: '寄居蟹', intro: '我是寄居蟹，我把贝壳当成我的家。', nameEn: "Hermit Crab", introEn: "I'm a hermit crab. A seashell is my home.", shape: 'hermit',   color: '#ff8c5a', color2: '#d9b38c', size: 42, speed: 40,  stars: 2, weight: 5, motion: 'crawl', move: 'scuttle', moveOpts: { pause: 0.6, turn: 0.15 }, react: [{ on: 'wrap', kind: 'cheer', anim: 'tuck' }] },
-      { id: 'lobster',  name: '小龙虾', intro: '我是小龙虾，我有两只大钳子。', nameEn: "Lobster", introEn: "I'm a lobster. I have two big claws.", shape: 'lobster',  color: '#e8503a', color2: '#ffb3a3', size: 46, speed: 45,  stars: 2, weight: 4, motion: 'crawl', move: 'scuttle', moveOpts: { period: 3.2, pause: 0.5 }, pop: { taps: 2, time: 3.5 }, react: [{ on: 'escape', kind: 'burst', radius: 240 }, { on: 'catch', kind: 'cheer', anim: 'hop' }] },
+      { id: 'lobster',  name: '小龙虾', intro: '我是小龙虾，我有两只大钳子。', nameEn: "Lobster", introEn: "I'm a lobster. I have two big claws.", shape: 'lobster',  color: '#e8503a', color2: '#ffb3a3', size: 46, speed: 45,  stars: 2, weight: 4, motion: 'crawl', move: 'scuttle', moveOpts: { period: 3.2, pause: 0.5 }, pop: { taps: 2, time: 2.4 }, react: [{ on: 'escape', kind: 'burst', radius: 240 }, { on: 'catch', kind: 'cheer', anim: 'hop' }] },
       { id: 'eel',      name: '小海鳗', intro: '我是小海鳗，我的身体长长的，喜欢躲在洞里。', nameEn: "Eel", introEn: "I'm an eel. My body is long, and I like to hide in holes.", shape: 'eel',      color: '#7ed6a5', color2: '#eaffd9', size: 46, speed: 75,  stars: 2, weight: 5, motion: 'swim', move: 'wave' , react: [{ on: 'catch', kind: 'cheer', anim: 'wiggle' }] },
       { id: 'lantern',  name: '灯笼鱼', intro: '我是灯笼鱼，我头上有一盏小灯，可以照亮黑黑的深海。', nameEn: "Lantern Fish", introEn: "I'm a lantern fish. The little light on my head lights up the dark, deep sea.", shape: 'lantern',  color: '#7a6ad8', color2: '#ffe66d', size: 44, speed: 55,  stars: 3, weight: 4, motion: 'swim', move: 'hover', moveOpts: { pause: 0.5 } , react: [{ on: 'catch', kind: 'dark', time: 3.5 }], school: { min: 6, max: 9, form: 'line' } },
       { id: 'penguin',  name: '小企鹅', intro: '我是小企鹅，我不会飞，可是我游泳很厉害。', nameEn: "Penguin", introEn: "I'm a penguin. I can't fly, but I'm a great swimmer.", shape: 'penguin',  color: '#3d4a66', color2: '#ffffff', size: 48, speed: 100, stars: 3, weight: 4, motion: 'swim', move: 'zigzag', moveOpts: { slope: 0.8, period: 1.2 } , react: [{ on: 'catch', kind: 'cheer', anim: 'flip' }], school: { min: 6, max: 8, form: 'v' } },
       { id: 'seal',     name: '小海豹', intro: '我是小海豹，我喜欢躺着晒太阳。', nameEn: "Seal", introEn: "I'm a seal. I love lying in the sun.", shape: 'seal',     color: '#b8c4d6', color2: '#f4f7fb', size: 54, speed: 65,  stars: 3, weight: 4, motion: 'swim', move: 'leap', moveOpts: { bob: 0.8, period: 3.4 } , react: [{ on: 'catch', kind: 'cheer', anim: 'spin' }], predator: { eats: ['shrimp', 'orange', 'blue', 'pink', 'clown'], every: 9, range: 300, belly: 2 } },
-      { id: 'sword',    name: '小剑鱼', intro: '我是小剑鱼，我游得像箭一样快。', nameEn: "Swordfish", introEn: "I'm a swordfish. I swim as fast as an arrow.", shape: 'sword',    color: '#5aa0e6', color2: '#eaf4ff', size: 50, speed: 150, stars: 3, weight: 3, motion: 'swim', move: 'sprint' , pop: { taps: 2, time: 3 }, react: [{ on: 'escape', kind: 'burst', radius: 420 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['shrimp', 'orange', 'blue'], every: 9, range: 320, belly: 1 } },
+      { id: 'sword',    name: '小剑鱼', intro: '我是小剑鱼，我游得像箭一样快。', nameEn: "Swordfish", introEn: "I'm a swordfish. I swim as fast as an arrow.", shape: 'sword',    color: '#5aa0e6', color2: '#eaf4ff', size: 50, speed: 150, stars: 3, weight: 3, motion: 'swim', move: 'sprint' , pop: { taps: 2, time: 2.2 }, react: [{ on: 'escape', kind: 'burst', radius: 420 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['shrimp', 'orange', 'blue'], every: 9, range: 320, belly: 1 } },
       { id: 'dolphin',  name: '小海豚', intro: '我是小海豚，我很聪明，喜欢跳出水面。', nameEn: "Dolphin", introEn: "I'm a dolphin. I'm very smart, and I love jumping out of the water.", shape: 'dolphin',  color: '#6fc3e8', color2: '#f0faff', size: 64, speed: 120, stars: 5, weight: 3, motion: 'swim', move: 'leap' , react: [{ on: 'catch', kind: 'cheer', anim: 'flip' }] },
-      { id: 'golden',   name: '金闪闪', intro: '我是金闪闪，我全身金灿灿的，很难遇到我哦。', nameEn: "Goldie", introEn: "I'm Goldie. I shine like gold, and I'm very hard to find!", shape: 'golden',   color: '#ffc93c', color2: '#fff6c9', size: 46, speed: 150, stars: 8, weight: 1, motion: 'swim', move: 'zigzag', moveOpts: { period: 1.1 }, rare: true, pop: { taps: 3, time: 3.5 }, react: [{ on: 'catch', kind: 'bonus', stars: 4 }, { on: 'catch', kind: 'cheer', anim: 'spin' }] },
+      { id: 'golden',   name: '金闪闪', intro: '我是金闪闪，我全身金灿灿的，很难遇到我哦。', nameEn: "Goldie", introEn: "I'm Goldie. I shine like gold, and I'm very hard to find!", shape: 'golden',   color: '#ffc93c', color2: '#fff6c9', size: 46, speed: 150, stars: 8, weight: 1, motion: 'swim', move: 'zigzag', moveOpts: { period: 1.1 }, rare: true, pop: { taps: 3, time: 2.6 }, react: [{ on: 'catch', kind: 'bonus', stars: 4 }, { on: 'catch', kind: 'cheer', anim: 'spin' }] },
 
       // ── v9 新增：高关卡才出现的稀有 / 传说生物与大家伙 ──
-      { id: 'sunfish',    name: '翻车鱼', intro: '我是翻车鱼，我圆圆扁扁的，最喜欢躺在海面上晒太阳。', nameEn: "Sunfish", introEn: "I'm a sunfish. I'm round and flat, and I love to float in the sun.", shape: 'sunfish',    color: '#a9b8cc', color2: '#f3f6fa', size: 62, speed: 70,  stars: 9,  weight: 1, motion: 'swim', move: 'hover', moveOpts: { pause: 0.3 }, rare: true, pop: { taps: 2, time: 3 }, react: [{ on: 'catch', kind: 'bonus', stars: 3 }, { on: 'catch', kind: 'cheer', anim: 'flap' }] },
-      { id: 'seadragon',  name: '叶海龙', intro: '我是叶海龙，我身上长着像树叶一样的小叶片，躲在海草里谁也找不到。', nameEn: "Leafy Seadragon", introEn: "I'm a leafy seadragon. I look like seaweed, so nobody can find me!", shape: 'seadragon',  color: '#b7c95a', color2: '#f2e9a8', size: 50, speed: 120, stars: 10, weight: 1, motion: 'float', move: 'wave', moveOpts: { bob: 0.6, period: 2.6 }, rare: true, pop: { taps: 2, time: 3 }, react: [{ on: 'escape', kind: 'hide', time: 3 }, { on: 'catch', kind: 'cheer', anim: 'twirl' }] },
-      { id: 'crystal',    name: '水晶水母', intro: '我是水晶水母，我像水晶一样会发光，只有最厉害的小渔夫才能遇到我。', nameEn: "Crystal Jelly", introEn: "I'm a crystal jelly. I glow like a crystal, and only the best little fishers ever meet me!", shape: 'crystal',    color: '#bfe9ff', color2: '#ffd6f5', size: 52, speed: 90,  stars: 15, weight: 1, motion: 'float', move: 'pulse', moveOpts: { vertical: true, period: 1.8 }, rare: true, legend: true, pop: { taps: 3, time: 3.5 }, react: [{ on: 'catch', kind: 'bonus', stars: 5 }, { on: 'escape', kind: 'dark', time: 3 }] },
+      { id: 'sunfish',    name: '翻车鱼', intro: '我是翻车鱼，我圆圆扁扁的，最喜欢躺在海面上晒太阳。', nameEn: "Sunfish", introEn: "I'm a sunfish. I'm round and flat, and I love to float in the sun.", shape: 'sunfish',    color: '#a9b8cc', color2: '#f3f6fa', size: 62, speed: 70,  stars: 9,  weight: 1, motion: 'swim', move: 'hover', moveOpts: { pause: 0.3 }, rare: true, pop: { taps: 2, time: 2.2 }, react: [{ on: 'catch', kind: 'bonus', stars: 3 }, { on: 'catch', kind: 'cheer', anim: 'flap' }] },
+      { id: 'seadragon',  name: '叶海龙', intro: '我是叶海龙，我身上长着像树叶一样的小叶片，躲在海草里谁也找不到。', nameEn: "Leafy Seadragon", introEn: "I'm a leafy seadragon. I look like seaweed, so nobody can find me!", shape: 'seadragon',  color: '#b7c95a', color2: '#f2e9a8', size: 50, speed: 120, stars: 10, weight: 1, motion: 'float', move: 'wave', moveOpts: { bob: 0.6, period: 2.6 }, rare: true, pop: { taps: 2, time: 2.2 }, react: [{ on: 'escape', kind: 'hide', time: 3 }, { on: 'catch', kind: 'cheer', anim: 'twirl' }] },
+      { id: 'crystal',    name: '水晶水母', intro: '我是水晶水母，我像水晶一样会发光，只有最厉害的小渔夫才能遇到我。', nameEn: "Crystal Jelly", introEn: "I'm a crystal jelly. I glow like a crystal, and only the best little fishers ever meet me!", shape: 'crystal',    color: '#bfe9ff', color2: '#ffd6f5', size: 52, speed: 90,  stars: 15, weight: 1, motion: 'float', move: 'pulse', moveOpts: { vertical: true, period: 1.8 }, rare: true, legend: true, pop: { taps: 3, time: 2.6 }, react: [{ on: 'catch', kind: 'bonus', stars: 5 }, { on: 'escape', kind: 'dark', time: 3 }] },
       { id: 'eleceel',    name: '电鳗', intro: '我是电鳗，我的身体会放电，碰到我会麻麻的哦。', nameEn: "Electric Eel", introEn: "I'm an electric eel. My body makes electricity, so touching me feels tingly!", shape: 'eleceel',    color: '#f2c230', color2: '#3a3f5c', size: 54, speed: 85,  stars: 6,  weight: 3, motion: 'swim', move: 'wave', moveOpts: { bob: 0.7, period: 2.8 }, react: [{ on: 'wrap', kind: 'shock', stun: 2.5 }] },
-      { id: 'hammerhead', name: '锤头鲨', intro: '我是锤头鲨，我的头像一把大锤子，眼睛长在两边。', nameEn: "Hammerhead Shark", introEn: "I'm a hammerhead shark. My head looks like a hammer, with eyes on both sides.", shape: 'hammerhead', color: '#93a7bd', color2: '#f4f7fa', size: 116, speed: 60, stars: 18, weight: 3, motion: 'swim', move: 'wave', moveOpts: { bob: 0.35, period: 3.6 }, big: true, bubbles: 5, pop: { idle: 4 }, react: [{ on: 'escape', kind: 'scare', time: 2.5 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'angel', 'crab', 'lobster', 'eel', 'eleceel'], every: 5, range: 480, belly: 3 } },
+      { id: 'hammerhead', name: '锤头鲨', intro: '我是锤头鲨，我的头像一把大锤子，眼睛长在两边。', nameEn: "Hammerhead Shark", introEn: "I'm a hammerhead shark. My head looks like a hammer, with eyes on both sides.", shape: 'hammerhead', color: '#93a7bd', color2: '#f4f7fa', size: 116, speed: 60, stars: 18, weight: 3, motion: 'swim', move: 'wave', moveOpts: { bob: 0.35, period: 3.6 }, big: true, bubbles: 5, pop: { idle: 2.8 }, react: [{ on: 'escape', kind: 'scare', time: 2.5 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'angel', 'crab', 'lobster', 'eel', 'eleceel'], every: 5, range: 480, belly: 3 } },
 
       // ── 大家伙：big:true，需要 bubbles 个泡泡合成大泡泡才能捕获；weight 仅用于大鱼之间的相对出场概率 ──
-      { id: 'shark',     name: '大鲨鱼', intro: '我是大鲨鱼，别害怕，我是你的好朋友。', nameEn: "Shark", introEn: "I'm a shark. Don't be scared, I'm your friend.", shape: 'shark',     color: '#8fb4d9', color2: '#f2f8ff', size: 96,  speed: 55, stars: 10, weight: 4, motion: 'swim', move: 'glide', moveOpts: { period: 3.5 }, big: true, bubbles: 3, pop: { idle: 5 }, react: [{ on: 'escape', kind: 'scare', time: 2.5 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'angel', 'puffer', 'eel', 'lantern'], every: 6, range: 460, belly: 3 } },
+      { id: 'shark',     name: '大鲨鱼', intro: '我是大鲨鱼，别害怕，我是你的好朋友。', nameEn: "Shark", introEn: "I'm a shark. Don't be scared, I'm your friend.", shape: 'shark',     color: '#8fb4d9', color2: '#f2f8ff', size: 96,  speed: 55, stars: 10, weight: 4, motion: 'swim', move: 'glide', moveOpts: { period: 3.5 }, big: true, bubbles: 3, pop: { idle: 3.5 }, react: [{ on: 'escape', kind: 'scare', time: 2.5 }, { on: 'catch', kind: 'cheer', anim: 'wiggle' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'angel', 'puffer', 'eel', 'lantern'], every: 6, range: 460, belly: 3 } },
       { id: 'manta',     name: '魔鬼鱼', intro: '我是魔鬼鱼，我游泳的时候，像在水里飞。', nameEn: "Manta Ray", introEn: "I'm a manta ray. When I swim, it looks like I'm flying.", shape: 'manta',     color: '#5b7fd6', color2: '#eef3ff', size: 108, speed: 45, stars: 12, weight: 3, motion: 'swim', move: 'wave', moveOpts: { bob: 0.5, period: 5 }, big: true, bubbles: 4, react: [{ on: 'catch', kind: 'cheer', anim: 'flap' }] },
-      { id: 'squid',     name: '大乌贼', intro: '我是大乌贼，遇到危险，我会喷出黑黑的墨汁。', nameEn: "Giant Squid", introEn: "I'm a giant squid. When I'm in danger, I squirt black ink.", shape: 'squid',     color: '#ff8a70', color2: '#ffe1d6', size: 120, speed: 40, stars: 15, weight: 3, motion: 'swim', move: 'pulse', moveOpts: { period: 3.2 }, big: true, bubbles: 5, pop: { idle: 5 }, react: [{ on: 'escape', kind: 'ink', area: 0.6, time: 5 }, { on: 'catch', kind: 'ink', area: 0.3, time: 2.5 }], predator: { eats: ['shrimp', 'orange', 'blue', 'pink', 'clown', 'crab'], every: 7, range: 420, belly: 3 } },
+      { id: 'squid',     name: '大乌贼', intro: '我是大乌贼，遇到危险，我会喷出黑黑的墨汁。', nameEn: "Giant Squid", introEn: "I'm a giant squid. When I'm in danger, I squirt black ink.", shape: 'squid',     color: '#ff8a70', color2: '#ffe1d6', size: 120, speed: 40, stars: 15, weight: 3, motion: 'swim', move: 'pulse', moveOpts: { period: 3.2 }, big: true, bubbles: 5, pop: { idle: 3.5 }, react: [{ on: 'escape', kind: 'ink', area: 0.6, time: 5 }, { on: 'catch', kind: 'ink', area: 0.3, time: 2.5 }], predator: { eats: ['shrimp', 'orange', 'blue', 'pink', 'clown', 'crab'], every: 7, range: 420, belly: 3 } },
       { id: 'bluewhale', name: '大蓝鲸', intro: '我是大蓝鲸，我是世界上最大的动物。', nameEn: "Blue Whale", introEn: "I'm a blue whale. I'm the biggest animal in the world.", shape: 'bluewhale', color: '#3f7fd9', color2: '#dcecff', size: 150, speed: 32, stars: 20, weight: 2, motion: 'swim', move: 'glide', moveOpts: { period: 7 }, big: true, bubbles: 6, react: [{ on: 'catch', kind: 'cheer', anim: 'spout' }, { on: 'catch', kind: 'bonus', stars: 5 }] },
       { id: 'bigturtle', name: '大海龟', intro: '我是大海龟，我可以活很久很久。', nameEn: "Giant Turtle", introEn: "I'm a giant turtle. I can live for a very, very long time.", shape: 'bigturtle', color: '#4fb87a', color2: '#d8f5b8', size: 100, speed: 40, stars: 10, weight: 4, motion: 'swim', move: 'glide', moveOpts: { period: 5 }, big: true, bubbles: 3, react: [{ on: 'wrap', kind: 'cheer', anim: 'tuck' }] },
-      { id: 'narwhal',   name: '独角鲸', intro: '我是独角鲸，我头上有一根长长的角，其实那是我的牙齿。', nameEn: "Narwhal", introEn: "I'm a narwhal. I have a long horn on my head. It's really a tooth!", shape: 'narwhal',   color: '#9fb8e8', color2: '#f5f8ff', size: 112, speed: 48, stars: 12, weight: 3, motion: 'swim', move: 'sprint', moveOpts: { burst: 0.3, period: 5 }, big: true, bubbles: 4, pop: { idle: 4.5 }, react: [{ on: 'escape', kind: 'burst', radius: 420 }, { on: 'catch', kind: 'cheer', anim: 'spin' }] },
-      { id: 'orca',      name: '虎鲸', intro: '我是虎鲸，我的身上黑白相间，像穿了一件礼服。', nameEn: "Orca", introEn: "I'm an orca. I'm black and white, like I'm wearing a fancy suit.",   shape: 'orca',      color: '#2f3a52', color2: '#ffffff', size: 128, speed: 42, stars: 16, weight: 3, motion: 'swim', move: 'leap', moveOpts: { bob: 0.5, period: 4.5 }, big: true, bubbles: 5, pop: { idle: 4 }, react: [{ on: 'escape', kind: 'scare', time: 3 }, { on: 'catch', kind: 'cheer', anim: 'flip' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'angel', 'penguin', 'seal', 'sword', 'dolphin'], every: 5, range: 520, belly: 4 } }
+      { id: 'narwhal',   name: '独角鲸', intro: '我是独角鲸，我头上有一根长长的角，其实那是我的牙齿。', nameEn: "Narwhal", introEn: "I'm a narwhal. I have a long horn on my head. It's really a tooth!", shape: 'narwhal',   color: '#9fb8e8', color2: '#f5f8ff', size: 112, speed: 48, stars: 12, weight: 3, motion: 'swim', move: 'sprint', moveOpts: { burst: 0.3, period: 5 }, big: true, bubbles: 4, pop: { idle: 3.2 }, react: [{ on: 'escape', kind: 'burst', radius: 420 }, { on: 'catch', kind: 'cheer', anim: 'spin' }] },
+      { id: 'orca',      name: '虎鲸', intro: '我是虎鲸，我的身上黑白相间，像穿了一件礼服。', nameEn: "Orca", introEn: "I'm an orca. I'm black and white, like I'm wearing a fancy suit.",   shape: 'orca',      color: '#2f3a52', color2: '#ffffff', size: 128, speed: 42, stars: 16, weight: 3, motion: 'swim', move: 'leap', moveOpts: { bob: 0.5, period: 4.5 }, big: true, bubbles: 5, pop: { idle: 2.8 }, react: [{ on: 'escape', kind: 'scare', time: 3 }, { on: 'catch', kind: 'cheer', anim: 'flip' }], predator: { eats: ['orange', 'blue', 'pink', 'clown', 'angel', 'penguin', 'seal', 'sword', 'dolphin'], every: 5, range: 520, belly: 4 } }
     ]
   };
 

@@ -183,6 +183,7 @@
   var lastEventSay = {};          // 各种事件上一次语音播报的游戏时间（至少间隔 45 秒）
   var saidEaten = false;          // 本次打开游戏后是否已经说过 'ui.eaten'
   var lastRescueSay = -99;
+  var lastMultiSay = -99;
   var saidReact = {};             // 本次打开游戏后哪些捣乱已经用语音解释过
   var lastStunnedAt = -99;        // 上一次播 'stunned' 提示音的游戏时间
   var saidStruggle = false;       // 本次打开游戏后是否已经说过 'ui.struggle'
@@ -617,6 +618,16 @@
       call('Audio', 'play', 'rescue');
       if (t - lastRescueSay >= 20) { lastRescueSay = t; call('Audio', 'say', 'ui.rescue', { priority: 0, delay: 0.6 }); }
       addBonusStars(Math.floor(posNum(Game.CONFIG && Game.CONFIG.RESCUE_STARS, 2)) * n);
+    },
+
+    /** v13：一个泡泡一次包住了 count 只（≥ 2）：每多一只额外奖励 MULTI_CATCH.bonus 颗星（不乘倍率）。 */
+    onMulti: function (count, x, y) {
+      if (!(typeof count === 'number' && isFinite(count) && count >= 2)) return;
+      call('Audio', 'play', 'multi', { count: count });
+      if (t - lastMultiSay >= 20) { lastMultiSay = t; call('Audio', 'say', 'ui.multi', { priority: 0, delay: 0.5 }); }
+      var M = Game.CONFIG && Game.CONFIG.MULTI_CATCH;
+      var n = Math.floor(posNum(M && M.bonus, 0) * (count - 1) + 1e-9);
+      if (n > 0) addBonusStars(n);
     },
 
     /** v9：重新开始 —— 清空关卡、星星、图鉴、道具，回到第 1 关。难度、语言、静音不动。 */

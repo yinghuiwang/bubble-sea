@@ -599,6 +599,21 @@
   var RESCUE_LADDER = [N.C5, N.E5, N.G5, N.C6];
   var rescueLast = { time: -1e9, index: -1 }; // 没给 index 时，短时间内连续触发自动往上数
 
+  // v13：小漩涡 —— 旋转的"呼——"水声：三圈一圈比一圈快的扫频噪声 + 跟着转的柔和正弦
+  ITEM_USE.whirl = function (t, k) {
+    var starts = [0, 0.22, 0.4];
+    var durs = [0.26, 0.22, 0.2];
+    for (var i = 0; i < starts.length; i++) {
+      var st = t + starts[i];
+      noise(sfxBus, st, durs[i], 0.1 * k, 450 + i * 80, 1500 + i * 250, 1, durs[i] * 0.45);
+      tone(sfxBus, 'sine', 280 + i * 40, 430 + i * 70, st, durs[i], 0.075 * k, durs[i] * 0.4);
+    }
+    return 0.64;
+  };
+
+  // v13：一泡多鱼 multi 用的音阶
+  var MULTI_LADDER = [N.C5, N.E5, N.G5, N.C6, N.E6];
+
   // secure 用的音阶：加固得越多，音越高
   var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
 
@@ -613,6 +628,41 @@
   }
 
   var SFX = {
+    // 一个泡泡一次包住多只：一连串上行的"啵啵啵"，count（2~5）只就是几声，越多越高。
+    // 同一瞬间还会有 catch / star，所以每声都轻，并稍微错后一点起音
+    multi: {
+      gap: 0.3,
+      make: function (t, k, opts) {
+        var c = opts && typeof opts === 'object' ? opts.count : 2;
+        if (typeof c !== 'number' || !isFinite(c)) c = 2;
+        c = Math.max(2, Math.min(MULTI_LADDER.length, Math.round(c)));
+        var st = t + 0.05, step = 0.075;
+        for (var i = 0; i < c; i++) {
+          var f = MULTI_LADDER[i];
+          tone(sfxBus, 'sine', f * 0.6, f, st + i * step, 0.06, 0.15 * k, 0.006);
+          tone(sfxBus, 'triangle', f, 0, st + i * step + 0.04, 0.09, 0.05 * k, 0.006);
+        }
+        var end = st + c * step;
+        if (c >= 4) { // 四只以上：顶上再加一颗小闪光
+          tone(sfxBus, 'sine', MULTI_LADDER[c - 1] * 2, 0, end, 0.22, 0.045 * k, 0.005);
+          return 0.05 + c * step + 0.24;
+        }
+        return 0.05 + c * step + 0.1;
+      }
+    },
+
+    // 生物聚到一起：四声很轻的"咕噜"。音量低于道具音，至少隔 1 秒
+    gather: {
+      gap: 1,
+      make: function (t, k) {
+        var g = [[260, 340], [230, 300], [290, 380], [250, 330]];
+        for (var i = 0; i < g.length; i++) {
+          tone(sfxBus, 'sine', g[i][0], g[i][1], t + i * 0.1 + (i % 2 ? 0.015 : 0), 0.06, 0.075 * k, 0.01);
+        }
+        return 0.4;
+      }
+    },
+
     // 事件开始的提示音：按 opts.kind 分派，各 kind 各自限流；kind 缺省 / 未知时静默
     event: {
       gap: 1,
@@ -1059,6 +1109,9 @@
     }
   };
 
+  // 契约 v13 里写的是 play('item', { id })，v7 起的名字是 'itemUse'：两个名字都认，是同一个音效
+  SFX.item = SFX.itemUse;
+
   // 每个音效名的触发记录：{ last: 上次触发时间, ends: [仍在发声的结束时间...] }
   var sfxState = {};
 
@@ -1246,9 +1299,9 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v12 为 73 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v13 为 75 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 125 = 当前语言全部 110 段（含 37 段介绍）都放得下，还剩 15 段余量给刚切走的语言。
+  // 125 = 当前语言全部 112 段（含 37 段介绍）都放得下，还剩 13 段余量给刚切走的语言。
   var VOICE_CACHE_MAX = 125;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
