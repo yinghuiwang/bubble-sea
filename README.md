@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An original fishing-style game for children aged 3–6. Tap the screen and a little seashell blows a bubble; wrap a sea creature in it and it becomes a friend who moves into your album.
+An original fishing-style game for children aged 3–6. Tap the screen and a little seashell blows a bubble; wrap a sea creature in it and it becomes a friend who moves into your album. Clear levels to meet rarer creatures, collect items, and upgrade the shell and its bubbles.
 
 **Play it now: https://yinghuiwang.github.io/bubble-sea/**
 
@@ -10,13 +10,14 @@ Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no ne
 
 ## Designed for young children
 
-- **No way to fail**: no timer, no coins to spend, unlimited bubbles. A miss is just a gentle pop.
+- **Gentle by design**: no timer, no game over, no coins to spend, unlimited bubbles. A miss is just a soft pop, and a creature that gets away can simply be caught again.
+- **A mode that never fails**: on the Easy setting no creature can ever pop a bubble, so the youngest players always succeed.
 - **Easy to hit**: bubbles are large and hit detection is deliberately generous, sized for small fingers.
 - **No reading required**: every button is a large icon, and a glowing hint appears after a few idle seconds.
 - **It talks**: a little-girl voice announces what was caught, and creatures in the album introduce themselves.
 - **English and Chinese**: interface text, creature names, introductions and voice all come in both languages, switchable at any time.
-- **Adjustable difficulty**: three levels in the settings panel, from slow fish and big bubbles to fast fish and small bubbles.
-- **Surprise items**: rare creatures and big ones sometimes drop an item, such as a bubble rain or a snowflake that slows everyone down.
+- **Levels that grow with the child**: ten levels and an endless mode; each level adds new creatures and new items.
+- **A shell and bubbles that level up**: the seashell grows through five forms, and its bubbles change with it.
 - **Easy on the eyes**: a rest reminder appears after 15 minutes of play, and celebration effects never strobe.
 - **Safe**: no ads, no external links, no network requests. Progress is stored only in the local browser.
 
@@ -26,22 +27,91 @@ Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no ne
 |---|---|
 | Tap anywhere | The seashell blows a bubble toward that spot; wrapping a creature earns stars |
 | Keep tapping a "big one" | Bubbles merge and grow one by one until the creature is fully wrapped |
+| Tap a wriggling creature again | Reinforces its bubble before it pops (see "Popping bubbles") |
+| Item buttons (bottom left while playing) | Uses that item; the number shows how many are left |
 | Book button (top right) | Opens the album, "My Friends" |
 | Tap a creature in the album | Opens its card and it introduces itself |
 | Speaker button (top right) | Mute / unmute |
+| Gear button (next to the language button, and top right while playing) | Opens the settings: difficulty, sound, language, start over |
 | Language button (top left of the title screen) | Switches between English and Chinese (also in the album header) |
-| Gear button (next to the language button, and top right while playing) | Opens the settings: difficulty, sound, language |
-| Item buttons (bottom left while playing) | Uses that item; the number shows how many are left |
 
 The game follows your browser language on first launch: Chinese if the browser's preferred language is Chinese, English otherwise. Once you switch manually, your choice is remembered.
 
-Every 20 stars triggers a celebration, and the first catch of each species pops up "New Friend!".
+The first catch of each species pops up "New Friend!".
+
+### Levels
+
+Each level has a star goal, shown as the progress bar under the star counter. Reaching it starts the next level with a celebration that shows everything newly unlocked. Creatures swim faster, rare ones appear more often, and bubbles get popped more eagerly as the levels go up. After level 10 the game continues endlessly, a little harder each level.
+
+| Level | Stars needed | New creatures | New item | Gift |
+|---|---|---|---|---|
+| 1 | 20 | Orange Fish, Blue Fish, Pink Fish, Clownfish, Shrimp, Starfish | | |
+| 2 | 30 | Crab, Sea Snail, Pufferfish, Jellyfish | Super Bubble | Bubble Soap |
+| 3 | 45 | Seahorse, Angelfish, Hermit Crab, Sea Turtle, Giant Turtle | Snowflake | Upgrade Pearl |
+| 4 | 60 | Octopus, Eel, Lobster, Shark | Bubble Shield | Bubble Soap |
+| 5 | 80 | Lantern Fish, Penguin, Baby Whale, Rainbow Fish | Magnet | Upgrade Pearl |
+| 6 | 100 | Seal, Swordfish, Manta Ray | Double Stars, Triple Shot | Bubble Soap |
+| 7 | 120 | Dolphin, Sunfish, Narwhal | Bubble Rain | Upgrade Pearl |
+| 8 | 150 | Goldie, Giant Squid | Fish Treats | Bubble Soap |
+| 9 | 180 | Leafy Seadragon, Orca, Hammerhead Shark | Rainbow Net | Upgrade Pearl |
+| 10 | 220 | Crystal Jelly, Blue Whale | | |
+
+One of each newly unlocked item is handed out when the level starts. In the album, creatures that are not unlocked yet show a lock and the level that unlocks them. "Start over" in the settings (tap twice to confirm) erases stars, album, items and levels.
+
+### Popping bubbles
+
+From level 3 on, spiky, clawed, horned or especially clever creatures do not give up at once:
+
+- **Small ones** (Pufferfish, Crab, Lobster, Swordfish, Rainbow Fish, Goldie, Sunfish, Leafy Seadragon, Crystal Jelly) wriggle inside the bubble. Cracks appear, a ring counts down, and a little hand asks for more taps. Tap the bubble one to three more times in time and the catch is safe; otherwise the bubble pops and the creature darts away. No stars are lost, and it can be caught again.
+- **Big ones** (Shark, Narwhal, Giant Squid, Orca, Hammerhead Shark) burst one merged bubble if no new bubble arrives for a while, with a wobble and cracks as a one-second warning.
+
+The time allowed shrinks with the level and the difficulty setting, but never below 1.6 seconds. A higher bubble level gives more time, Super Bubble takes one tap off, and Bubble Shield stops all popping while it lasts. On Easy, and on levels 1 and 2, nothing pops at all.
+
+### The shell and its bubbles
+
+The seashell and its bubbles each have five levels, shown as two rows of dots at the bottom right. An Upgrade Pearl raises the shell by one, a Bubble Soap raises the bubbles by one. Levels 2 to 9 each hand out one of the two, so a child who uses them all reaches the top of both by level 9; they also drop now and then.
+
+| Shell | Bubbles it blows | Bubble speed | Bubbles in flight | Per tap | Bonus |
+|---|---|---|---|---|---|
+| Little Shell | plain | ×1 | 4 | 1 | |
+| Pearl Shell | pearly | ×1.15 | 5 | 1 | |
+| Rainbow Shell | rainbow | ×1.3 | 6 | 1 | |
+| Golden Shell | golden | ×1.4 | 6 | 1 | +1 star per catch |
+| Star Shell | starry | ×1.5 | 8 | 2 | +1 star per catch |
+
+Upgrading the shell changes how its bubbles look. The bubble level makes them bigger (up to ×1.32) and tougher (up to 75% more time before a creature can pop one).
+
+### Difficulty
+
+Open the settings with the gear button. The setting changes immediately, with no restart, and is remembered. It multiplies with the level.
+
+| Setting | Fish speed | Bubble size | Hit area | Bubbles for a big one | Stars | Item drops | Popping |
+|---|---|---|---|---|---|---|---|
+| Easy | ×0.65 | ×1.2 | ×1.25 | one fewer | ×1 | ×1.3 | never |
+| Normal | ×1 | ×1 | ×1 | as listed | ×1 | ×1 | normal |
+| Challenge | ×1.5 | ×0.78 | ×0.8 | two more | ×1.5 | ×0.85 | 40% fiercer |
+
+### Items
+
+Catching a big one (60%), a rare creature (80%), the legendary Crystal Jelly (always) or another creature worth 5 stars or more (15%) may pop out an item, which flies into the item bar at the bottom left. Only unlocked items drop. Tap an item to use it: its icon flies to whatever it works on, the shell, the bubbles or the whole sea, and takes effect on arrival. A small badge on each button shows which of the three it is, and the ring colour shows its grade (bronze, silver, gold). Up to 9 of each are kept and saved with your progress.
+
+| Item | Works on | Effect |
+|---|---|---|
+| Super Bubble | Bubbles | For 12 seconds bubbles are twice as big, each hit on a big one counts as two, and wriggling creatures need one tap fewer |
+| Bubble Shield | Bubbles | For 15 seconds no bubble can be popped |
+| Bubble Soap | Bubbles | Raises the bubble level by one, permanently |
+| Magnet | Shell | For 12 seconds bubbles aim themselves at the creature nearest to the tap and follow it |
+| Triple Shot | Shell | For 12 seconds every tap blows three bubbles |
+| Bubble Rain | Shell | Twelve bubbles fall from above, each aimed at a creature on screen |
+| Rainbow Net | Shell | Sweeps the screen and catches every small creature at once; big ones get three bubbles each |
+| Upgrade Pearl | Shell | Raises the shell level by one, permanently |
+| Snowflake | Sea | For 10 seconds every creature swims at a quarter of its speed |
+| Double Stars | Sea | For 20 seconds every catch gives twice the stars |
+| Fish Treats | Sea | Eight more creatures swim in at once, at least one of them rare |
 
 ### Big ones
 
-A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed.
-
-Progress never goes backwards: once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
+A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed. Once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
 
 | Big one | Bubbles needed | Stars |
 |---|---|---|
@@ -49,35 +119,13 @@ Progress never goes backwards: once a big one has a bubble on it, it turns aroun
 | Manta Ray, Narwhal | 4 | 12 |
 | Giant Squid | 5 | 15 |
 | Orca | 5 | 16 |
+| Hammerhead Shark | 5 | 18 |
 | Blue Whale | 6 | 20 |
 
-### Difficulty
+### All 36 creatures
 
-Open the settings with the gear button. The level changes immediately, with no restart, and is remembered. There is still no way to fail at any level.
-
-| Level | Fish speed | Bubble size | Hit area | Bubbles for a big one | Stars | Item drops |
-|---|---|---|---|---|---|---|
-| Easy | ×0.65 | ×1.2 | ×1.25 | one fewer | ×1 | ×1.3 |
-| Normal | ×1 | ×1 | ×1 | as listed | ×1 | ×1 |
-| Challenge | ×1.5 | ×0.78 | ×0.8 | two more | ×1.5 | ×0.85 |
-
-### Items
-
-Catching a big one (60%), a rare creature (80%) or another creature worth 5 stars or more (15%) may pop out an item, which flies into the item bar at the bottom left. The very first big or rare catch always drops one. Tap an item to use it; up to 9 of each are kept and saved with your progress.
-
-| Item | Effect |
-|---|---|
-| Super Bubble | For 12 seconds bubbles are twice as big, and each hit on a big one counts as two bubbles |
-| Snowflake | For 10 seconds every creature swims at a quarter of its speed |
-| Magnet | For 12 seconds bubbles aim themselves at the creature nearest to the tap and follow it |
-| Double Stars | For 20 seconds every catch gives twice the stars |
-| Bubble Rain | Twelve bubbles fall from above, each aimed at a creature on screen |
-| Fish Treats | Eight more creatures swim in at once, at least one of them rare |
-
-### All 32 creatures
-
-- **Little friends (25)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, plus the rare Rainbow Fish and Goldie.
-- **Big ones (7)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca.
+- **Little friends (28)**: Orange Fish, Blue Fish, Pink Fish, Pufferfish, Jellyfish, Crab, Seahorse, Octopus, Sea Turtle, Starfish, Baby Whale, Clownfish, Shrimp, Angelfish, Sea Snail, Hermit Crab, Lobster, Eel, Lantern Fish, Penguin, Seal, Swordfish, Dolphin, the rare Rainbow Fish, Goldie, Sunfish and Leafy Seadragon, and the legendary Crystal Jelly.
+- **Big ones (8)**: Shark, Manta Ray, Giant Squid, Blue Whale, Giant Turtle, Narwhal, Orca, Hammerhead Shark.
 
 Each creature moves in its own way: the jellyfish pulses upward and sinks, the shrimp flicks itself backwards, crabs scuttle and stop, the eel swims in big waves, the penguin zigzags, the dolphin leaps in arcs, the swordfish sprints in a straight line, turtles and whales glide slowly, and the seahorse hovers in place. A bubble aimed at a creature leads it slightly, so a tap on the creature still lands.
 
@@ -93,7 +141,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 2.3 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 2.9 MB (mostly voice clips). After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -120,7 +168,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 2.1 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 2.6 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -133,14 +181,16 @@ js/
                       contract between modules (the comment block at the top, in Chinese)
   voice-data.js       Pre-synthesised voice clips in both languages (generated; do not edit)
   i18n.js             Interface strings in both languages, current language and switching
-  art.js              Drawing: seabed background, 32 creatures, bubbles, the seashell
+  art.js              Drawing: seabed background, 36 creatures, bubbles, the seashell, item icons
   audio.js            Sound: synthesised effects, background melody, voice playback
   ui.js               Interface: title screen, star counter, album, creature cards,
                       celebrations, rest reminder,
-                      settings panel, item bar
+                      settings panel, item bar,
+                      level and upgrade celebrations
   entities.js         Gameplay: spawning and swimming, bubbles, collisions, bubble merging
-                      for big ones, item effects, particle effects
-  main.js             Startup, canvas, input, main loop, save data, item drops
+                      for big ones, struggling and popping, item effects,
+                      shell and bubble levels, particle effects
+  main.js             Startup, canvas, input, main loop, save data, levels, item drops
   install.js          "Add to home screen" guide shown in mobile browsers (PWA only)
 manifest.webmanifest  PWA manifest: app name, icons, full-screen display
 sw.js                 Service worker: caches the game files so it works offline
@@ -163,7 +213,9 @@ Gameplay parameters live in `js/config.js`:
 |---|---|
 | Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
-| Celebration interval | `MILESTONE_EVERY` |
+| Levels: star goals, speed, popping, what unlocks and what is given | `LEVELS`, `LEVEL_ENDLESS` |
+| Which creatures struggle, and how hard | `pop` in `FISH_TYPES`, `POP_MIN_TIME` |
+| Shell and bubble levels | `SHELLS`, `BUBBLE_LEVELS` |
 | Minutes before the rest reminder | `REST_REMINDER_MINUTES` |
 | How often big ones appear | `BIG_FIRST_DELAY`, `BIG_INTERVAL` |
 | A creature's size, speed, stars, spawn weight, bubbles needed | `size`, `speed`, `stars`, `weight`, `bubbles` in `FISH_TYPES` |
@@ -175,7 +227,7 @@ Gameplay parameters live in `js/config.js`:
 | Catch phrases and interface voice lines | `VOICE_PHRASE*`, `UI_VOICE_EN`, `UI_VOICE`; regenerate the voice afterwards |
 | Interface text and the fallback language | `STR` and `DEFAULT_LANG` in `js/i18n.js` |
 
-Adding a creature takes three steps: add an entry to `FISH_TYPES` with names and introductions in both languages, add a drawing branch for its `shape` in `js/art.js`, then regenerate the voice.
+Adding a creature takes four steps: add an entry to `FISH_TYPES` with names and introductions in both languages, list its id under the level that unlocks it in `LEVELS`, add a drawing branch for its `shape` in `js/art.js`, then regenerate the voice.
 
 ## Publishing your own copy
 
@@ -187,7 +239,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 80 clips per language (32 catch announcements, 32 self-introductions, 16 lines for the interface, items and difficulty levels), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 98 clips per language (36 catch announcements, 36 self-introductions, 26 lines for the interface, items, levels and upgrades), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs
@@ -212,7 +264,7 @@ If a clip is missing, the game falls back to the browser's built-in speech synth
 ## Good to know
 
 - **Voice licensing**: the clips in this repository are synthesised with macOS system voices and then pitch-shifted. Whether system voice output may be used for public or commercial distribution is governed by Apple's licence terms; check them yourself, or replace the clips with voice work you have clear rights to before publishing.
-- **Save data**: stars, the album and items are kept in the browser's `localStorage`. Switching browsers or clearing site data loses them.
+- **Save data**: stars, the album, items, levels and upgrades are kept in the browser's `localStorage`. Switching browsers or clearing site data loses them.
 - **iOS silent switch**: with the side switch set to silent the game makes no sound. That is system behaviour.
 - **Narrow phones in portrait**: everything scales with the shorter screen edge, so creatures are small on small screens. Increase `size` in `FISH_TYPES` if they are hard to tap.
 

@@ -60,8 +60,39 @@
     effects: {},        // 正在生效的持续型道具 { [itemId]: { left, total } }，不存档
     itemDrop: null,     // 刚爆出的道具 { item, x, y, time, duration }
     // v9：关卡
-    level: { n: 1, stars: 0, goal: levelDefOf(1).goal }
+    level: { n: 1, stars: 0, goal: levelDefOf(1).goal },
+    // v10：贝壳等级、泡泡等级（各 1 ~ 上限）
+    gear: { shell: 1, bubble: 1 }
   });
+
+  /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
+  function gearMax(what) {
+    var list = Game.CONFIG && (what === 'shell' ? Game.CONFIG.SHELLS : Game.CONFIG.BUBBLE_LEVELS);
+    return Array.isArray(list) && list.length ? list.length : 5;
+  }
+
+  function gearValue(what, v) {
+    return Math.max(1, Math.min(gearMax(what), Math.floor(Number(v) || 1)));
+  }
+
+  /** 已经用掉、图标还在飞的升级也算上：判断满级、存档都按"飞到之后"的等级。 */
+  function gearAfterPending(what) {
+    return Math.min(gearMax(what), state.gear[what] + (pendingUp[what] || 0));
+  }
+
+  function currentShell() {
+    try {
+      if (typeof Game.shell === 'function') return Game.shell() || null;
+    } catch (e) { warnOnce('shell', e); }
+    return null;
+  }
+
+  /** 升级道具（pearl / soap）现在还有没有用：对应等级未满。普通道具恒为 true。 */
+  function upgradeUseful(def) {
+    if (!def || !def.upgrade) return true;
+    if (def.upgrade !== 'shell' && def.upgrade !== 'bubble') return false;
+    return gearAfterPending(def.upgrade) < gearMax(def.upgrade);
+  }
 
   /** 第 n 关的定义（config 的 Game.levelDef）；取不到时给一个永远过不了关的兜底，其余逻辑照常。 */
   function levelDefOf(n) {
@@ -144,6 +175,7 @@
 
   var playTime = 0;               // scene==='play' 的累计秒数（休息提醒用）
   var celQueue = [];              // 排队等着播的庆祝（levelUp 排最前；newFriend 最多排 3 个）
+  var pendingUp = { shell: 0, bubble: 0 };   // 已用掉、图标还没飞到的升级数
   var saidStruggle = false;       // 本次打开游戏后是否已经说过 'ui.struggle'
   var lastEscapeSay = -99;        // 上一次说 'ui.escape' 的游戏时间（限流）
   var soundQueue = [];            // 延迟音效 [{ name, delay }]
@@ -203,6 +235,12 @@
       if (lv && typeof lv === 'object' && typeof lv.n === 'number' && isFinite(lv.n) && lv.n >= 1) {
         setLevel(lv.n, typeof lv.stars === 'number' && isFinite(lv.stars) ? lv.stars : 0);
       }
+      // v10：贝壳 / 泡泡等级 —— 取整并夹到 1~上限；旧存档没有 gear 时为 1 / 1
+      var g = data.gear;
+      if (g && typeof g === 'object') {
+        state.gear.shell = gearValue('shell', g.shell);
+        state.gear.bubble = gearValue('bubble', g.bubble);
+      }
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
@@ -210,7 +248,8 @@
     try {
       window.localStorage.setItem(SAVE_KEY, JSON.stringify({
         stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped,
-        level: { n: state.level.n, stars: state.level.stars }
+        level: { n: state.level.n, stars: state.level.stars },
+        gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') }
       }));
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
   }
@@ -223,6 +262,9 @@
     if (c && c.kind === 'levelUp') {
       call('Audio', 'play', 'levelUp');
       call('Audio', 'say', 'ui.levelup', { priority: 1, delay: 0.8 });
+    } else if (c && c.kind === 'upgrade') {
+      call('Audio', 'play', 'upgrade');
+      call('Audio', 'say', c.what === 'shell' ? 'ui.shellup' : 'ui.bubbleup', { priority: 1, delay: 0.5 });
     }
   }
 
@@ -260,6 +302,15 @@
       if (!d) continue;
       items.push(d);
       state.items[d.id] = Math.min(cap, (state.items[d.id] || 0) + 1);   // 新解锁的道具每种送 1 个
+    }
+    // v10：升到这一关的赠品（升级珍珠 / 泡泡水等）各 1 个；对应等级已满的不送；庆祝里和新解锁的合并去重
+    for (i = 0; def.gifts && i < def.gifts.length; i++) {
+      d = itemDef(def.gifts[i]);
+      if (!d) continue;
+      // 满级的不送；手里攒着的加上去已经够升满的也不送（送了也用不上）
+      if (d.upgrade && !(gearAfterPending(d.upgrade) + (state.items[d.id] || 0) < gearMax(d.upgrade))) continue;
+      state.items[d.id] = Math.min(cap, (state.items[d.id] || 0) + 1);
+      if (items.indexOf(d) < 0) items.push(d);
     }
     return {
       kind: 'levelUp', level: lv.n, fish: fish, items: items,
@@ -331,25 +382,62 @@
       call('Audio', 'say', 'ui.diff.' + id, { priority: 1 });
     },
 
-    /** 使用道具：仅 play 场景且库存 > 0 时有效，返回是否使用成功。 */
+    /**
+     * 使用道具：仅 play 场景且库存 > 0 时有效，返回是否使用成功。
+     * v10：扣库存后道具图标先飞向作用对象（Entities.useItem），约 0.5 秒后到达时才真正生效（onItemArrive）。
+     */
     useItem: function (id) {
       if (state.scene !== 'play' || state.settingsOpen || state.restReminder) return false;
       var item = itemDef(id);
       var have = state.items[id];
       if (!item || !(typeof have === 'number' && have >= 1)) return false;
+      if (!upgradeUseful(item)) {          // 升级道具：已满级 → 不消耗，轻轻响一下
+        call('Audio', 'play', 'tap');
+        return false;
+      }
+
+      // 起点：道具栏里这个按钮的位置（要在扣库存之前取，扣完按钮可能就不在了）
+      var from = call('UI', 'itemSlotCenter', id, Game.view);
+      if (!from || typeof from.x !== 'number' || typeof from.y !== 'number' || !isFinite(from.x) || !isFinite(from.y)) from = undefined;
 
       if (have - 1 > 0) state.items[id] = have - 1;
       else delete state.items[id];
+      if (item.upgrade) pendingUp[item.upgrade] = (pendingUp[item.upgrade] || 0) + 1;
 
+      call('Audio', 'play', 'itemFly');
+      save();   // 升级按"飞到之后"的等级存，这半秒里关掉游戏也不会白丢一颗珍珠
+
+      // Entities 负责飞行动画（暂停时一起暂停），到达时回调 onItemArrive；Entities 不可用就立即生效
+      var handled = !!world && call('Entities', 'useItem', world, item, Game.view, from) === true;
+      if (!handled) Game.actions.onItemArrive(item);
+      return true;
+    },
+
+    /** v10：道具图标飞到了作用对象上（Entities 通知）—— 这时才开始计时 / 升级，播使用音效和语音。 */
+    onItemArrive: function (item) {
+      if (!item || item.id === undefined) return;
+      var id = item.id;
       var dur = item.duration;
       if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
         state.effects[id] = { left: dur, total: dur };   // 已在生效则重新计满
       }
-      if (world) call('Entities', 'useItem', world, item, Game.view);
       call('Audio', 'play', 'itemUse', { id: id });
+
+      var what = item.upgrade;
+      if (what === 'shell' || what === 'bubble') {
+        if (pendingUp[what] > 0) pendingUp[what]--;
+        if (state.gear[what] < gearMax(what)) {
+          state.gear[what] += 1;
+          var up = { kind: 'upgrade', what: what, level: state.gear[what], shell: currentShell(), time: 0, duration: 3 };
+          var cur = state.celebration;
+          // 过关庆祝不打断：排在它后面；其余情况立刻亮相
+          if ((cur && cur.kind === 'levelUp') || (celQueue.length > 0 && celQueue[0].kind === 'levelUp')) celQueue.push(up);
+          else showCelebration(up);
+        }
+        save();
+        return;
+      }
       call('Audio', 'say', 'item.' + id, { priority: 1 });
-      save();
-      return true;
     },
 
     onCatch: function (type, x, y) {
@@ -358,6 +446,9 @@
       var dbl = state.effects.double ? itemDef('double') : null;
       // 得星 = ceil(stars × 难度倍率 × 双倍星星倍率)；减一个极小量防止 3×1.5×2 这类浮点误差多进一位
       var gain = Math.max(1, Math.ceil(base * mulOr1(currentDifficulty().starMul) * (dbl ? mulOr1(dbl.starMul) : 1) - 1e-9));
+      // v10：高级贝壳每次捕获额外加星（加在倍率之后）
+      var sh = currentShell(), bonus = sh && typeof sh.starBonus === 'number' && isFinite(sh.starBonus) && sh.starBonus > 0 ? Math.floor(sh.starBonus) : 0;
+      gain += bonus;
       var isNew = !state.caught[type.id];
 
       state.stars += gain;
@@ -439,6 +530,10 @@
       for (k in state.items) if (Object.prototype.hasOwnProperty.call(state.items, k)) delete state.items[k];
       for (k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
       setLevel(1, 0);
+      state.gear.shell = 1;
+      state.gear.bubble = 1;
+      pendingUp.shell = 0;
+      pendingUp.bubble = 0;
       everDropped = false;
       state.itemDrop = null;
       state.celebration = null;
@@ -473,6 +568,8 @@
       if (!defs[i] || defs[i].id === undefined) continue;
       if (!unlockedNow(defs[i])) continue;
       if ((state.items[defs[i].id] || 0) >= cap) continue;
+      // v10：升级道具只在对应等级未满、且库存里没有同种时才可能掉
+      if (defs[i].upgrade && (!upgradeUseful(defs[i]) || (state.items[defs[i].id] || 0) > 0)) continue;
       wgt = typeof defs[i].weight === 'number' && defs[i].weight > 0 ? defs[i].weight : 0;
       if (wgt <= 0) continue;
       pool.push(defs[i]);
@@ -528,6 +625,13 @@
     setLevel(n, 0);
     save();
     return state.level.n;
+  };
+  /** 直接设置贝壳 / 泡泡等级（省略的那个不变），不触发庆祝。 */
+  debug.setGear = function (shell, bubble) {
+    if (shell !== undefined && shell !== null) state.gear.shell = gearValue('shell', shell);
+    if (bubble !== undefined && bubble !== null) state.gear.bubble = gearValue('bubble', bubble);
+    save();
+    return { shell: state.gear.shell, bubble: state.gear.bubble };
   };
   debug.clearEffects = function () {
     for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];

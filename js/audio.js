@@ -355,6 +355,36 @@
     return notes.length * step + 0.32;
   };
 
+  // v10：三连发 —— "啵啵啵"，一声比一声高
+  ITEM_USE.triple = function (t, k) {
+    var notes = [N.C5, N.E5, N.G5];
+    for (var i = 0; i < notes.length; i++) {
+      var st = t + i * 0.1;
+      tone(sfxBus, 'sine', notes[i] * 0.6, notes[i], st, 0.08, 0.25 * k, 0.008);
+      tone(sfxBus, 'triangle', notes[i], 0, st + 0.04, 0.1, 0.07 * k, 0.008);
+    }
+    return 0.36;
+  };
+
+  // v10：升级珍珠 —— 清亮的珍珠"叮" + 往上"注入"的滑音。故意短、收在上行处，后面由 upgrade 接上
+  ITEM_USE.pearl = function (t, k) {
+    tone(sfxBus, 'sine', N.E6, 0, t, 0.3, 0.14 * k, 0.003);
+    tone(sfxBus, 'sine', N.E6 * 2, 0, t, 0.12, 0.03 * k, 0.003);
+    tone(sfxBus, 'sine', 420, 1400, t + 0.06, 0.3, 0.1 * k, 0.03);
+    return 0.4;
+  };
+
+  // v10：泡泡水 —— 三声"咕嘟"的倒水 + 两个冒上来的小泡泡。同样短，后面由 upgrade 接上
+  ITEM_USE.soap = function (t, k) {
+    var glugs = [[200, 340], [180, 320], [220, 390]];
+    for (var i = 0; i < glugs.length; i++) {
+      tone(sfxBus, 'sine', glugs[i][0], glugs[i][1], t + i * 0.085, 0.065, 0.2 * k, 0.008);
+    }
+    tone(sfxBus, 'sine', 900, 1400, t + 0.27, 0.04, 0.09 * k, 0.005);
+    tone(sfxBus, 'sine', 1100, 1700, t + 0.33, 0.045, 0.08 * k, 0.005);
+    return 0.4;
+  };
+
   // secure 用的音阶：加固得越多，音越高
   var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
 
@@ -369,6 +399,39 @@
   }
 
   var SFX = {
+    // 道具图标飞向贝壳/泡泡：很轻的"咻"。约 0.38 秒就收干净，0.5 秒后的 itemUse 进来时它已经没声了
+    itemFly: {
+      gap: 0.15,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.34, 0.07 * k, 900, 3600, 1.1, 0.1);
+        tone(sfxBus, 'sine', 520, 1250, t + 0.02, 0.3, 0.04 * k, 0.08);
+        return 0.38;
+      }
+    },
+
+    // 贝壳 / 泡泡升级（约 1.2 秒）：一串上行的魔法音阶 → 结实的"叮"（和弦 + 低音身体）→ 一颗闪光。
+    // 比 itemDrop 隆重（有和弦、有低音），比 levelUp 轻（没有号角、不压别的音效）
+    upgrade: {
+      gap: 0.8,
+      make: function (t, k) {
+        var scale = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6, N.D6, N.E6];
+        var step = 0.058;
+        for (var i = 0; i < scale.length; i++) {
+          var st = t + i * step;
+          tone(sfxBus, i % 2 ? 'triangle' : 'sine', scale[i], 0, st, 0.16, 0.11 * k, 0.006);
+          tone(sfxBus, 'sine', scale[i] * 2, 0, st, 0.08, 0.02 * k, 0.006);
+        }
+        var d = t + scale.length * step + 0.04; // ≈ 0.5 秒处落下"叮"
+        tone(sfxBus, 'sine', N.C6, 0, d, 0.65, 0.12 * k, 0.004);
+        tone(sfxBus, 'sine', N.E6, 0, d, 0.6, 0.08 * k, 0.004);
+        tone(sfxBus, 'sine', N.G6, 0, d, 0.6, 0.07 * k, 0.004);
+        tone(sfxBus, 'triangle', N.C5, 0, d, 0.4, 0.09 * k, 0.006);
+        tone(sfxBus, 'sine', N.C4, 0, d, 0.35, 0.13 * k, 0.008);
+        tone(sfxBus, 'sine', N.C7, 0, d + 0.2, 0.3, 0.04 * k, 0.005);
+        return 1.2;
+      }
+    },
+
     // 生物在泡泡里挣扎：三下很轻的橡皮"吱扭"。挣扎期间约每 0.5 秒响一次，所以要轻、短
     struggle: {
       gap: 0.3,
@@ -841,9 +904,9 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v9 约 57 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v10 为 62 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 110 = 当前语言全部约 93 段（含 36 段介绍）都放得下，还剩十几段余量给刚切走的语言。
+  // 110 = 当前语言全部 98 段（含 36 段介绍）都放得下，还剩 12 段余量给刚切走的语言。
   var VOICE_CACHE_MAX = 110;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
@@ -857,6 +920,8 @@
   var voiceCurrent = null;   // 正在说（或正在为它解码）的那条 { id, lang, ck, priority, src, gain, tts, timer }
   var voiceQueued = null;    // 等待位 { id, lang, priority, at }
   var voiceDelayTimers = []; // say 的 delay 定时器
+  var voiceDelayDue = [];    // 与 voiceDelayTimers 一一对应：各自到期的墙上时间(ms)
+  var DUCK_HOLD_MS = 800;    // 这么久之内还有一条 delay 语音要来，就先不恢复音量（避免两句之间抽动）
   var ducked = false;
   var duckTimer = null;
   var predecodeLang = null;  // 已经为哪种语言启动过预解码
@@ -1086,7 +1151,13 @@
     duckTimer = setTimeout(function () {
       duckTimer = null;
       try {
-        if (!voiceCurrent) duckOffNow();
+        if (voiceCurrent) return;
+        // 马上还有一条 delay 语音要说（如 itemUse 的介绍之后紧跟升级播报）：先压着，稍后再看
+        var now = nowMs();
+        for (var i = 0; i < voiceDelayDue.length; i++) {
+          if (voiceDelayDue[i] - now <= DUCK_HOLD_MS) { duckOffSoon(); return; }
+        }
+        duckOffNow();
       } catch (e) { /* ignore */ }
     }, DUCK_RELEASE_MS);
   }
@@ -1283,6 +1354,7 @@
     // 正在解码的那条随 voiceCurrent 置空而作废（解码回调里会比对），delay / 等待位在下面清掉
     for (var i = 0; i < voiceDelayTimers.length; i++) clearTimeout(voiceDelayTimers[i]);
     voiceDelayTimers = [];
+    voiceDelayDue = [];
     voiceQueued = null;
     var cur = voiceCurrent;
     voiceCurrent = null;
@@ -1316,12 +1388,13 @@
     var timer = setTimeout(function () {
       try {
         var at = voiceDelayTimers.indexOf(timer);
-        if (at >= 0) voiceDelayTimers.splice(at, 1);
+        if (at >= 0) { voiceDelayTimers.splice(at, 1); voiceDelayDue.splice(at, 1); }
         if (currentLang() !== lang) return; // 等待期间切了语言：这条作废
         voiceRequest(typeId, priority);
       } catch (e) { /* ignore */ }
     }, delay * 1000);
     voiceDelayTimers.push(timer);
+    voiceDelayDue.push(now + delay * 1000);
   }
 
   /* ───────────── 页面可见性 ───────────── */

@@ -331,6 +331,58 @@
  *   设置面板：增加"重新开始"按钮（i18n.t('reset')），点一次变成确认态（i18n.t('resetConfirm')，3 秒后恢复），再点 → resetProgress()
  * i18n 新增：t('level' | 'levelUp' | 'unlocked' | 'reset' | 'resetConfirm')
  * 语音新增 key：'ui.levelup'、'ui.struggle'、'ui.escape'、'item.shield'、'item.net'，以及四种新生物的捕获播报和自我介绍
+ *
+ * ───────────── 贝壳升级、泡泡升级与道具的作用对象（v10） ─────────────
+ *
+ * Game.state.gear = { shell, bubble }   贝壳等级、泡泡等级，都是 1 ~ 5，随存档保存（save 里加 gear）；resetProgress 回到 1 / 1
+ * Game.shell()  → 当前贝壳定义 CONFIG.SHELLS[gear.shell - 1]：
+ *     { id, name, nameEn, style, speed, maxBubbles, shots, starBonus }
+ *     style       这种贝壳吐出的泡泡样式：'plain' | 'pearl' | 'rainbow' | 'gold' | 'star' —— 贝壳升级后泡泡的样子跟着变
+ *     speed       泡泡飞行速度倍率（× BUBBLE_SPEED）
+ *     maxBubbles  同时在飞的泡泡上限（原来固定为 4）
+ *     shots       每次点击吐出的泡泡数：> 1 时，多出来的泡泡自动飞向离点击处最近的"其他"生物（没有就散开落在旁边）
+ *     starBonus   每次捕获额外加的星星
+ * Game.bubbleLevel() → 当前泡泡等级定义 CONFIG.BUBBLE_LEVELS[gear.bubble - 1]：{ size, tough }
+ *     size   泡泡半径倍率（与难度、超级泡泡的倍率相乘）
+ *     tough  结实程度：挣扎限时 × tough，大家伙掉层间隔 × tough
+ * 升级只能通过两种道具（立即型，用掉才生效）：
+ *   pearl 升级珍珠（作用于贝壳）：gear.shell += 1；soap 泡泡水（作用于泡泡）：gear.bubble += 1
+ *   已满级时 useItem 返回 false、不消耗；满级后不再掉落、过关也不再赠送。
+ *   使用成功 → 庆祝 { kind:'upgrade', what:'shell'|'bubble', level:新等级, shell:当前贝壳定义, time, duration:3 }
+ *     → Audio.play('upgrade')、Audio.say(what === 'shell' ? 'ui.shellup' : 'ui.bubbleup', { priority: 1, delay: 0.5 })、存档
+ *   来源：CONFIG.LEVELS[n-1].gifts 是"升到这一关时赠送"的道具 id（每次过关都送，与 items 的"新解锁送 1 个"并列；
+ *     levelUp 庆祝的 items 数组里也要包含它们）；另外可以随机掉落（weight 很低，且库存里已有同种时不掉）。
+ *   Game.unlockLevel('pearl' | 'soap') 取第一次出现在 gifts 里的关卡。
+ *
+ * 【道具的作用对象】ITEMS 每项新增 target：'shell' 作用于贝壳 | 'bubble' 作用于泡泡 | 'sea' 作用于整片海
+ *   shell ：magnet 小磁铁、rain 泡泡雨、net 彩虹网、triple 三连发、pearl 升级珍珠
+ *   bubble：giant 超级泡泡、shield 泡泡护盾、soap 泡泡水
+ *   sea   ：freeze 冰雪花、double 双倍星星、bait 小鱼饵
+ *   使用道具时（Entities.useItem）：道具图标从道具栏位置飞到作用对象上（shell → 贝壳；bubble → 贝壳嘴上方冒出的一个大泡泡；
+ *   sea → 屏幕中央散开），约 0.5 秒，到达后才播放原有的使用特效。起点由 main 传入：useItem(world, item, view, from)，
+ *   from = { x, y } 可省略（省略时从贝壳上方出现）。UI 提供 Game.UI.itemSlotCenter(itemId, view) → { x, y } | null 供 main 取起点。
+ *   持续型道具生效期间，效果要"看得见地"挂在对象上：
+ *     shell 类 → Art.drawLauncher 的 opts.effects（生效中的 shell 类道具 id 数组），如磁铁吸在贝壳上、三连发时贝壳嘴变成三个
+ *     bubble 类 → Art.drawBubble 的 opts（giant 更大、shield 金色护盾边）
+ *   新道具 triple 三连发（持续，作用于贝壳）：每次点击吐 item.shots 个泡泡（与贝壳自带的 shots 取较大值），扇形飞向点击处及其两侧最近的生物
+ *
+ * Art 变更（旧调用方式必须继续可用）：
+ *   drawLauncher(ctx, x, y, angle, t, recoil, opts)   opts 可选 { tier: 1~5 贝壳等级, effects: [道具 id...] }
+ *       五级外观：1 粉色小贝壳（现状）| 2 珍珠贝（珠光白 + 一颗珍珠）| 3 彩虹贝（彩虹条纹）| 4 黄金贝（金色 + 小皇冠）| 5 星光贝（深蓝星空 + 星光环绕）
+ *   drawBubble(ctx, x, y, r, t, opts)                 opts 可选 { style: 'plain'|'pearl'|'rainbow'|'gold'|'star', level: 1~5 泡泡等级, shield: bool }
+ *       style 决定色泽与点缀；level 越高高光与小闪光越多（不改变半径，半径由调用方算好）；都要保持半透明、看得清里面的生物
+ *   drawItemIcon 新增 'pearl'（发光的珍珠，带向上的小箭头）、'soap'（一瓶泡泡水 + 吹泡泡圈，带向上的小箭头）、'triple'（三个并排的泡泡/三叉喷口）
+ *   drawTargetBadge(ctx, target, x, y, r)             道具按钮上的作用对象小角标：'shell' 小贝壳 | 'bubble' 小泡泡 | 'sea' 小波浪
+ * Audio.play 新增：'upgrade'（升级：上行的魔法音阶 + 结实的"叮"，约 1.2 秒）；'itemUse' 的 id 新增 'triple'（三连"啵啵啵"）、
+ *   'pearl' 和 'soap'（短促的"注入"音，随后由 'upgrade' 接上）；'itemFly'（道具飞向对象的轻快"咻"，约 0.4 秒）
+ * UI 新增：
+ *   道具按钮左上角画作用对象角标（Art.drawTargetBadge，缺失时自己画兜底）
+ *   HUD 或发射器附近显示贝壳等级与泡泡等级（图形化：小贝壳图标 + 小泡泡图标，各带 1~5 颗小点/星；不挡发射器和道具栏）
+ *   upgrade 庆祝层：中央画升级后的贝壳（Art.drawLauncher，tier）正在吐出新样式的泡泡（Art.drawBubble，style / level），
+ *     大字 i18n.t('shellUp') 或 i18n.t('bubbleUp')，下方贝壳名 Game.i18n.shellName(shell) 和等级星；比 levelUp 短小，不拦截点击
+ *   Game.UI.itemSlotCenter(itemId, view)
+ * i18n 新增：t('shellUp' | 'bubbleUp')；Game.i18n.shellName(shell)
+ * 语音新增 key：'ui.shellup'、'ui.bubbleup'、'item.triple'、'item.pearl'、'item.soap'
  */
 (function () {
   'use strict';
@@ -383,7 +435,13 @@
       'item.net':       'Rainbow net! Catch them all!',
       'ui.levelup':     'Level up! New friends and new items are here!',
       'ui.struggle':    "It's wiggling! Quick, tap the bubble again!",
-      'ui.escape':      'Oops, it popped the bubble! Try again!'
+      'ui.escape':      'Oops, it popped the bubble! Try again!',
+      // v10：贝壳与泡泡升级
+      'ui.shellup':     'The shell leveled up! Look, the bubbles changed too!',
+      'ui.bubbleup':    'The bubbles leveled up! Bigger and stronger!',
+      'item.triple':    'Triple shot! Three bubbles at a time!',
+      'item.pearl':     'A magic pearl for our shell!',
+      'item.soap':      'Bubble soap! Pour it in!'
     },
 
     // 界面语音（v4）：key 即 Game.VOICE_DATA / Audio.say 用的 key
@@ -410,7 +468,13 @@
       'item.net':       '彩虹网！把它们全都网起来！',
       'ui.levelup':     '过关啦！新的朋友和新的道具来啦！',
       'ui.struggle':    '它在挣扎！快再点一点泡泡！',
-      'ui.escape':      '哎呀，泡泡被戳破啦！再试一次吧！'
+      'ui.escape':      '哎呀，泡泡被戳破啦！再试一次吧！',
+      // v10：贝壳与泡泡升级
+      'ui.shellup':     '贝壳升级啦！你看，泡泡也变样啦！',
+      'ui.bubbleup':    '泡泡升级啦！又大又结实！',
+      'item.triple':    '三连发！一次吐三个泡泡！',
+      'item.pearl':     '神奇的珍珠，送给小贝壳！',
+      'item.soap':      '泡泡水，倒进去！'
     },
 
     // 大型鱼（big:true）相关
@@ -435,19 +499,35 @@
     // ── 关卡（v9）：字段含义见顶部契约。fish / items 是"这一关新解锁"的 ──
     POP_MIN_TIME: 1.6,           // 挣扎限时的下限（秒），再凶也给孩子这么多时间
     LEVELS: [
-      { goal: 20,  speed: 0.85, pop: 0,    rare: 1,   fish: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'starfish'], items: [] },
-      { goal: 30,  speed: 0.9,  pop: 0,    rare: 1,   fish: ['crab', 'snail', 'puffer', 'jelly'],                     items: ['giant'] },
-      { goal: 45,  speed: 0.95, pop: 0.6,  rare: 1,   fish: ['seahorse', 'angel', 'hermit', 'turtle', 'bigturtle'],   items: ['freeze'] },
-      { goal: 60,  speed: 1,    pop: 0.8,  rare: 1.2, fish: ['octopus', 'eel', 'lobster', 'shark'],                   items: ['shield'] },
-      { goal: 80,  speed: 1.05, pop: 1,    rare: 1.5, fish: ['lantern', 'penguin', 'whale', 'rainbow'],               items: ['magnet'] },
-      { goal: 100, speed: 1.1,  pop: 1.1,  rare: 1.8, fish: ['seal', 'sword', 'manta'],                               items: ['double'] },
-      { goal: 120, speed: 1.15, pop: 1.2,  rare: 2,   fish: ['dolphin', 'sunfish', 'narwhal'],                        items: ['rain'] },
-      { goal: 150, speed: 1.2,  pop: 1.35, rare: 2.3, fish: ['golden', 'squid'],                                      items: ['bait'] },
-      { goal: 180, speed: 1.25, pop: 1.5,  rare: 2.6, fish: ['seadragon', 'orca', 'hammerhead'],                      items: ['net'] },
-      { goal: 220, speed: 1.3,  pop: 1.7,  rare: 3,   fish: ['crystal', 'bluewhale'],                                 items: [] }
+      { goal: 20,  speed: 0.85, pop: 0,    rare: 1,   fish: ['orange', 'blue', 'pink', 'clown', 'shrimp', 'starfish'], items: [], gifts: [] },
+      { goal: 30,  speed: 0.9,  pop: 0,    rare: 1,   fish: ['crab', 'snail', 'puffer', 'jelly'],                     items: ['giant'], gifts: ['soap'] },
+      { goal: 45,  speed: 0.95, pop: 0.6,  rare: 1,   fish: ['seahorse', 'angel', 'hermit', 'turtle', 'bigturtle'],   items: ['freeze'], gifts: ['pearl'] },
+      { goal: 60,  speed: 1,    pop: 0.8,  rare: 1.2, fish: ['octopus', 'eel', 'lobster', 'shark'],                   items: ['shield'], gifts: ['soap'] },
+      { goal: 80,  speed: 1.05, pop: 1,    rare: 1.5, fish: ['lantern', 'penguin', 'whale', 'rainbow'],               items: ['magnet'], gifts: ['pearl'] },
+      { goal: 100, speed: 1.1,  pop: 1.1,  rare: 1.8, fish: ['seal', 'sword', 'manta'],                               items: ['double', 'triple'], gifts: ['soap'] },
+      { goal: 120, speed: 1.15, pop: 1.2,  rare: 2,   fish: ['dolphin', 'sunfish', 'narwhal'],                        items: ['rain'], gifts: ['pearl'] },
+      { goal: 150, speed: 1.2,  pop: 1.35, rare: 2.3, fish: ['golden', 'squid'],                                      items: ['bait'], gifts: ['soap'] },
+      { goal: 180, speed: 1.25, pop: 1.5,  rare: 2.6, fish: ['seadragon', 'orca', 'hammerhead'],                      items: ['net'], gifts: ['pearl'] },
+      { goal: 220, speed: 1.3,  pop: 1.7,  rare: 3,   fish: ['crystal', 'bluewhale'],                                 items: [], gifts: [] }
     ],
     // 无尽关：最后一关之后每关在上一关基础上递增，直到封顶
     LEVEL_ENDLESS: { goal: 30, speed: 0.03, speedMax: 1.6, pop: 0.05, popMax: 2.2 },
+
+    // ── 贝壳与泡泡的等级（v10）：字段含义见顶部契约 ──
+    SHELLS: [
+      { id: 'pink',    name: '小贝壳', nameEn: 'Little Shell',  style: 'plain',   speed: 1,    maxBubbles: 4, shots: 1, starBonus: 0 },
+      { id: 'pearl',   name: '珍珠贝', nameEn: 'Pearl Shell',   style: 'pearl',   speed: 1.15, maxBubbles: 5, shots: 1, starBonus: 0 },
+      { id: 'rainbow', name: '彩虹贝', nameEn: 'Rainbow Shell', style: 'rainbow', speed: 1.3,  maxBubbles: 6, shots: 1, starBonus: 0 },
+      { id: 'gold',    name: '黄金贝', nameEn: 'Golden Shell',  style: 'gold',    speed: 1.4,  maxBubbles: 6, shots: 1, starBonus: 1 },
+      { id: 'star',    name: '星光贝', nameEn: 'Star Shell',    style: 'star',    speed: 1.5,  maxBubbles: 8, shots: 2, starBonus: 1 }
+    ],
+    BUBBLE_LEVELS: [
+      { size: 1,    tough: 1 },
+      { size: 1.08, tough: 1.15 },
+      { size: 1.16, tough: 1.3 },
+      { size: 1.24, tough: 1.5 },
+      { size: 1.32, tough: 1.75 }
+    ],
 
     // ── 道具（v7）──
     ITEM_DROP_BIG: 0.6,          // 捕获大家伙时爆出道具的基础概率
@@ -458,14 +538,17 @@
     ITEM_MAX_STACK: 9,           // 每种道具最多存几个
     ITEM_DROP_ANIM: 2.2,         // 道具爆出动画时长（秒）
     ITEMS: [
-      { id: 'giant',  name: '超级泡泡', nameEn: 'Super Bubble', tier: 1, color: '#5ec8ff', weight: 5, duration: 12, bubbleScale: 2, mergeCount: 2 },
-      { id: 'freeze', name: '冰雪花',   nameEn: 'Snowflake', tier: 1,    color: '#9fe3ff', weight: 4, duration: 10, speedMul: 0.25 },
-      { id: 'magnet', name: '小磁铁',   nameEn: 'Magnet', tier: 2,       color: '#ff6b6b', weight: 4, duration: 12 },
-      { id: 'double', name: '双倍星星', nameEn: 'Double Stars', tier: 2, color: '#ffd23f', weight: 4, duration: 20, starMul: 2 },
-      { id: 'rain',   name: '泡泡雨',   nameEn: 'Bubble Rain', tier: 3,  color: '#7fb6ff', weight: 3, count: 12 },
-      { id: 'bait',   name: '小鱼饵',   nameEn: 'Fish Treats', tier: 3,  color: '#ff9f43', weight: 3, count: 8, rare: 1 },
-      { id: 'shield', name: '泡泡护盾', nameEn: 'Bubble Shield', tier: 2, color: '#ffcf5c', weight: 4, duration: 15 },
-      { id: 'net',    name: '彩虹网',   nameEn: 'Rainbow Net',   tier: 3, color: '#c58bff', weight: 2, merge: 3 }
+      { id: 'giant',  name: '超级泡泡', nameEn: 'Super Bubble', tier: 1, target: 'bubble', color: '#5ec8ff', weight: 5, duration: 12, bubbleScale: 2, mergeCount: 2 },
+      { id: 'freeze', name: '冰雪花',   nameEn: 'Snowflake', tier: 1, target: 'sea',    color: '#9fe3ff', weight: 4, duration: 10, speedMul: 0.25 },
+      { id: 'magnet', name: '小磁铁',   nameEn: 'Magnet', tier: 2, target: 'shell',       color: '#ff6b6b', weight: 4, duration: 12 },
+      { id: 'double', name: '双倍星星', nameEn: 'Double Stars', tier: 2, target: 'sea', color: '#ffd23f', weight: 4, duration: 20, starMul: 2 },
+      { id: 'rain',   name: '泡泡雨',   nameEn: 'Bubble Rain', tier: 3, target: 'shell',  color: '#7fb6ff', weight: 3, count: 12 },
+      { id: 'bait',   name: '小鱼饵',   nameEn: 'Fish Treats', tier: 3, target: 'sea',  color: '#ff9f43', weight: 3, count: 8, rare: 1 },
+      { id: 'shield', name: '泡泡护盾', nameEn: 'Bubble Shield', tier: 2, target: 'bubble', color: '#ffcf5c', weight: 4, duration: 15 },
+      { id: 'net',    name: '彩虹网',   nameEn: 'Rainbow Net',   tier: 3, target: 'shell', color: '#c58bff', weight: 2, merge: 3 },
+      { id: 'triple', name: '三连发',   nameEn: 'Triple Shot',   tier: 2, target: 'shell',  color: '#4fd1c5', weight: 3, duration: 12, shots: 3 },
+      { id: 'pearl',  name: '升级珍珠', nameEn: 'Upgrade Pearl', tier: 3, target: 'shell',  color: '#f6e7ff', weight: 1, upgrade: 'shell' },
+      { id: 'soap',   name: '泡泡水',   nameEn: 'Bubble Soap',   tier: 3, target: 'bubble', color: '#8fe3d0', weight: 1, upgrade: 'bubble' }
     ],
 
     // ── 游动方式（v8）：各方式的默认参数，生物可用 moveOpts 覆盖 ──
@@ -556,7 +639,8 @@
       pop: Math.min(E.popMax, base.pop + extra * E.pop),
       rare: base.rare,
       fish: extra ? [] : base.fish,
-      items: extra ? [] : base.items
+      items: extra ? [] : base.items,
+      gifts: extra ? [] : (base.gifts || [])
     };
   };
 
@@ -571,7 +655,7 @@
     var id = idOrObj && typeof idOrObj === 'object' ? idOrObj.id : idOrObj;
     var L = Game.CONFIG.LEVELS;
     for (var i = 0; i < L.length; i++) {
-      if (L[i].fish.indexOf(id) >= 0 || L[i].items.indexOf(id) >= 0) return i + 1;
+      if (L[i].fish.indexOf(id) >= 0 || L[i].items.indexOf(id) >= 0 || (L[i].gifts || []).indexOf(id) >= 0) return i + 1;
     }
     return 1;
   };
@@ -580,6 +664,20 @@
   Game.isUnlocked = function (idOrObj) {
     var lv = Game.state && Game.state.level;
     return Game.unlockLevel(idOrObj) <= Math.max(1, (lv && lv.n) || 1);
+  };
+
+  /** 当前贝壳定义（v10）。 */
+  Game.shell = function () {
+    var S = Game.CONFIG.SHELLS, g = Game.state && Game.state.gear;
+    var n = Math.floor(Number(g && g.shell) || 1);
+    return S[Math.max(1, Math.min(S.length, n)) - 1];
+  };
+
+  /** 当前泡泡等级定义（v10）。 */
+  Game.bubbleLevel = function () {
+    var B = Game.CONFIG.BUBBLE_LEVELS, g = Game.state && Game.state.gear;
+    var n = Math.floor(Number(g && g.bubble) || 1);
+    return B[Math.max(1, Math.min(B.length, n)) - 1];
   };
 
   /** 按 id 取道具定义（v7），没有则返回 null。 */

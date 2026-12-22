@@ -183,6 +183,8 @@
       case 'diffHint.normal': return '适合大多数小朋友';
       case 'diffHint.hard': return '小鱼游得快，泡泡小，星星多';
       case 'itemGet': return '得到道具！';
+      case 'shellUp': return '贝壳升级！';
+      case 'bubbleUp': return '泡泡升级！';
       case 'level': return '第 {n} 关';
       case 'levelUp': return '过关啦！';
       case 'unlocked': return '新解锁';
@@ -437,11 +439,14 @@
     R(ctx);
   }
 
-  function artBubble(ctx, x, y, r, t) {
+  function artBubble(ctx, x, y, r, t, opts) {
     var A = Game.Art;
     if (A && typeof A.drawBubble === 'function') {
       var d = saveDepth;
-      try { A.drawBubble(ctx, x, y, r, t); return; } catch (e) { saveDepth = d; }
+      try {
+        if (opts) A.drawBubble(ctx, x, y, r, t, opts); else A.drawBubble(ctx, x, y, r, t);
+        return;
+      } catch (e) { saveDepth = d; }
     }
     S(ctx);
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
@@ -946,6 +951,7 @@
     R(ctx);
 
     drawItemBar(ctx, state, view, t);
+    drawGearInfo(ctx, state, view, t);
   }
 
   function tapHUD(x, y, state, view) {
@@ -1159,6 +1165,8 @@
         ctx.beginPath(); ctx.arc(0, 0, r - lw / 2, -PI / 2, -PI / 2 + TAU * fr); ctx.stroke();
       }
       artItem(ctx, item, 0, 0, r * 0.62, t);
+      // 左上角：作用对象角标（贝壳 / 泡泡 / 整片海），不盖住图标主体和右下角的数量
+      if (item.target) artTarget(ctx, item.target, -r * 0.7, -r * 0.7, Math.max(r * 0.3, 9));
       // 数量角标（1 也显示；库存 0 只是在生效时不显示）
       if (count > 0) {
         var br = Math.max(r * 0.36, 10);
@@ -2439,6 +2447,285 @@
     R(ctx);
   }
 
+  // ───────────── v10：作用对象角标 / 贝壳与泡泡等级 ─────────────
+  function artTarget(ctx, target, x, y, r) {
+    var A = Game.Art;
+    if (A && typeof A.drawTargetBadge === 'function') {
+      var d = saveDepth;
+      try { A.drawTargetBadge(ctx, target, x, y, r); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    ctx.translate(x, y);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1, r * 0.16);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (target === 'shell') {
+      // 小贝壳：扇形 + 几道棱
+      ctx.strokeStyle = '#e0649a';
+      ctx.stroke();
+      ctx.fillStyle = '#ff9ec4';
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.5);
+      ctx.arc(0, r * 0.5, r * 0.95, PI * 1.17, PI * 1.83);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.5); ctx.lineTo(0, -r * 0.42);
+      ctx.moveTo(0, r * 0.5); ctx.lineTo(-r * 0.45, -r * 0.22);
+      ctx.moveTo(0, r * 0.5); ctx.lineTo(r * 0.45, -r * 0.22);
+      ctx.stroke();
+    } else if (target === 'bubble') {
+      // 小泡泡：圆圈 + 高光
+      ctx.strokeStyle = '#3fa9f5';
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(94,200,255,0.45)';
+      ctx.beginPath(); ctx.arc(0, 0, r * 0.56, 0, TAU); ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(-r * 0.2, -r * 0.22, r * 0.14, 0, TAU); ctx.fill();
+    } else {
+      // 整片海：两道小波浪
+      ctx.strokeStyle = '#2f8fd6';
+      ctx.stroke();
+      for (var i = 0; i < 2; i++) {
+        var yy = -r * 0.22 + i * r * 0.44;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.6, yy);
+        ctx.quadraticCurveTo(-r * 0.3, yy - r * 0.34, 0, yy);
+        ctx.quadraticCurveTo(r * 0.3, yy + r * 0.34, r * 0.6, yy);
+        ctx.stroke();
+      }
+    }
+    R(ctx);
+  }
+
+  function gearLv(state, key) {
+    var g = state ? state.gear : null;
+    return clamp(Math.floor(num(g ? g[key] : 1, 1)), 1, 5);
+  }
+
+  // 等级指示：发射器右侧、右下角安全区内，与左侧道具栏对称。两行：小贝壳 + 5 个点、小泡泡 + 5 个点。
+  // 只是显示，不吃点击（点它照常发射泡泡）。
+  var GI = { x: 0, y: 0, w: 0, h: 0, ir: 0, dr: 0, pitch: 0, rowH: 0, pad: 0 };
+  function gearLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8);
+    GI.ir = Math.max(15 * s, 10);
+    GI.dr = Math.max(5.5 * s, 3.6);
+    GI.pitch = GI.dr * 2.7;
+    GI.pad = Math.max(8 * s, 5);
+    GI.rowH = GI.ir * 2 + Math.max(4 * s, 3);
+    GI.w = GI.pad * 2 + GI.ir * 2 + GI.dr * 1.6 + GI.pitch * 4 + GI.dr * 2;
+    GI.h = GI.pad * 1.4 + GI.rowH * 2;
+    GI.x = w - m - GI.w;
+    GI.y = h - m - GI.h;
+    return GI;
+  }
+  function drawGearInfo(ctx, state, view, t) {
+    var L = gearLayout(view);
+    S(ctx);
+    ctx.fillStyle = 'rgba(10,50,110,0.42)';
+    rr(ctx, L.x, L.y, L.w, L.h, Math.min(L.h * 0.3, L.rowH * 0.6));
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.2, L.dr * 0.3);
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+    ctx.stroke();
+    for (var row = 0; row < 2; row++) {
+      var lv = gearLv(state, row === 0 ? 'shell' : 'bubble');
+      var cy = L.y + L.pad * 0.7 + L.rowH * (row + 0.5);
+      artTarget(ctx, row === 0 ? 'shell' : 'bubble', L.x + L.pad + L.ir, cy, L.ir);
+      var dx0 = L.x + L.pad + L.ir * 2 + L.dr * 1.6 + L.dr;
+      for (var i = 0; i < 5; i++) {
+        var on = i < lv;
+        ctx.fillStyle = on ? '#ffd84d' : 'rgba(255,255,255,0.28)';
+        ctx.beginPath(); ctx.arc(dx0 + i * L.pitch, cy, on ? L.dr : L.dr * 0.8, 0, TAU); ctx.fill();
+        if (on) {
+          ctx.lineWidth = Math.max(1, L.dr * 0.28);
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+        }
+      }
+    }
+    R(ctx);
+  }
+
+  // 给 main 用：某个道具当前在道具栏里的按钮中心（画布坐标）；不在栏里返回 null
+  function itemSlotCenter(itemId, view) {
+    try {
+      var state = Game.state;
+      if (!state) return null;
+      var v = getView(view);
+      if (!v) return null;
+      itemLayout(v);
+      var di = dropItem(state);
+      var k = slotIndex(state, itemId, di ? di.id : null);
+      if (k < 0) return null;
+      return { x: slotX(k) + v.ox, y: slotY(k) + v.oy };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // ───────────── v10：升级庆祝（贝壳 / 泡泡） ─────────────
+  function artLauncher(ctx, x, y, t, recoil, tier) {
+    var A = Game.Art;
+    if (A && typeof A.drawLauncher === 'function') {
+      var d = saveDepth;
+      try {
+        LOPT.tier = tier;
+        A.drawLauncher(ctx, x, y, -PI / 2, t, recoil, LOPT);
+        return;
+      } catch (e) { saveDepth = d; }
+    }
+    return false;
+  }
+  var LOPT = { tier: 1 };
+  var BOPT = { style: 'plain', level: 1 };
+
+  function drawUpgrade(ctx, c, state, view, t, time, dur) {
+    var w = view.w, h = view.h, s = view.s;
+    var out = clamp((dur - time) / 0.4, 0, 1);
+    if (out <= 0) return;
+    var fadeIn = clamp(time / 0.25, 0, 1);
+    var isShell = c.what !== 'bubble';
+    var level = clamp(Math.floor(num(c.level, gearLv(state, isShell ? 'shell' : 'bubble'))), 1, 5);
+    var shell = c.shell || null;
+    if (!shell) { try { if (typeof Game.shell === 'function') shell = Game.shell(); } catch (e) { shell = null; } }
+    var tier = isShell ? level : gearLv(state, 'shell');
+    var m = Math.max(12 * s, 8);
+    var cx = w / 2;
+    var i;
+
+    // 布局：大字 / 贝壳吐泡泡的小场景 / 贝壳名 / 5 颗等级星，整体居中
+    var T = Math.min(Math.max(72 * s, 32), h * 0.13);
+    var g = T * 0.22;
+    var sname = '';
+    if (isShell && shell) {
+      try { var n18 = Game.i18n; sname = (n18 && typeof n18.shellName === 'function') ? String(n18.shellName(shell) || '') : String(shell.name || ''); }
+      catch (e2) { sname = String(shell.name || ''); }
+    }
+    var nmS = sname ? T * 0.56 : 0;
+    var starR = T * 0.3;
+    var fixedH = T * 1.3 + g + g + (sname ? nmS * 1.3 + g * 0.5 : 0) + starR * 2.2;
+    var Hs = clamp(h - m * 2 - fixedH, 90, Math.max(300 * s, 150));
+    var total = fixedH + Hs;
+    var top = Math.max(m, (h - total) / 2);
+    var titleY = top + T * 0.65;
+    var sceneTop = top + T * 1.3 + g, sceneBot = sceneTop + Hs;
+    var nameY = sceneBot + g + nmS * 0.65;
+    var starY = sceneBot + g + (sname ? nmS * 1.3 + g * 0.5 : 0) + starR * 1.1;
+
+    S(ctx);
+    // 1) 轻轻压暗 + 柔和的旋转光芒
+    ctx.globalAlpha = out * fadeIn * 0.36;
+    ctx.fillStyle = '#1a1466';
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
+    var scY = (sceneTop + sceneBot) / 2;
+    S(ctx);
+    ctx.translate(cx, scY);
+    ctx.rotate(time * 0.3);
+    ctx.globalAlpha = out * fadeIn * 0.2;
+    ctx.fillStyle = isShell ? '#ffd1e6' : '#bfe9ff';
+    var reach = Hs * 1.25;
+    for (i = 0; i < 12; i++) {
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(reach, -reach * 0.1);
+      ctx.lineTo(reach, reach * 0.1);
+      ctx.closePath();
+      ctx.fill();
+      ctx.rotate(TAU / 12);
+    }
+    R(ctx);
+    ctx.globalAlpha = out * 0.55;
+    ctx.fillStyle = '#fff8dc';
+    ctx.beginPath(); ctx.arc(cx, scY, Hs * 0.5 * easeOutBack(time / 0.45), 0, TAU); ctx.fill();
+
+    // 2) 贝壳（升级后的样子）朝上吐出新样式的泡泡
+    ctx.globalAlpha = out;
+    var e = easeOutBack(time / 0.45);
+    var baseR = 54 * s;                                   // Art.drawLauncher 的外壳半径
+    var k = clamp(Hs * 0.2 / baseR, 0.8, 2.4);
+    var ly = sceneBot - baseR * k * 1.15;
+    var cyc = frac(Math.max(0, time - 0.35) / 1.25);
+    var recoil = time > 0.35 ? clamp(1 - cyc * 4, 0, 1) : 0;
+    if (e > 0.02) {
+      S(ctx);
+      ctx.translate(cx, ly);
+      ctx.scale(k * e, k * e);
+      if (artLauncher(ctx, 0, 0, t, recoil, tier) === false) {
+        // 兜底：一个简单的扇形贝壳
+        ctx.fillStyle = '#ff9ec4';
+        ctx.beginPath();
+        ctx.moveTo(0, baseR * 0.6);
+        ctx.arc(0, baseR * 0.6, baseR * 1.3, PI * 1.15, PI * 1.85);
+        ctx.closePath();
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.5, baseR * 0.08);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+      R(ctx);
+    }
+    if (time > 0.35) {
+      BOPT.style = (shell && shell.style) ? shell.style : 'plain';
+      BOPT.level = isShell ? gearLv(state, 'bubble') : level;
+      var rb = Math.min(Hs * 0.2, w * 0.16);
+      var y0 = ly - baseR * k * 1.1, y1 = sceneTop + rb;
+      var rise = 1 - (1 - cyc) * (1 - cyc);
+      ctx.globalAlpha = out * clamp((1 - cyc) / 0.25, 0, 1);
+      artBubble(ctx, cx + Math.sin(time * 3) * rb * 0.12, y0 + (y1 - y0) * rise, rb * (0.35 + 0.65 * clamp(cyc * 2.5, 0, 1)), t, BOPT);
+      ctx.globalAlpha = out;
+    }
+    // 几颗环绕的小闪光
+    for (i = 0; i < 6; i++) {
+      var a = time * 0.9 + i * TAU / 6;
+      artSparkle(ctx, cx + Math.cos(a) * Math.min(Hs * 0.62, w * 0.42), scY + Math.sin(a) * Hs * 0.42,
+        Math.max(6, T * (0.16 + 0.05 * Math.sin(time * 5 + i))) * e, '#ffffff', out);
+    }
+
+    // 3) 大字
+    var title = tr(isShell ? 'shellUp' : 'bubbleUp');
+    var te = easeOutBack((time - 0.1) / 0.4);
+    if (te > 0.02) {
+      var ts = fitSize(ctx, title, T, w * 0.9);
+      S(ctx);
+      ctx.translate(cx, titleY - Math.abs(Math.sin(time * 4)) * ts * 0.06);
+      ctx.scale(te, te);
+      ctx.font = 'bold ' + ts + 'px ' + FF;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = ts * 0.3;
+      ctx.strokeStyle = isShell ? '#b3246b' : '#0b5fa8';
+      ctx.strokeText(title, 0, 0);
+      ctx.lineWidth = ts * 0.13;
+      ctx.strokeStyle = '#ffffff';
+      ctx.strokeText(title, 0, 0);
+      ctx.fillStyle = isShell ? '#ff8fc0' : '#6fd0ff';
+      ctx.fillText(title, 0, 0);
+      R(ctx);
+    }
+
+    // 4) 贝壳名 + 5 颗等级星（亮起 level 颗，最新的一颗最后弹出）
+    if (sname && time > 0.45) {
+      ctx.globalAlpha = out * clamp((time - 0.45) / 0.2, 0, 1);
+      txt(ctx, sname, cx, nameY, fitSize(ctx, sname, nmS, w * 0.86), '#ffffff', '#0b4f8a', 0.28);
+      ctx.globalAlpha = out;
+    }
+    var pitch = Math.min(starR * 2.5, (w - m * 2) / 5);
+    for (i = 0; i < 5; i++) {
+      var lit = i < level;
+      var se = easeOutBack((time - 0.5 - i * 0.1 - (i === level - 1 ? 0.25 : 0)) / 0.35);
+      if (se <= 0.02) continue;
+      var sr2 = starR * se * (i === level - 1 ? 1 + 0.1 * Math.sin(time * 6) : 1);
+      artStar(ctx, cx + (i - 2) * pitch, starY, lit ? sr2 : sr2 * 0.8, 0, out * (lit ? 1 : 0.28));
+    }
+    R(ctx);
+  }
+
   // ───────────── v9：过关庆祝（解锁展示） ─────────────
   var GL_LVL = newGL();
   var NF_LV = [];
@@ -2665,6 +2952,7 @@
     var dur = Math.max(0.1, num(c.duration, 2));
     if (c.kind === 'bigCatch') { drawBigCatch(ctx, c, view, t, time, dur); return; }
     if (c.kind === 'levelUp') { drawLevelUp(ctx, c, view, t, time, dur); return; }
+    if (c.kind === 'upgrade') { drawUpgrade(ctx, c, state, view, t, time, dur); return; }
     if (c.kind !== 'newFriend' && c.kind !== 'milestone') return;   // 未知 kind：什么都不画
     var enter = easeOutBack(time / 0.45);
     var alpha = clamp((dur - time) / 0.4, 0, 1) * clamp(time / 0.12, 0, 1);
@@ -2982,6 +3270,7 @@
   Game.UI = {
     draw: draw,
     handleTap: handleTap,
-    handleDrag: handleDrag
+    handleDrag: handleDrag,
+    itemSlotCenter: itemSlotCenter
   };
 })();

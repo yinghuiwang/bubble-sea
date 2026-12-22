@@ -33,6 +33,8 @@
       off: 'Off',
       itemGet: 'New item!',
       level: 'Level {n}',
+      shellUp: 'Shell Upgrade!',
+      bubbleUp: 'Bubble Upgrade!',
       levelUp: 'Level Up!',
       unlocked: 'New!',
       reset: 'Start over',
@@ -65,6 +67,8 @@
       off: '关',
       itemGet: '得到道具！',
       level: '第 {n} 关',
+      shellUp: '贝壳升级！',
+      bubbleUp: '泡泡升级！',
       levelUp: '过关啦！',
       unlocked: '新解锁',
       reset: '重新开始',
@@ -133,6 +137,12 @@
     itemName: function (item) {
       if (!item) return '';
       return (i18n.lang === 'en' ? item.nameEn : item.name) || item.name || item.nameEn || '';
+    },
+
+    /** 贝壳名字（v10）。 */
+    shellName: function (shell) {
+      if (!shell) return '';
+      return (i18n.lang === 'en' ? shell.nameEn : shell.name) || shell.name || shell.nameEn || '';
     },
 
     isCJK: function () { return i18n.lang === 'zh'; }

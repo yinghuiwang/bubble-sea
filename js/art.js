@@ -2740,13 +2740,44 @@
 
   /* ───────────── 泡泡 / 星星 / 闪光 ───────────── */
 
-  function drawBubble(ctx, x, y, r, t) {
+  // 泡泡样式（v10）：[渐变 4 个色标, 边线, 光泽 1, 光泽 2, 高光]。plain 就是原来的配色，一个字都不能改。
+  var BUBBLE_STYLES = {
+    plain: {
+      g0: 'rgba(255,255,255,0.10)', g1: 'rgba(200,240,255,0.16)', g2: 'rgba(170,228,255,0.42)', g3: 'rgba(255,255,255,0.75)',
+      edge: 'rgba(255,255,255,0.85)', s1: 'rgba(255,170,220,0.45)', s2: 'rgba(160,255,220,0.4)', hi: 'rgba(255,255,255,0.9)'
+    },
+    pearl: {
+      g0: 'rgba(255,255,255,0.14)', g1: 'rgba(255,226,244,0.24)', g2: 'rgba(238,208,250,0.5)', g3: 'rgba(255,255,255,0.88)',
+      edge: 'rgba(255,250,255,0.95)', s1: 'rgba(255,160,205,0.55)', s2: 'rgba(140,195,255,0.55)', hi: 'rgba(255,255,255,0.95)'
+    },
+    rainbow: {
+      g0: 'rgba(255,255,255,0.10)', g1: 'rgba(215,240,255,0.16)', g2: 'rgba(190,225,255,0.38)', g3: 'rgba(255,255,255,0.75)',
+      edge: 'rgba(255,255,255,0.9)', s1: 'rgba(255,170,220,0.5)', s2: 'rgba(160,255,220,0.45)', hi: 'rgba(255,255,255,0.92)'
+    },
+    gold: {
+      g0: 'rgba(255,255,255,0.10)', g1: 'rgba(255,240,190,0.17)', g2: 'rgba(255,212,105,0.44)', g3: 'rgba(255,238,170,0.88)',
+      edge: 'rgba(255,200,70,0.95)', s1: 'rgba(255,170,90,0.5)', s2: 'rgba(255,235,140,0.55)', hi: 'rgba(255,249,220,0.96)'
+    },
+    star: {
+      g0: 'rgba(255,255,255,0.10)', g1: 'rgba(208,206,255,0.20)', g2: 'rgba(170,160,255,0.46)', g3: 'rgba(236,231,255,0.82)',
+      edge: 'rgba(232,226,255,0.92)', s1: 'rgba(255,170,235,0.5)', s2: 'rgba(150,215,255,0.5)', hi: 'rgba(255,255,255,0.94)'
+    }
+  };
+  // 小闪光的固定位置：角度(×PI)、半径比例。前 4 个给 level 用，后 5 个是 star 样式自带的
+  var BUBBLE_GLINTS = [1.62, 0.74, 0.3, 0.7, 0.92, 0.78, 1.9, 0.62, 1.25, 0.5, 0.05, 0.8, 0.6, 0.52, 1.78, 0.86, 0.45, 0.3];
+
+  function drawBubble(ctx, x, y, r, t, opts) {
     if (!ctx) return;
     r = num(r, 0);
     if (!(r > 0.3)) return;
     x = num(x, 0);
     y = num(y, 0);
     t = num(t, 0);
+    var styleId = (opts && typeof opts.style === 'string' &&
+      Object.prototype.hasOwnProperty.call(BUBBLE_STYLES, opts.style)) ? opts.style : 'plain';
+    var st = BUBBLE_STYLES[styleId];
+    var level = opts ? Math.round(clamp(num(opts.level, 1), 1, 5)) : 1;
+    var shield = !!(opts && opts.shield);
     ctx.save();
     try {
       var wob = sin(t * 5 + x * 0.01) * 0.03;
@@ -2759,29 +2790,65 @@
       var hiW = Math.min(r * 0.1, 4 + r * 0.035);
       var rim = Math.min(r * 0.08, 6 + r * 0.03) / r;   // 边缘亮圈的相对宽度
       var big = r > 120;
+      var i, ga, gr, gs, tw;
+      var alpha0 = ctx.globalAlpha;                      // 局部调透明度时都从这个基准算，避免来回乘除的误差
 
       var grad = ctx.createRadialGradient(-r * 0.25, -r * 0.3, r * 0.1, 0, 0, r);
-      grad.addColorStop(0, 'rgba(255,255,255,0.10)');
-      grad.addColorStop(Math.max(0.3, 1 - rim * 3.5), 'rgba(200,240,255,0.16)');
-      grad.addColorStop(1 - rim, 'rgba(170,228,255,0.42)');
-      grad.addColorStop(1, 'rgba(255,255,255,0.75)');
+      grad.addColorStop(0, st.g0);
+      grad.addColorStop(Math.max(0.3, 1 - rim * 3.5), st.g1);
+      grad.addColorStop(1 - rim, st.g2);
+      grad.addColorStop(1, st.g3);
       ctx.beginPath();
       ctx.arc(0, 0, r, 0, TAU);
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.lineWidth = Math.max(1, edgeW);
-      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.strokeStyle = st.edge;
       ctx.stroke();
+
+      if (styleId === 'rainbow') {
+        // 彩虹色的薄膜边：六段彩色弧贴着边缘慢慢转
+        ctx.lineCap = 'butt';
+        ctx.lineWidth = Math.max(1.5, edgeW * 1.7);
+        for (i = 0; i < 6; i++) {
+          ga = t * 0.3 + i * TAU / 6;
+          ctx.beginPath();
+          ctx.arc(0, 0, r - edgeW * 1.45, ga, ga + TAU / 6 + 0.02);
+          ctx.strokeStyle = RAINBOW[i];
+          ctx.globalAlpha = alpha0 * 0.72;
+          ctx.stroke();
+        }
+        ctx.globalAlpha = alpha0;
+      } else if (styleId === 'pearl') {
+        // 珠光：边缘内侧一圈柔和的粉、蓝晕彩
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1.5, edgeW * 1.8);
+        ctx.strokeStyle = 'rgba(255,150,205,0.6)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r - edgeW * 1.6, PI * 0.5, PI * 1.08);
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(130,190,255,0.6)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r - edgeW * 1.6, PI * 1.52, PI * 2.1);
+        ctx.stroke();
+      } else if (styleId === 'gold') {
+        // 金边内侧一圈暖色
+        ctx.lineWidth = Math.max(1, edgeW * 0.9);
+        ctx.strokeStyle = 'rgba(255,236,160,0.5)';
+        ctx.beginPath();
+        ctx.arc(0, 0, r - edgeW * 1.2, 0, TAU);
+        ctx.stroke();
+      }
 
       // 一点点彩虹光泽（大泡泡多几道，缓慢流动）
       ctx.lineCap = 'round';
       ctx.lineWidth = Math.max(1, sheenW);
       var drift = big ? sin(t * 0.8) * 0.06 : 0;
-      ctx.strokeStyle = 'rgba(255,170,220,0.45)';
+      ctx.strokeStyle = st.s1;
       ctx.beginPath();
       ctx.arc(0, 0, r - sheenW * 3.2, PI * (0.15 + drift), PI * (0.45 + drift));
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(160,255,220,0.4)';
+      ctx.strokeStyle = st.s2;
       ctx.beginPath();
       ctx.arc(0, 0, r - sheenW * 5, PI * (0.2 + drift), PI * (0.4 + drift));
       ctx.stroke();
@@ -2798,12 +2865,12 @@
 
       // 高光
       var hiR = r - hiW * 2.6;
-      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.strokeStyle = st.hi;
       ctx.lineWidth = Math.max(1, hiW);
       ctx.beginPath();
       ctx.arc(0, 0, hiR, PI * 1.12, PI * 1.38);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillStyle = st.hi;
       ctx.beginPath();
       ctx.arc(cos(PI * 1.47) * hiR, sin(PI * 1.47) * hiR, Math.max(0.5, hiW * 0.62), 0, TAU);
       ctx.fill();
@@ -2818,6 +2885,70 @@
         ctx.lineWidth = Math.max(1, hiW * 0.7);
         ctx.beginPath();
         ctx.arc(0, 0, hiR, PI * 0.08, PI * 0.2);
+        ctx.stroke();
+      }
+
+      // ── v10：等级越高，高光越亮、小闪光越多（1 级什么都不加）──
+      if (level > 1) {
+        // 第二道高光弧，等级越高越长越亮
+        ctx.strokeStyle = st.hi;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = Math.max(1, hiW * 0.5);
+        ctx.globalAlpha = alpha0 * (0.35 + level * 0.1);
+        ctx.beginPath();
+        ctx.arc(0, 0, hiR - hiW * 1.25, PI * (1.2 - level * 0.012), PI * (1.26 + level * 0.022));
+        ctx.stroke();
+        ctx.globalAlpha = alpha0;
+      }
+      var nGlint = level - 1;
+      var nStar = styleId === 'star' ? 5 : 0;
+      if (nGlint + nStar > 0) {
+        gs = clamp(r * 0.1, 2.5, 4 + r * 0.035);
+        for (i = 0; i < 9; i++) {
+          if (i < 4 ? i >= nGlint : nStar === 0) continue;
+          ga = BUBBLE_GLINTS[i * 2] * PI;
+          gr = BUBBLE_GLINTS[i * 2 + 1] * r;
+          tw = 0.5 + 0.5 * sin(t * 1.7 + i * 1.9);       // 慢慢明暗，不闪
+          sparklePath(ctx, cos(ga) * gr, sin(ga) * gr, gs * (0.65 + 0.45 * tw) * (i < 4 ? 1 : 0.8));
+          ctx.fillStyle = (i >= 4 && i % 2) ? 'rgba(255,244,170,0.95)' : (styleId === 'gold' ? 'rgba(255,248,205,0.95)' : 'rgba(255,255,255,0.95)');
+          ctx.globalAlpha = alpha0 * (0.45 + 0.5 * tw);
+          ctx.fill();
+        }
+        ctx.globalAlpha = alpha0;
+      }
+
+      // ── v10：护盾——外面套一圈金边，边上六颗慢慢转的小六边形 ──
+      if (shield) {
+        var sw = Math.max(1.5, edgeW * 1.3);
+        var sr = r + sw * 1.3;
+        ctx.lineWidth = sw;
+        ctx.strokeStyle = 'rgba(255,200,60,0.9)';
+        ctx.beginPath();
+        ctx.arc(0, 0, sr, 0, TAU);
+        ctx.stroke();
+        ctx.lineWidth = Math.max(1, sw * 0.4);
+        ctx.strokeStyle = 'rgba(255,244,190,0.9)';
+        ctx.beginPath();
+        ctx.arc(0, 0, sr, 0, TAU);
+        ctx.stroke();
+        var hx = clamp(r * 0.1, 3, 5 + r * 0.03);
+        ctx.beginPath();
+        for (i = 0; i < 6; i++) {
+          ga = t * 0.25 + i * TAU / 6;
+          var cx = cos(ga) * sr;
+          var cy = sin(ga) * sr;
+          for (var k = 0; k < 6; k++) {
+            var ha = ga + k * TAU / 6;
+            if (k === 0) ctx.moveTo(cx + cos(ha) * hx, cy + sin(ha) * hx);
+            else ctx.lineTo(cx + cos(ha) * hx, cy + sin(ha) * hx);
+          }
+          ctx.closePath();
+        }
+        ctx.lineJoin = 'round';
+        ctx.fillStyle = 'rgba(255,224,110,0.95)';
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, sw * 0.45);
+        ctx.strokeStyle = 'rgba(200,135,0,0.9)';
         ctx.stroke();
       }
     } catch (e) { /* ignore */ }
@@ -2915,21 +3046,45 @@
     g.closePath();
   }
 
-  function drawLauncher(ctx, x, y, angle, t, recoil) {
+  // 五级贝壳的配色与体型（v10）。第 1 级就是原来的粉色小贝壳，数值不能动。
+  var SHELL_TIERS = [
+    { scale: 1,    shell: '#ff9ec4', line: '#b8527f', ear: '#f07fae', belly: '#ffc4dc', ridge: '#e77aa8', ink: INK },
+    { scale: 1.05, shell: '#fff6fc', line: '#a488c2', ear: '#e6d2f2', belly: '#ffe4f2', ridge: '#d9c2ea', ink: INK },
+    { scale: 1.1,  shell: '#ffd166', line: '#8a4fae', ear: '#c9a0ff', belly: 'rgba(255,255,255,0.42)', ridge: 'rgba(255,255,255,0.75)', ink: INK },
+    { scale: 1.15, shell: '#ffd24a', line: '#b06e00', ear: '#f0a92e', belly: '#ffe98f', ridge: '#eda825', ink: INK },
+    { scale: 1.2,  shell: '#2f3f8f', line: '#161d52', ear: '#4a5bb8', belly: '#4458b6', ridge: '#7f92ea', ink: '#ffffff' }
+  ];
+  // 星光贝壳面上的小星星：x, y（× R）
+  var SHELL_STARS = [-0.62, -0.5, -0.2, -0.78, 0.3, -0.7, 0.68, -0.42, -0.78, 0.05, 0.8, 0.1, 0.0, -0.5, -0.4, 0.62, 0.45, 0.6];
+
+  function drawLauncher(ctx, x, y, angle, t, recoil, opts) {
     if (!ctx) return;
     x = num(x, 0);
     y = num(y, 0);
     angle = num(angle, -PI / 2);
     t = num(t, 0);
     recoil = clamp(num(recoil, 0), 0, 1);
+    var tier = opts ? Math.round(clamp(num(opts.tier, 1), 1, 5)) : 1;
+    var TH = SHELL_TIERS[tier - 1];
+    var fxMagnet = false;
+    var fxTriple = false;
+    var effects = opts ? opts.effects : null;
+    if (effects && typeof effects === 'object' && effects.length > 0) {
+      for (var ei = 0; ei < effects.length && ei < 32; ei++) {
+        if (effects[ei] === 'magnet') fxMagnet = true;
+        else if (effects[ei] === 'triple') fxTriple = true;
+      }
+    }
+    var savedLW = LW;
     ctx.save();
     try {
       var s = viewScale();
-      var R = 54 * s;
+      var R = 54 * s * TH.scale;
       var lw = Math.max(1.5, 3.4 * s);
-      var shell = '#ff9ec4';
-      var shellLine = '#b8527f';
-      var i;
+      var shell = TH.shell;
+      var shellLine = TH.line;
+      var ink = TH.ink;
+      var i, tw;
 
       ctx.translate(x, y);
       ctx.lineJoin = 'round';
@@ -2944,6 +3099,7 @@
       ctx.strokeStyle = '#d6a658';
       ctx.stroke();
 
+      ctx.save();
       // 身体朝瞄准方向倾斜；后坐时沿反方向缩一下
       var a = angle + PI / 2;
       a = Math.atan2(sin(a), cos(a));
@@ -2960,7 +3116,7 @@
       ctx.lineTo(R * 0.3, R * 0.98);
       ctx.lineTo(-R * 0.3, R * 0.98);
       ctx.closePath();
-      ctx.fillStyle = '#f07fae';
+      ctx.fillStyle = TH.ear;
       ctx.fill();
       ctx.lineWidth = lw;
       ctx.strokeStyle = shellLine;
@@ -2972,9 +3128,42 @@
       ctx.fill();
       ctx.save();
       ctx.clip();
+      if (tier === 3) {
+        // 彩虹贝：从铰合部放射出去的六道彩虹条纹
+        for (i = 0; i < 6; i++) {
+          var w0 = PI * 1.08 + i * (PI * 0.84 / 6);
+          var w1 = w0 + PI * 0.84 / 6 + 0.01;
+          ctx.beginPath();
+          ctx.moveTo(0, R * 0.88);
+          ctx.lineTo(cos(w0) * R * 2.4, R * 0.88 + sin(w0) * R * 2.4);
+          ctx.lineTo(cos(w1) * R * 2.4, R * 0.88 + sin(w1) * R * 2.4);
+          ctx.closePath();
+          ctx.fillStyle = RAINBOW[i];
+          ctx.fill();
+        }
+      } else if (tier === 2) {
+        // 珍珠贝：粉、蓝两团柔和的珠光
+        ctx.beginPath();
+        ctx.ellipse(-R * 0.5, -R * 0.1, R * 0.5, R * 0.6, 0.4, 0, TAU);
+        ctx.fillStyle = 'rgba(255,170,215,0.30)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(R * 0.55, -R * 0.4, R * 0.5, R * 0.55, -0.4, 0, TAU);
+        ctx.fillStyle = 'rgba(160,210,255,0.36)';
+        ctx.fill();
+      } else if (tier === 5) {
+        // 星光贝：深蓝壳面上慢慢明暗的小星星
+        for (i = 0; i < SHELL_STARS.length; i += 2) {
+          tw = 0.5 + 0.5 * sin(t * 1.5 + i * 1.3);
+          ctx.beginPath();
+          ctx.arc(SHELL_STARS[i] * R, SHELL_STARS[i + 1] * R, R * (0.022 + 0.022 * tw), 0, TAU);
+          ctx.fillStyle = (i % 4) ? '#fff3a0' : '#ffffff';
+          ctx.fill();
+        }
+      }
       ctx.beginPath();
       ctx.ellipse(0, R * 0.75, R * 0.9, R * 0.42, 0, 0, TAU);
-      ctx.fillStyle = '#ffc4dc';
+      ctx.fillStyle = TH.belly;
       ctx.fill();
       ctx.beginPath();
       ctx.ellipse(-R * 0.42, -R * 0.62, R * 0.3, R * 0.1, -0.5, 0, TAU);
@@ -2989,12 +3178,36 @@
         ctx.lineTo(cos(ra) * R * 0.97, sin(ra) * R * 0.97);
       }
       ctx.lineWidth = lw * 0.9;
-      ctx.strokeStyle = '#e77aa8';
+      ctx.strokeStyle = TH.ridge;
       ctx.stroke();
       shellPath(ctx, R);
       ctx.lineWidth = lw;
       ctx.strokeStyle = shellLine;
       ctx.stroke();
+
+      if (tier === 4) {
+        // 黄金贝：头顶一顶小皇冠
+        ctx.beginPath();
+        ctx.moveTo(-R * 0.3, -R * 0.98);
+        ctx.lineTo(-R * 0.37, -R * 1.33);
+        ctx.lineTo(-R * 0.16, -R * 1.15);
+        ctx.lineTo(0, -R * 1.42);
+        ctx.lineTo(R * 0.16, -R * 1.15);
+        ctx.lineTo(R * 0.37, -R * 1.33);
+        ctx.lineTo(R * 0.3, -R * 0.98);
+        ctx.closePath();
+        ctx.fillStyle = '#ffe35a';
+        ctx.fill();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = shellLine;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, -R * 1.1, R * 0.075, 0, TAU);
+        ctx.fillStyle = '#ff5e7e';
+        ctx.fill();
+        ctx.lineWidth = lw * 0.6;
+        ctx.stroke();
+      }
 
       // 眼睛：瞳孔看向瞄准方向
       var la = angle - lean;
@@ -3010,13 +3223,13 @@
           ctx.beginPath();
           ctx.arc(ex, ey + er * 0.3, er * 0.78, PI * 1.12, PI * 1.88);
           ctx.lineWidth = Math.max(lw, er * 0.3);
-          ctx.strokeStyle = INK;
+          ctx.strokeStyle = ink;
           ctx.stroke();
         } else if (blink) {
           ctx.beginPath();
           ctx.arc(ex, ey - er * 0.4, er * 0.78, PI * 0.15, PI * 0.85);
           ctx.lineWidth = Math.max(lw * 0.9, er * 0.26);
-          ctx.strokeStyle = INK;
+          ctx.strokeStyle = ink;
           ctx.stroke();
         } else {
           ctx.beginPath();
@@ -3054,16 +3267,114 @@
         ctx.fillStyle = MOUTH_IN;
         ctx.fill();
         ctx.lineWidth = lw * 0.8;
-        ctx.strokeStyle = INK;
+        ctx.strokeStyle = ink;
         ctx.stroke();
       } else {
         ctx.beginPath();
         ctx.arc(0, R * 0.22, R * 0.15, PI * 0.14, PI * 0.86);
         ctx.lineWidth = lw * 0.9;
-        ctx.strokeStyle = INK;
+        ctx.strokeStyle = ink;
         ctx.stroke();
       }
+
+      if (tier === 2) {
+        // 珍珠贝：嘴里含着一颗珍珠
+        ctx.beginPath();
+        ctx.arc(0, R * 0.4, R * 0.115, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+        ctx.lineWidth = lw * 0.7;
+        ctx.strokeStyle = shellLine;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(R * 0.03, R * 0.43, R * 0.06, 0, TAU);
+        ctx.fillStyle = 'rgba(255,170,215,0.45)';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-R * 0.035, R * 0.365, R * 0.03, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
+
+      if (fxMagnet) {
+        // 小磁铁吸在贝壳右侧，旁边两道慢慢扩散的吸力弧线
+        ctx.save();
+        ctx.translate(R * 1.02, R * 0.3);
+        ctx.rotate(0.9);
+        ctx.scale(R * 0.36, R * 0.36);
+        LW = lw / (R * 0.36);
+        iconMagnet(ctx, t);
+        ctx.restore();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = '#ff6b6b';
+        ctx.lineWidth = lw * 0.8;
+        for (i = 0; i < 2; i++) {
+          var mp = ((t * 0.6 + i * 0.5) % 1 + 1) % 1;
+          ctx.save();
+          ctx.globalAlpha *= clamp(sin(mp * PI) * 1.4, 0, 1) * 0.8;
+          ctx.beginPath();
+          ctx.arc(R * 1.3, -R * 0.02, R * (0.2 + mp * 0.3), -PI * 0.72, -PI * 0.12);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      ctx.restore();
+
+      // 以下画在不随身体倾斜的坐标里
+      if (tier > 1) {
+        // 升级后的贝壳：身边一两颗慢慢明暗的小闪光；星光贝是三颗绕着转的星光
+        var nOrb = tier === 5 ? 3 : (tier >= 3 ? 2 : 1);
+        for (i = 0; i < nOrb; i++) {
+          tw = 0.5 + 0.5 * sin(t * 1.8 + i * 2.2);
+          var ox, oy;
+          if (tier === 5) {
+            var oa = t * 0.6 + i * TAU / 3;
+            ox = cos(oa) * R * 1.45;
+            oy = -R * 0.15 + sin(oa) * R * 0.55;
+          } else {
+            ox = (i ? -1 : 1) * R * 1.08;
+            oy = -R * (i ? 0.62 : 0.95);
+          }
+          ctx.save();
+          ctx.globalAlpha *= 0.5 + 0.5 * tw;
+          sparklePath(ctx, ox, oy, R * (0.1 + 0.07 * tw));
+          ctx.fillStyle = tier === 5 ? (i === 1 ? '#fff3a0' : '#ffffff') : '#ffffff';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1, lw * 0.45);
+          ctx.strokeStyle = tier === 5 ? '#7f92ea' : shellLine;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      if (fxTriple) {
+        // 三连发：瞄准方向上扇形排开的三颗小泡泡
+        for (i = -1; i <= 1; i++) {
+          var ta = angle + i * 0.5;
+          var td = R * (1.5 + (i === 0 ? 0.12 : 0) + sin(t * 3 + i * 1.3) * 0.04);
+          var tx = cos(ta) * td;
+          var ty = sin(ta) * td;
+          var tr = R * (i === 0 ? 0.2 : 0.17);
+          ctx.beginPath();
+          ctx.arc(tx, ty, tr, 0, TAU);
+          ctx.fillStyle = 'rgba(200,240,255,0.55)';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1, lw * 0.6);
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+          ctx.lineWidth = Math.max(1, lw * 0.35);
+          ctx.strokeStyle = '#4fd1c5';
+          ctx.beginPath();
+          ctx.arc(tx, ty, tr + lw * 0.45, 0, TAU);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(tx - tr * 0.35, ty - tr * 0.35, tr * 0.22, 0, TAU);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+        }
+      }
     } catch (e) { /* ignore */ }
+    LW = savedLW;
     ctx.restore();
   }
 
@@ -3976,6 +4287,194 @@
     ctx.restore();
   }
 
+  /* ───────────── v10：升级珍珠 / 泡泡水 / 三连发图标，作用对象角标 ───────────── */
+
+  // "升级"的向上小箭头（绿色，圆角）
+  function iconUpArrow(g, x, y, s) {
+    g.beginPath();
+    g.moveTo(x, y - s);
+    g.lineTo(x + s * 0.85, y - s * 0.05);
+    g.lineTo(x + s * 0.34, y - s * 0.05);
+    g.lineTo(x + s * 0.34, y + s * 0.9);
+    g.lineTo(x - s * 0.34, y + s * 0.9);
+    g.lineTo(x - s * 0.34, y - s * 0.05);
+    g.lineTo(x - s * 0.85, y - s * 0.05);
+    g.closePath();
+    g.lineJoin = 'round';
+    fillStroke(g, '#6fdc6a', '#278a3c');
+  }
+
+  function iconSmallBubble(g, x, y, r) {
+    circ(g, x, y, r);
+    fillStroke(g, '#c4ecff', '#2f8fd6', LW * 0.85);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(x, y, r * 0.62, PI * 1.1, PI * 1.42);
+    strokeOnly(g, '#ffffff', Math.max(LW * 0.6, r * 0.16));
+  }
+
+  // 升级珍珠：发光的珍珠 + 向上的小箭头
+  function iconPearl(g, t) {
+    var gl = 0.5 + 0.5 * sin(t * 2);
+    g.save();
+    g.globalAlpha *= 0.3 + 0.12 * gl;
+    g.fillStyle = '#ffd6f5';
+    circ(g, -0.12, 0.16, 0.8); g.fill();
+    circ(g, -0.12, 0.16, 0.68); g.fill();
+    g.restore();
+    circ(g, -0.12, 0.16, 0.54);
+    g.fillStyle = '#fff8fd';
+    g.fill();
+    g.save();
+    g.clip();
+    ell(g, 0.1, 0.42, 0.42, 0.34);
+    g.fillStyle = 'rgba(255,170,215,0.42)';
+    g.fill();
+    ell(g, -0.42, 0.34, 0.3, 0.3);
+    g.fillStyle = 'rgba(160,210,255,0.42)';
+    g.fill();
+    g.restore();
+    circ(g, -0.12, 0.16, 0.54);
+    strokeOnly(g, '#a488c2');
+    ell(g, -0.3, -0.06, 0.17, 0.1, -0.6);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    iconUpArrow(g, 0.58, -0.5 - gl * 0.05, 0.3);
+    iconSparkle(g, -0.72, -0.5, 0.1 + 0.04 * gl, '#ffffff', '#a488c2');
+  }
+
+  // 泡泡水：一小瓶泡泡水 + 吹泡泡圈 + 向上的小箭头
+  function iconSoap(g, t) {
+    var gl = 0.5 + 0.5 * sin(t * 2);
+    g.save();
+    g.rotate(-0.08 + sin(t * 1.8) * 0.04);
+    // 瓶口和瓶盖
+    rrect(g, -0.44, -0.5, 0.36, 0.3, 0.08);
+    fillStroke(g, '#ff9ec4', '#b8527f');
+    // 瓶身
+    rrect(g, -0.62, -0.24, 0.72, 1.08, 0.2);
+    fillStroke(g, '#8fe3d0', '#2a8a7a');
+    rrect(g, -0.52, 0.1, 0.52, 0.46, 0.1);
+    g.fillStyle = '#ffffff';
+    g.fill();
+    iconSmallBubble(g, -0.26, 0.33, 0.15);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(-0.5, -0.08);
+    g.lineTo(-0.5, 0.0);
+    strokeOnly(g, 'rgba(255,255,255,0.8)', 0.07);
+    // 吹泡泡圈
+    g.beginPath();
+    g.moveTo(0.44, 0.34);
+    g.lineTo(0.44, 0.82);
+    tube(g, 0.09, '#ffd93d', '#b87400');
+    circ(g, 0.44, 0.14, 0.2);
+    strokeOnly(g, '#b87400', 0.09 + LW * 2);
+    strokeOnly(g, '#ffd93d', 0.09);
+    g.fillStyle = 'rgba(196,236,255,0.6)';
+    circ(g, 0.44, 0.14, 0.155);
+    g.fill();
+    g.restore();
+    // 飘出来的小泡泡
+    iconSmallBubble(g, 0.14, -0.42 - gl * 0.04, 0.12);
+    iconUpArrow(g, 0.6, -0.52 - gl * 0.05, 0.3);
+  }
+
+  // 三连发：扇形排开的三颗泡泡，下面三道小气流
+  function iconTriple(g, t) {
+    var i;
+    g.lineCap = 'round';
+    g.beginPath();
+    for (i = -1; i <= 1; i++) {
+      g.moveTo(i * 0.1, 0.84);
+      g.lineTo(i * 0.3, 0.56);
+    }
+    tube(g, 0.08, '#4fd1c5', '#1f8a80');
+    for (i = -1; i <= 1; i += 2) {
+      var b = sin(t * 2.4 + i) * 0.03;
+      circ(g, i * 0.54, 0.14 + b, 0.3);
+      fillStroke(g, '#c4ecff', '#2f8fd6');
+      g.beginPath();
+      g.arc(i * 0.54, 0.14 + b, 0.19, PI * 1.1, PI * 1.42);
+      strokeOnly(g, '#ffffff', 0.07);
+    }
+    var c = sin(t * 2.4) * 0.03;
+    circ(g, 0, -0.36 + c, 0.38);
+    fillStroke(g, '#d4f2ff', '#2f8fd6');
+    g.beginPath();
+    g.arc(0, -0.36 + c, 0.25, PI * 1.1, PI * 1.42);
+    strokeOnly(g, '#ffffff', 0.09);
+    circ(g, 0.1, -0.6 + c, 0.04);
+    g.fillStyle = '#ffffff';
+    g.fill();
+  }
+
+  function drawTargetBadge(ctx, target, x, y, r) {
+    if (!ctx) return;
+    if (target !== 'shell' && target !== 'bubble' && target !== 'sea') return;
+    r = num(r, 0);
+    if (!(r > 0.5)) return;
+    ctx.save();
+    try {
+      ctx.translate(num(x, 0), num(y, 0));
+      var lw = clamp(r * 0.11, 1, 1.5 + r * 0.05);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      // 白色圆底
+      ctx.beginPath();
+      ctx.arc(0, 0, r - lw * 0.5, 0, TAU);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = 'rgba(42,47,91,0.35)';
+      ctx.stroke();
+      var i;
+      if (target === 'shell') {
+        var R = r * 0.56;
+        ctx.translate(0, r * 0.02);
+        shellPath(ctx, R);
+        ctx.fillStyle = '#ff9ec4';
+        ctx.fill();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = '#b8527f';
+        ctx.stroke();
+        ctx.beginPath();
+        for (i = -1; i <= 1; i++) {
+          ctx.moveTo(i * R * 0.12, R * 0.5);
+          ctx.lineTo(i * R * 0.48, -R * 0.62);
+        }
+        ctx.lineWidth = lw * 0.7;
+        ctx.stroke();
+      } else if (target === 'bubble') {
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.52, 0, TAU);
+        ctx.fillStyle = '#c4ecff';
+        ctx.fill();
+        ctx.lineWidth = lw;
+        ctx.strokeStyle = '#2f8fd6';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.3, PI * 1.1, PI * 1.45);
+        ctx.lineWidth = Math.max(1, r * 0.12);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      } else {
+        // 两道小波浪
+        ctx.beginPath();
+        for (i = 0; i < 2; i++) {
+          var wy = (i ? 0.26 : -0.16) * r;
+          ctx.moveTo(-r * 0.58, wy);
+          ctx.quadraticCurveTo(-r * 0.29, wy - r * 0.34, 0, wy);
+          ctx.quadraticCurveTo(r * 0.29, wy + r * 0.34, r * 0.58, wy);
+        }
+        ctx.lineWidth = Math.max(1.2, r * 0.17);
+        ctx.strokeStyle = '#2f8fd6';
+        ctx.stroke();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   var ITEM_ICONS = {
     giant: iconGiant,
     freeze: iconFreeze,
@@ -3984,11 +4483,14 @@
     rain: iconRain,
     bait: iconBait,
     shield: iconShield,
-    net: iconNet
+    net: iconNet,
+    pearl: iconPearl,
+    soap: iconSoap,
+    triple: iconTriple
   };
 
   // 各图标实测的最大外伸（含描边和待机动画）不同，这里统一收进外接半径 r 以内
-  var ITEM_ICON_FIT = { giant: 0.85, freeze: 0.95, double: 0.89, rain: 0.95, bait: 0.85, shield: 0.9, net: 0.9 };
+  var ITEM_ICON_FIT = { giant: 0.85, freeze: 0.95, double: 0.89, rain: 0.95, bait: 0.85, shield: 0.9, net: 0.9, pearl: 0.94, soap: 0.92 };
 
   function drawItemIcon(ctx, itemId, x, y, r, t, opts) {
     if (!ctx) return;
@@ -4147,6 +4649,7 @@
     drawGear: drawGear,
     drawSnow: drawSnow,
     drawBubbleCracks: drawBubbleCracks,
-    drawLock: drawLock
+    drawLock: drawLock,
+    drawTargetBadge: drawTargetBadge
   };
 })();
