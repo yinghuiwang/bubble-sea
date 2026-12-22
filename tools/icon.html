@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!-- 应用图标的来源：用游戏自己的美术画一张 1024×1024 的图标。生成方法见 tools/gen-icons.sh -->
+<html>
+<head>
+<meta charset="UTF-8">
+<style>html,body{margin:0;background:#0b6fb8}canvas{display:block}</style>
+</head>
+<body>
+<canvas id="c" width="1024" height="1024"></canvas>
+<script src="../js/config.js"></script>
+<script src="../js/art.js"></script>
+<script>
+(function () {
+  var S = 1024, c = document.getElementById('c'), ctx = c.getContext('2d');
+  Game.view.w = S; Game.view.h = S; Game.view.s = S / 720;
+
+  // 海水渐变 + 柔和光束。主体放在中央 80% 的安全圆内，适配 Android 的自适应图标裁切
+  var g = ctx.createLinearGradient(0, 0, 0, S);
+  g.addColorStop(0, '#8fe3ff'); g.addColorStop(0.55, '#35b0ee'); g.addColorStop(1, '#0f6fc4');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, S, S);
+  ctx.save();
+  ctx.globalAlpha = 0.16; ctx.fillStyle = '#ffffff';
+  [[120, 260], [430, 190], [700, 240]].forEach(function (b) {
+    ctx.beginPath(); ctx.moveTo(b[0], 0); ctx.lineTo(b[0] + b[1], 0); ctx.lineTo(b[0] + b[1] - 260, S); ctx.lineTo(b[0] - 330, S); ctx.closePath(); ctx.fill();
+  });
+  ctx.restore();
+
+  // 角落的小气泡
+  [[150, 190, 34], [860, 250, 26], [215, 835, 24], [840, 800, 40], [905, 560, 18], [120, 520, 16]].forEach(function (b) {
+    Game.Art.drawBubble(ctx, b[0], b[1], b[2], 0.6);
+  });
+
+  // 主体：大泡泡里一条开心的小橙鱼
+  var type = Game.CONFIG.FISH_TYPES[0];
+  ctx.save();
+  ctx.translate(S / 2, S / 2 + 6); ctx.rotate(-0.1);
+  Game.Art.drawFish(ctx, type, 12, 8, 205, 1, 0.35, { happy: true });
+  ctx.restore();
+  Game.Art.drawBubble(ctx, S / 2, S / 2, 372, 0.6);
+  document.title = 'ready';
+})();
+</script>
+</body>
+</html>

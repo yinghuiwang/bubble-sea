@@ -150,6 +150,19 @@
  * Game.state.lang 与 Game.i18n.lang 同步；Game.actions.toggleLang() 在 en / zh 之间切换（main 实现：
  *   i18n.set → 同步 state.lang → Audio.stopVoice() → 更新 document.title 和 <html lang>）
  * UI：标题页放一个语言切换按钮（显示 i18n.t('langButton')）→ Game.actions.toggleLang()
+ *
+ * ───────────── 触屏设备与安全区（v6） ─────────────
+ *
+ * 同一份代码同时用于电脑浏览器和手机/平板（含"添加到主屏幕"后的全屏 PWA）。不做设备判断分支：
+ * 输入统一走 Pointer Events，布局统一按安全区计算；电脑上安全区全为 0，行为与之前完全一致。
+ *   Game.view.safe = { top, right, bottom, left }   各边的安全区内边距（CSS 像素，≥ 0）
+ *   由 main.js 在启动、resize、横竖屏切换时从 CSS env(safe-area-inset-*) 读出并原地更新。
+ * 规则（画布铺满整个屏幕，包括刘海、圆角和底部手势条区域）：
+ *   - 背景、遮罩、庆祝特效照常铺满整个画布（0,0,w,h）
+ *   - 所有可点击的按钮、HUD、文字、面板/卡片的内容必须落在安全区内：
+ *       左右各让出 safe.left / safe.right，顶部让出 safe.top，底部让出 safe.bottom
+ *   - 发射器底座上移 safe.bottom；贴底爬行的生物、鱼的活动范围的上下界也相应让出 safe.top / safe.bottom
+ *   - Game.view.safe 缺失时按全 0 处理
  */
 (function () {
   'use strict';

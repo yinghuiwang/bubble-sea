@@ -4,6 +4,16 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bubble Sea">
+<meta name="theme-color" content="#0b6fb8">
+<meta name="format-detection" content="telephone=no">
+<!-- pwa:start（单文件构建会去掉这一段：清单、图标和离线缓存只在通过 https 部署时有用） -->
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<!-- pwa:end -->
 <title>Bubble Sea · Little Fisher</title>
 <style>
   html, body {
@@ -27,5 +37,15 @@
 <script src="js/ui.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/main.js"></script>
+<!-- pwa:start -->
+<script>
+  // 注册 Service Worker，装到主屏幕后可以离线玩。只在 https（或本机调试）下注册，file:// 直接打开时跳过
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () { /* 注册失败不影响游戏 */ });
+    });
+  }
+</script>
+<!-- pwa:end -->
 </body>
 </html>

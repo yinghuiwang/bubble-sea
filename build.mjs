@@ -9,6 +9,9 @@ const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 
 let html = read('index.html');
 
+// 0. 去掉 PWA 相关的片段（清单、图标、Service Worker 注册）：单文件产物是离线直接打开用的，不带这些外部文件
+html = html.replace(/<!-- pwa:start[\s\S]*?<!-- pwa:end -->\s*/g, '');
+
 // 1. 按 index.html 中的顺序收集并移除外部脚本
 const sources = [];
 html = html.replace(/<script\s+src="([^"]+)"\s*><\/script>\s*/g, (_, src) => { sources.push(src); return ''; });
