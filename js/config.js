@@ -433,6 +433,50 @@
  * UI：state.debuffs.stun 存在时，在发射器上方画一个小的倒计时环（可选）；其余无需改动。
  * 语音新增 key：'ui.react.ink'、'ui.react.shock'、'ui.react.sting'、'ui.react.dark'，以及电鳗的捕获播报和自我介绍
  *
+ * ───────────── 朋友的小请求与会回应的海底（v16） ─────────────
+ * 【小请求】游戏中（scene 'play'）时不时有一位朋友来"点单"，把数数、颜色、大小自然地融进玩法。state.request = null | {
+ *     kind: 'type' | 'color' | 'size',
+ *     host: typeId,               来点单的朋友（从已收集的生物里随机选；一个都没有时用 'orange'），UI 画它
+ *     type?: typeId,              kind 'type'：要抓哪一种
+ *     color?: 'red'|'orange'|'yellow'|'green'|'blue'|'purple'|'pink'，kind 'color'：要什么颜色（按皮肤颜色算，见 Game.colorGroup）
+ *     size?: 'big' | 'small',     kind 'size'：big = 大家伙（type.big），small = size ≤ CONFIG.REQUESTS.smallSize 的非 big 生物
+ *     need: 1~5, got: 0~need, time: 已出现秒数, done: 秒数 | 0（完成后的庆祝计时）
+ *   }
+ *   规则（main）：CONFIG.REQUESTS = { first, every, expire, needByLevel, weights, smallSize, stars, spawnBoost, ensureEvery }：
+ *     · 进入游戏 first 秒后出第一个；完成或过期后隔 every=[min,max] 秒再出下一个；事件（state.event）进行中不出新的，暂停时不计时。
+ *     · kind 按 weights 加权；只出"现在抓得到"的：type 只从当前关已解锁的非 big、非 legend 生物里选；color 只选已解锁生物（含它们的变体配色）
+ *       里存在的颜色；size big 需要已解锁大家伙。need 从 needByLevel[关卡-1]（之后用最后一项）= [min,max] 里取；size big 的 need 固定 1。
+ *     · onCatch 时判断是否符合（type：id 相同；color：Game.colorGroup(本只皮肤的 color) 相同；size：见上），符合则 got += 1，
+ *       并 Audio.say('num.' + got, { priority: 1 })（数数："一！""二！"…），Audio.play('count', { n: got })；同一个泡泡包住的多只逐只计数；
+ *       同一时刻有多次计数时，main 把数数语音和 'count' 音错开排队（相邻两次至少间隔 0.45 秒），保证每个数字都完整说出来。
+ *     · got 达到 need → 完成：done 开始计时（2.4 秒后清空 request），奖励 stars × need 颗星（走 flyStars，从卡片附近飞出），
+ *       Audio.play('requestDone')、Audio.say('req.done', { priority: 1, delay: 0.3 })，state.requestsDone += 1（存档）。
+ *     · 出现时：Audio.play('request')、Audio.say(语音 key, { priority: 1 })，语音 key：type → 'req.type'，color → 'req.color.' + color，
+ *       size → 'req.big' / 'req.small'。
+ *     · 出现后 expire 秒还没完成就悄悄淡出（没有任何负面提示），算作过期。过关、进入晚安、resetProgress 时清空。
+ *   Entities：有请求时，符合条件的生物生成权重 × spawnBoost；若屏幕上 ensureEvery 秒都没有符合的自由生物，就主动游进来一只
+ *     （size big 时遵守大家伙同屏上限，排在下一次可出场时）；符合条件的自由生物头顶画一个小小的、缓慢上下浮动的爱心
+ *     （Art.drawHeart，半透明，不闪），帮孩子找到目标；安静模式下照常。
+ *   UI：请求卡片 —— 左侧、HUD 星星计数下方（避开顶部中间的事件横幅和鱼群计数），一个对话气泡：左边画 host（Art.drawFish，happy），
+ *     右边画目标图示（type：那种生物；color：一个该颜色的小鱼剪影；size big：大鲸鱼剪影 / small：小虾剪影，可用 drawFish 的 silhouette 加着色），
+ *     下面一排 need 个空心圆点，got 个点亮（亮起时弹一下）。出现时从左侧滑入；完成时 host 跳一下、圆点变星星，随 done 淡出；过期时淡出。
+ *     卡片不拦截点击（点在上面照常发射）。不用文字（孩子不识字），只用图形和数字。
+ *   Game.colorGroup(hex) → 颜色组或 null（灰、白、黑这类低饱和颜色返回 null），定义在 config.js 末尾。
+ *   Game.debug.request(kind, value, need) 立即出一个指定的请求（value 为 type / color / size），返回是否成功。
+ * 【会回应的海底】（C2）游戏中和标题页点任何地方，除了照常发射泡泡，背景也会回应。由 Art 管理背景里会动的东西：
+ *   Art.poke(x, y, t) → 'weed' | 'bubble' | 'coral' | 'sand' | null（命中优先级按这个顺序，只返回一个）：
+ *     weed：点中的海草大幅摆动后阻尼回落（约 1.5 秒）；bubble：点中背景里上升的小气泡，它破掉（一个小圆环）；
+ *     coral：珊瑚轻轻缩一下再弹开，冒两三颗小泡泡；sand：点在沙地上扬起一小撮沙，约 1/6 的概率沙里探出一只小海星眨眨眼再缩回去（同时只有一只）。
+ *     这些效果由 Art 在 drawBackground 的动态层里自己画和计时（t 为当前时间），不能重建静态缓存，不能每帧做命中检测（只在 poke 时检测）。
+ *     安静模式下（Game.prefs && Game.prefs().quiet）幅度减半、不出小海星。
+ *   main：play 场景（且没有面板、暂停、晚安）和 title 场景的每次点击都调一次 Art.poke（与发射互不影响）；按返回值播音效：
+ *     weed → Audio.play('swish')、bubble → Audio.play('poke', { pitch: 1 - y / view.h })、coral → Audio.play('boing')、
+ *     sand → Audio.play('sand')；探出小海星时 Art.poke 返回 'sand' 并在 Art.lastPeek() 返回 true，此时再播 Audio.play('peek')。
+ * Audio.play 新增：'request'（叮咚的门铃 / 来客提示）、'count' { n }（随 n 升高的清脆"叮"，配合数数语音）、'requestDone'（欢快的完成小号角，
+ *   比 levelUp 短）、'swish'（海草摆动的柔和水声）、'boing'（珊瑚弹一下）、'sand'（沙沙的小扬沙）、'peek'（小海星探头的俏皮音）。
+ * i18n：无新增（请求卡片不用文字）。语音新增 key：'req.type'、'req.color.red|orange|yellow|green|blue|purple|pink'、'req.big'、'req.small'、
+ *   'req.done'、'num.1' ~ 'num.5'。
+ *
  * ───────────── 小鱼缸与家长区（v15） ─────────────
  * 【小鱼缸】新场景 state.scene = 'tank'。标题页加一个"我的鱼缸"按钮（UI 画，调用 Game.actions.openTank()），图鉴标题栏也加一个入口；
  *   closeTank() 回到进来前的场景。第一次进入说 'ui.tank'（存档里记一次）。
@@ -714,6 +758,19 @@
       // v14：彩色变体
       'ui.variant':      'Wow, this one is a different color!',
       'ui.shiny':        'A sparkly friend! How special!',
+      // v16：朋友的小请求
+      'req.type':        'Can you find friends like this for me?',
+      'req.color.red':   "I'd like some red friends!",
+      'req.color.orange':"I'd like some orange friends!",
+      'req.color.yellow':"I'd like some yellow friends!",
+      'req.color.green': "I'd like some green friends!",
+      'req.color.blue':  "I'd like some blue friends!",
+      'req.color.purple':"I'd like some purple friends!",
+      'req.color.pink':  "I'd like some pink friends!",
+      'req.big':         "I'd like a great big friend!",
+      'req.small':       "I'd like some teeny tiny friends!",
+      'req.done':        "Thank you! Let's have a party!",
+      'num.1': 'One!', 'num.2': 'Two!', 'num.3': 'Three!', 'num.4': 'Four!', 'num.5': 'Five!',
       // v15：小鱼缸与晚安
       'ui.tank':         'This is my little fish tank! Tap the water to feed my friends.',
       'ui.grow':         'Look, it grew bigger!',
@@ -770,6 +827,19 @@
       // v14：彩色变体
       'ui.variant':      '哇，这只的颜色不一样！',
       'ui.shiny':        '亮闪闪的朋友！好特别呀！',
+      // v16：朋友的小请求
+      'req.type':        '帮我找到这样的朋友吧！',
+      'req.color.red':   '我想要红色的朋友！',
+      'req.color.orange':'我想要橙色的朋友！',
+      'req.color.yellow':'我想要黄色的朋友！',
+      'req.color.green': '我想要绿色的朋友！',
+      'req.color.blue':  '我想要蓝色的朋友！',
+      'req.color.purple':'我想要紫色的朋友！',
+      'req.color.pink':  '我想要粉色的朋友！',
+      'req.big':         '我想要一个大大的朋友！',
+      'req.small':       '我想要小小的朋友！',
+      'req.done':        '谢谢你！我们一起开派对吧！',
+      'num.1': '一！', 'num.2': '二！', 'num.3': '三！', 'num.4': '四！', 'num.5': '五！',
       // v15：小鱼缸与晚安
       'ui.tank':         '这是我的小鱼缸！点一点水面，给朋友们喂好吃的吧。',
       'ui.grow':         '看，它长大啦！',
@@ -816,6 +886,18 @@
     LEVEL_ENDLESS: { goal: 15, speed: 0.03, speedMax: 1.6, pop: 0.05, popMax: 2.2 },
 
     // ── 一泡多鱼（v13）：fill 泡泡面积里最多用掉多少来装生物；max 一个泡泡最多几只；bonus 每多装一只额外奖励几颗星 ──
+    // ── 朋友的小请求（v16）──
+    REQUESTS: {
+      first: 25,                  // 进入游戏后多少秒出第一个
+      every: [35, 60],            // 完成或过期后隔多少秒出下一个
+      expire: 75,                 // 多久没完成就悄悄淡出
+      needByLevel: [[1, 2], [2, 3], [2, 3], [2, 4], [3, 4], [3, 5]],   // 第 1~6 关要几只（之后沿用最后一项）
+      weights: { type: 4, color: 4, size: 2 },
+      smallSize: 36,              // size 不超过这个的非 big 生物算"小小的"
+      stars: 2,                   // 完成奖励：每只 2 颗星
+      spawnBoost: 3,              // 符合条件的生物生成权重倍率
+      ensureEvery: 8              // 屏幕上这么多秒都没有符合的，就主动游进来一只
+    },
     // ── 小鱼缸（v15）──
     TANK: {
       slots: 6,                    // 缸里最多几只
@@ -1019,6 +1101,27 @@
   Game.isUnlocked = function (idOrObj) {
     var lv = Game.state && Game.state.level;
     return Game.unlockLevel(idOrObj) <= Math.max(1, (lv && lv.n) || 1);
+  };
+
+  /** v16：颜色分组（小请求用）。按色相分成 7 组；饱和度低（灰、白、黑）返回 null。 */
+  Game.colorGroup = function (hex) {
+    var m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex || ''));
+    if (!m) return null;
+    var r = parseInt(m[1], 16) / 255, g = parseInt(m[2], 16) / 255, b = parseInt(m[3], 16) / 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (d < 0.001) return null;
+    var sat = d / (1 - Math.abs(2 * l - 1));
+    if (sat < 0.35 || l > 0.9 || l < 0.12) return null;
+    var h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+    if (h >= 18 && h < 68 && sat < 0.45) return null;   // 棕、米、驼色：孩子不会叫它橙色或黄色
+    if (h < 12 || h >= 345) return (l > 0.72 ? 'pink' : 'red');
+    if (h < 40) return 'orange';
+    if (h < 68) return 'yellow';
+    if (h < 165) return 'green';
+    if (h < 240) return 'blue';
+    if (h < 290) return 'purple';
+    return 'pink';
   };
 
   /** v15：装饰定义。 */

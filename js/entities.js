@@ -1430,6 +1430,112 @@
     f.opts = { effort: 0 };            // 传给 Art.drawFish 的 opts（复用）
   }
 
+  /* ───────────── 朋友的小请求（v16）：帮孩子遇到、找到要抓的生物 ───────────── */
+
+  var RQ_GROUP = {};
+
+  function reqCfg() {
+    var R = cfg().REQUESTS;
+    return R && typeof R === 'object' ? R : null;
+  }
+
+  /** 正在进行（还没数够）的请求；没有则 null。 */
+  function activeRequest() {
+    var st = Game.state, rq = st && st.request;
+    return rq && !(rq.done > 0) && rq.got < rq.need && reqCfg() ? rq : null;
+  }
+
+  function groupOf(hex) {
+    if (typeof hex !== 'string') return null;
+    if (Object.prototype.hasOwnProperty.call(RQ_GROUP, hex)) return RQ_GROUP[hex];
+    var g = null;
+    try { if (typeof Game.colorGroup === 'function') g = Game.colorGroup(hex) || null; } catch (err) { warnOnce('colorGroup', err); }
+    RQ_GROUP[hex] = g;
+    return g;
+  }
+
+  /** 这种生物的第 variant 套配色（0 = 原色）属于哪个颜色组。 */
+  function typeGroup(type, variant) {
+    var vs = type.variants;
+    if (variant > 0 && Array.isArray(vs) && vs[variant - 1] && typeof vs[variant - 1].color === 'string') return groupOf(vs[variant - 1].color);
+    return groupOf(type.color);
+  }
+
+  /** 这种生物（不看具体哪一只的配色）会不会符合请求：color 只看原色（生成权重用）。 */
+  function reqTypeMatch(rq, type) {
+    if (rq.kind === 'type') return type.id === rq.type;
+    if (rq.kind === 'color') return typeGroup(type, 0) === rq.color;
+    if (rq.kind === 'size') return rq.size === 'big' ? !!type.big : (!type.big && num(type.size, 99) <= num(reqCfg().smallSize, 40));
+    return false;
+  }
+
+  /** 这一只符不符合请求（color 按它身上的皮肤）。 */
+  function reqFishMatch(rq, f) {
+    if (rq.kind === 'color') return typeGroup(f.type, f.variant | 0) === rq.color;
+    return reqTypeMatch(rq, f.type);
+  }
+
+  /** 哪一套配色符合请求的颜色：0 = 原色，k = 第 k 套变体，-1 = 都不符合。 */
+  function reqVariant(rq, type) {
+    if (typeGroup(type, 0) === rq.color) return 0;
+    var vs = type.variants, list = [];
+    for (var i = 0; Array.isArray(vs) && i < vs.length; i++) if (typeGroup(type, i + 1) === rq.color) list.push(i + 1);
+    return list.length ? pick(list) : -1;
+  }
+
+  /** 屏幕上 ensureEvery 秒都没有符合的自由生物：主动游进来一只。 */
+  function updateRequest(world, dt, view) {
+    var rq = activeRequest();
+    if (!rq) { world.rq = null; return; }
+    var R = reqCfg(), every = Math.max(1, num(R.ensureEvery, 8)), i, f;
+    if (world.rq !== rq) { world.rq = rq; world.rqT = Math.max(0, every - 2); }   // 新请求：没有的话很快就来一只
+    if (!playing()) return;
+    for (i = 0; i < world.fishes.length; i++) {
+      f = world.fishes[i];
+      if (f.state === 'swim' && !(f.flee > 0) && reqFishMatch(rq, f)) { world.rqT = 0; return; }
+    }
+    world.rqT += dt;
+    if (world.rqT < every) return;
+
+    var all = allTypes(), types = [], ty;
+    if (rq.kind === 'size' && rq.size === 'big') {
+      if (!bigRoom(world)) return;                       // 遵守大家伙同屏上限：等下一次能出场的时候
+      for (i = 0; i < all.length; i++) { ty = all[i]; if (ty && ty.big && !ty.legend && num(ty.weight, 1) > 0 && unlocked(ty)) types.push(ty); }
+      if (!types.length) { world.rqT = 0; return; }
+      if (spawnBigFish(world, view, weightedType(types, 1), false)) { world.rqT = 0; world.bigTimer = Math.max(num(world.bigTimer, 0), num(cfg().BIG_INTERVAL, 20)); }
+      return;
+    }
+    for (i = 0; i < all.length; i++) {
+      ty = all[i];
+      if (!ty || ty.big || ty.legend || !unlocked(ty)) continue;
+      if (rq.kind === 'color' ? reqVariant(rq, ty) >= 0 : reqTypeMatch(rq, ty)) types.push(ty);
+    }
+    world.rqT = 0;
+    if (!types.length) return;
+    ty = weightedType(types, 1);
+    f = spawnFish(world, view, false, { type: ty, dir: Math.random() < 0.5 ? 1 : -1 });
+    if (!f) return;
+    f.shiny = false;
+    if (rq.kind === 'color') { f.variant = Math.max(0, reqVariant(rq, ty)); setSkin(f); }
+  }
+
+  var REQ_HEART = 0.62;         // 目标头顶小爱心的不透明度
+
+  /** 符合请求的自由生物头顶：一个小小的、缓慢上下浮动的半透明爱心（不闪；安静模式照常）。 */
+  function drawRequestHearts(ctx, world, view, t) {
+    var rq = activeRequest();
+    if (!rq || !playing()) return;
+    var s = view.s;
+    for (var i = 0; i < world.fishes.length; i++) {
+      var f = world.fishes[i];
+      if (f.state !== 'swim' || f.flee > 0 || f.hideT > 0 || !reqFishMatch(rq, f)) continue;
+      if (f.x < -f.r || f.x > view.w + f.r) continue;
+      var hr = clamp(f.r * 0.3, 11 * s, 22 * s);
+      var top = f.big ? f.r * 0.62 : f.r * 1.05;
+      art('drawHeart', ctx, f.x, f.y - top - hr * 1.3 + Math.sin(t * 2.1 + num(f.phase, 0)) * 4 * s, hr, REQ_HEART);
+    }
+  }
+
   /* ───────────── 鱼 ───────────── */
 
   /** 按 weight 加权随机。big=false 只在普通鱼里选，big=true 只在大家伙里选（尽量避开 avoidId）。 */
@@ -1451,7 +1557,9 @@
     }
     if (!types.length) return null;
     var rareMul = Math.max(0, num(level().rare, 1)), total = 0;   // 稀有生物的权重随关卡提高
-    var wOf = function (ty) { return Math.max(0, num(ty.weight, 1)) * (ty.rare ? rareMul : 1); };
+    // v16：有请求时，符合条件的生物更容易出现
+    var rq = activeRequest(), boost = rq ? Math.max(1, num(reqCfg().spawnBoost, 1)) : 1;
+    var wOf = function (ty) { return Math.max(0, num(ty.weight, 1)) * (ty.rare ? rareMul : 1) * (rq && boost > 1 && reqTypeMatch(rq, ty) ? boost : 1); };
     for (i = 0; i < types.length; i++) total += wOf(types[i]);
     if (total <= 0) return types[0];
     var roll = Math.random() * total;
@@ -3948,6 +4056,7 @@
       updateGather(world, dt, view);                    // v13：聚集点
       var directed = updateDirector(world, dt, view);   // v12：节奏导演（可能生成鱼群 / 捕食者 / 稀有 / 大家伙）
       updateSchool(world, dt, view);
+      updateRequest(world, dt, view);                   // v16：请求要的生物太久没出现就主动来一只
 
       // 鱼
       var fs = world.fishes;
@@ -4180,6 +4289,8 @@
           if (wv > 0) paintCracks(ctx, wx, wy, wr, wv, t);
         }
       }
+
+      if (!asleep) drawRequestHearts(ctx, world, view, t);   // v16：请求要的生物头顶的小爱心
 
       // 发射器（标题页不画，避免被开始按钮压住）
       if (Game.state && Game.state.scene === 'title') {

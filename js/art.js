@@ -3976,9 +3976,20 @@
   }
 
   // 静态层：海水渐变、远山、沙地、石头、珊瑚（缓存到离屏 canvas）
-  function paintStatic(g, w, h, s, sandTop, bare) {
+  // 把后面的绘制全部"关掉"（空裁剪区），用 g.restore() 恢复。随机数照常消耗，所以位置和正常画时一模一样。
+  function noDraw(g) {
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, 0, 0);
+    g.clip();
+  }
+
+  // mode（v16，给"被点的珊瑚"做局部贴片用）：0/省略 = 正常；1 = 不画第 spot 丛珊瑚；2 = 只画第 spot 丛珊瑚。
+  // out 传数组时记下每丛珊瑚的位置。
+  function paintStatic(g, w, h, s, sandTop, bare, mode, spot, out) {
     var rnd = makeRand(20240607);
     var i, xf, n;
+    if (mode === 2) noDraw(g);
 
     var grad = g.createLinearGradient(0, 0, 0, h);
     grad.addColorStop(0, '#8fe9ff');
@@ -4050,6 +4061,7 @@
       g.stroke();
     }
 
+    if (mode === 2) g.restore();
     // 石头 + 珊瑚丛：分布在两侧，中间留给小贝壳
     var spots = [0.07, 0.2, 0.8, 0.93];
     if (w / h > 1.25) { spots.push(0.33); spots.push(0.67); }
@@ -4058,19 +4070,27 @@
       var cx = cxf * w;
       var baseY = sandY(cxf, sandTop, s, 1) + (14 + rnd() * 14) * s;
       var hh = Math.min((95 + rnd() * 60) * s, h * 0.24);
+      var hideC = (mode === 1 && i === spot) || (mode === 2 && i !== spot);
+      if (out) out.push({ cx: cx, baseY: baseY, hh: hh, two: i % 2 === 1 });
+      if (mode === 2) noDraw(g);
       if (i % 2 === 0) {
         paintRock(g, cx + hh * 0.5, baseY + 4 * s, hh * 0.42, hh * 0.3, s);
       }
+      if (mode === 2) g.restore();
+      if (hideC) noDraw(g);
       paintCoral(g, i % 3, cx, baseY, hh, s, CORAL_COLORS[i % CORAL_COLORS.length], rnd);
       if (i % 2 === 1) {
         paintCoral(g, (i + 1) % 3, cx + hh * 0.62, baseY + 6 * s, hh * 0.6, s,
           CORAL_COLORS[(i + 2) % CORAL_COLORS.length], rnd);
       }
+      if (hideC) g.restore();
       // 根部盖一点沙
-      g.beginPath();
-      g.ellipse(cx + hh * 0.15, baseY + 6 * s, hh * 0.75, 10 * s, 0, 0, TAU);
-      g.fillStyle = '#fbdc98';
-      g.fill();
+      if (mode !== 2) {
+        g.beginPath();
+        g.ellipse(cx + hh * 0.15, baseY + 6 * s, hh * 0.75, 10 * s, 0, 0, TAU);
+        g.fillStyle = '#fbdc98';
+        g.fill();
+      }
     }
   }
 
@@ -4085,6 +4105,7 @@
 
     var b = {
       w: w, h: h, s: s, sc: 1, sandTop: sandTop, layer: null, bare: !!bare,
+      spots: [], sprites: [], fx: [], ca: null,   // v16：珊瑚丛位置、被点过的珊瑚贴片、进行中的小效果、正在弹的珊瑚
       weeds: [], bubbles: [], beams: [], beamCtx: null, beamGrad: null
     };
 
@@ -4148,10 +4169,11 @@
     if (layer) {
       try {
         layer.g.setTransform(sc, 0, 0, sc, 0, 0);
-        paintStatic(layer.g, w, h, s, sandTop, bare);
+        paintStatic(layer.g, w, h, s, sandTop, bare, 0, -1, b.spots);
         b.layer = layer;
       } catch (e) {
         b.layer = null;
+        b.spots = [];
       }
     }
     return b;
@@ -4184,6 +4206,7 @@
         }
         b = bg;
       }
+      bgLast = b;
       var s = b.s;
       var i, k;
 
@@ -4195,6 +4218,9 @@
         paintStatic(ctx, w, h, s, b.sandTop, b.bare);
         ctx.restore();
       }
+
+      // 1.5) v16：被点到的那丛珊瑚（平时什么都不画）
+      if (b.ca) drawCoralPoke(ctx, b, t);
 
       // 2) 缓慢摆动的光束
       if (b.beamCtx !== ctx || !b.beamGrad) {
@@ -4235,11 +4261,19 @@
         var SEG = 6;
         var lastX = wd.x;
         var lastY = wd.y;
+        var kick = 0;
+        if (wd.pk !== undefined) {
+          // v16：被点到后大幅摆动，约 1.5 秒内阻尼回落到正常的摆动
+          var kd = t - wd.pk;
+          if (kd >= 0 && kd < 1.5) kick = wd.pa * Math.exp(-2.2 * kd) * sin(kd * 8.5) * (1 - kd / 1.5);
+          else wd.pk = undefined;
+        }
         ctx.beginPath();
         ctx.moveTo(lastX, lastY);
         for (k = 1; k <= SEG; k++) {
           var f = k / SEG;
           var nx = wd.x + wd.lean * f + sin(t * 1.3 + wd.ph + k * 0.65) * wd.amp * f * f;
+          if (kick !== 0) nx += kick * f * f;
           var ny = wd.y - wd.hh * f;
           if (k < SEG) {
             ctx.quadraticCurveTo(lastX, lastY, (lastX + nx) / 2, (lastY + ny) / 2);
@@ -4262,6 +4296,11 @@
       ctx.beginPath();
       for (i = 0; i < b.bubbles.length; i++) {
         var bb = b.bubbles[i];
+        if (bb.pc !== undefined) {
+          // v16：被点破的气泡在这一趟里不再出现，下一趟从底下重新冒出来
+          if (Math.floor((t * bb.sp + bb.off) / span) === bb.pc) continue;
+          bb.pc = undefined;
+        }
         var trav = (t * bb.sp + bb.off) % span;
         if (trav < 0) trav += span;
         var by = h + 30 * s - trav;
@@ -4274,9 +4313,298 @@
       ctx.lineWidth = Math.max(1, 1.6 * s);
       ctx.strokeStyle = 'rgba(255,255,255,0.65)';
       ctx.stroke();
+
+      // 5) v16：点出来的小效果（平时列表是空的）
+      if (b.fx.length) drawBgFx(ctx, b, t);
     } catch (e) { /* ignore */ }
     ctx.restore();
   }
+
+  /* ───────────── v16：会回应的海底 ───────────── */
+
+  var bgLast = null;      // 最近一次 drawBackground 用的那份背景，poke 作用在它上面
+  var lastPeekFlag = false;
+
+  function isQuiet() {
+    try { return !!(Game.prefs && Game.prefs().quiet); } catch (e) { return false; }
+  }
+
+  function pushFx(b, e) {
+    if (b.fx.length >= 14) b.fx.shift();
+    b.fx.push(e);
+  }
+
+  // 点到线段的距离
+  function segDist(px, py, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var l2 = dx * dx + dy * dy;
+    var u = l2 > 0 ? clamp(((px - x1) * dx + (py - y1) * dy) / l2, 0, 1) : 0;
+    var ex = x1 + dx * u - px, ey = y1 + dy * u - py;
+    return Math.sqrt(ex * ex + ey * ey);
+  }
+
+  // 被点的那丛珊瑚的两张小贴片（第一次点到时才生成，之后复用）：
+  // patch = 这块区域"没有这丛珊瑚"的背景，sprite = 单独的这丛珊瑚。弹的时候先盖 patch 再画变形的 sprite。
+  function coralSprite(b, i) {
+    if (b.sprites[i] !== undefined) return b.sprites[i];
+    b.sprites[i] = null;
+    var sp = b.spots[i];
+    if (!sp || !b.layer) return null;
+    try {
+      var sc = b.sc, s = b.s;
+      var x0 = Math.floor((sp.cx - sp.hh * 0.95) * sc) / sc;
+      var y0 = Math.floor((sp.baseY - sp.hh * 1.2) * sc) / sc;
+      var cw = Math.ceil((sp.hh * 2.25) * sc) + 1;
+      var ch = Math.ceil((sp.hh * 1.38 + 12 * s) * sc) + 1;
+      var pa = makeCanvas(cw, ch), sr = makeCanvas(cw, ch);
+      if (!pa || !sr) return null;
+      pa.g.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+      paintStatic(pa.g, b.w, b.h, s, b.sandTop, false, 1, i);
+      sr.g.setTransform(sc, 0, 0, sc, -x0 * sc, -y0 * sc);
+      paintStatic(sr.g, b.w, b.h, s, b.sandTop, false, 2, i);
+      b.sprites[i] = { patch: pa.canvas, sprite: sr.canvas, x0: x0, y0: y0, w: cw / sc, h: ch / sc };
+    } catch (e) {
+      b.sprites[i] = null;
+    }
+    return b.sprites[i];
+  }
+
+  function drawCoralPoke(ctx, b, t) {
+    var ca = b.ca;
+    var dt = t - ca.t0;
+    var q = b.sprites[ca.i];
+    var sp = b.spots[ca.i];
+    if (!(dt >= 0 && dt < 0.7) || !q || !sp) { b.ca = null; return; }
+    var k = dt / 0.7;
+    // 先缩一下，再弹过头一点，最后回到原样（起止都是 0，不会跳）
+    var d = sin(k * PI * 3) * Math.exp(-2.6 * k) * (1 - k) * ca.amp;
+    ctx.save();
+    ctx.drawImage(q.patch, q.x0, q.y0, q.w, q.h);
+    ctx.translate(sp.cx, sp.baseY);
+    ctx.scale(1 + d * 0.45, 1 - d);
+    ctx.translate(-sp.cx, -sp.baseY);
+    ctx.drawImage(q.sprite, q.x0, q.y0, q.w, q.h);
+    ctx.restore();
+    // 根部那点沙盖回去
+    ctx.beginPath();
+    ctx.ellipse(sp.cx + sp.hh * 0.15, sp.baseY + 6 * b.s, sp.hh * 0.75, 10 * b.s, 0, 0, TAU);
+    ctx.fillStyle = '#fbdc98';
+    ctx.fill();
+  }
+
+  function fxStar(ctx, r, blink) {
+    var i;
+    ctx.beginPath();
+    for (i = 0; i < 10; i++) {
+      var a = -PI / 2 + i * PI / 5;
+      var rr = (i % 2) ? r * 0.52 : r;
+      if (i === 0) ctx.moveTo(cos(a) * rr, sin(a) * rr);
+      else ctx.lineTo(cos(a) * rr, sin(a) * rr);
+    }
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = '#ffa94d';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.13);
+    ctx.strokeStyle = '#b86a1e';
+    ctx.stroke();
+    ctx.lineCap = 'round';
+    for (i = -1; i <= 1; i += 2) {
+      if (blink) {
+        ctx.beginPath();
+        ctx.arc(i * r * 0.2, -r * 0.12, r * 0.1, PI * 0.15, PI * 0.85);
+        ctx.lineWidth = Math.max(1, r * 0.07);
+        ctx.strokeStyle = INK;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(i * r * 0.2, -r * 0.08, r * 0.11, 0, TAU);
+        ctx.fillStyle = INK;
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(i * r * 0.2 - r * 0.03, -r * 0.12, r * 0.04, 0, TAU);
+        ctx.fillStyle = '#ffffff';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.ellipse(i * r * 0.36, r * 0.07, r * 0.09, r * 0.06, 0, 0, TAU);
+      ctx.fillStyle = CHEEK;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(0, r * 0.02, r * 0.11, PI * 0.15, PI * 0.85);
+    ctx.lineWidth = Math.max(1, r * 0.07);
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+  }
+
+  function drawBgFx(ctx, b, t) {
+    var s = b.s;
+    var a0 = ctx.globalAlpha;
+    var i, j, k;
+    for (i = b.fx.length - 1; i >= 0; i--) {
+      var e = b.fx[i];
+      var dt = t - e.t0;
+      if (!(dt >= 0 && dt < e.dur)) { b.fx.splice(i, 1); continue; }
+      k = dt / e.dur;
+      if (e.kind === 'ring') {
+        // 气泡破掉：一个往外扩、慢慢淡掉的小圆环 + 四颗小水珠
+        ctx.globalAlpha = a0 * (1 - k) * 0.9;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, e.r * (1 + 1.3 * k), 0, TAU);
+        ctx.lineWidth = Math.max(1, 1.8 * s * (1 - 0.5 * k));
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        for (j = 0; j < 4; j++) {
+          var da = j * PI / 2 + 0.6;
+          var dd = e.r * (1.2 + 1.6 * k);
+          ctx.moveTo(e.x + cos(da) * dd + 1.4 * s, e.y + sin(da) * dd);
+          ctx.arc(e.x + cos(da) * dd, e.y + sin(da) * dd, Math.max(0.6, 1.4 * s), 0, TAU);
+        }
+        ctx.fill();
+      } else if (e.kind === 'cb') {
+        // 珊瑚冒出的三颗小泡泡
+        for (j = 0; j < 3; j++) {
+          var kk = clamp((dt - j * 0.1) / (e.dur - 0.2), 0, 1);
+          if (kk <= 0 || kk >= 1) continue;
+          ctx.globalAlpha = a0 * Math.sqrt(sin(PI * kk));
+          ctx.beginPath();
+          ctx.arc(e.x + (j - 1) * e.r * 0.5 + sin(kk * 6 + j * 2) * 5 * s, e.y - kk * (46 + j * 16) * s * e.amp, (3.5 + j * 1.2) * s, 0, TAU);
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1, 1.6 * s);
+          ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+          ctx.stroke();
+        }
+      } else if (e.kind === 'sand') {
+        // 扬起一小撮沙：几粒沙子往上蹦一下再落回去
+        ctx.globalAlpha = a0 * (1 - k * k);
+        for (j = 0; j < e.n; j++) {
+          var sa = -PI / 2 + (e.n > 1 ? j / (e.n - 1) - 0.5 : 0) * 1.7;
+          var sv = (34 + (j * 37) % 22) * s * e.amp;
+          ctx.beginPath();
+          ctx.arc(e.x + cos(sa) * sv * k, e.y + sin(sa) * sv * k * 1.5 + 62 * s * e.amp * k * k, (2 + j % 3) * s, 0, TAU);
+          ctx.fillStyle = (j % 2) ? '#f7dc9a' : '#d9a85a';
+          ctx.fill();
+        }
+      } else if (e.kind === 'peek') {
+        // 小海星从沙里探出来，眨眨眼，再缩回去
+        var up = dt < 0.35 ? dt / 0.35 : (dt > e.dur - 0.35 ? (e.dur - dt) / 0.35 : 1);
+        up = up * up * (3 - 2 * up);
+        var blink = (dt > 0.8 && dt < 0.95) || (dt > 1.2 && dt < 1.35);
+        var sr = e.r;
+        ctx.globalAlpha = a0;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(e.x - sr * 2, e.y - sr * 3, sr * 4, sr * 3);
+        ctx.clip();
+        ctx.translate(e.x, e.y + sr * 1.1 - up * sr * 1.45);
+        ctx.rotate(sin(dt * 3) * 0.08 * up);
+        fxStar(ctx, sr, blink);
+        ctx.restore();
+        // 洞口的一小堆沙，把切口盖住
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + sr * 0.05, sr * 1.25, sr * 0.3, 0, 0, TAU);
+        ctx.fillStyle = '#f5cf80';
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y - sr * 0.02, sr * 1.05, sr * 0.17, 0, 0, TAU);
+        ctx.fillStyle = '#ffe7a8';
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = a0;
+  }
+
+  // 点一下背景：只在这里做命中检测。返回 'weed' | 'bubble' | 'coral' | 'sand' | null。
+  function poke(x, y, t) {
+    lastPeekFlag = false;
+    var b = bgLast;
+    try {
+      if (!b) return null;
+      x = num(x, NaN); y = num(y, NaN); t = num(t, NaN);
+      if (x !== x || y !== y || t !== t) return null;
+      if (x < 0 || y < 0 || x > b.w || y > b.h) return null;
+      var s = b.s;
+      var quiet = isQuiet();
+      var amp = quiet ? 0.5 : 1;
+      var i, k;
+
+      // 1) 海草：离哪一片最近就算点中哪一片，同一丛里挨着的也跟着晃
+      var best = -1, bestD = 1e9;
+      for (i = 0; i < b.weeds.length; i++) {
+        var wd = b.weeds[i];
+        if (x < wd.x - wd.hh * 0.5 || x > wd.x + wd.hh * 0.5 || y > wd.y + 12 * s || y < wd.y - wd.hh - 16 * s) continue;
+        var lx = wd.x, ly = wd.y;
+        for (k = 1; k <= 6; k++) {
+          var f = k / 6;
+          var nx = wd.x + wd.lean * f + sin(t * 1.3 + wd.ph + k * 0.65) * wd.amp * f * f;
+          var ny = wd.y - wd.hh * f;
+          var d = segDist(x, y, lx, ly, nx, ny) - wd.wd * 0.5;
+          if (d < bestD) { bestD = d; best = i; }
+          lx = nx; ly = ny;
+        }
+      }
+      if (best >= 0 && bestD <= 11 * s) {
+        var hit = b.weeds[best];
+        var dirS = x < hit.x + hit.lean * 0.5 ? 1 : -1;       // 往被点的反方向先倒过去
+        for (i = 0; i < b.weeds.length; i++) {
+          var w2 = b.weeds[i];
+          if (Math.abs(w2.x - hit.x) > 34 * s) continue;
+          w2.pk = t;
+          w2.pa = dirS * (w2.amp * 2.2 + 16 * s) * amp * (i === best ? 1 : 0.6);
+        }
+        return 'weed';
+      }
+
+      // 2) 上升的小气泡
+      var span = b.h + 60 * s;
+      for (i = 0; i < b.bubbles.length; i++) {
+        var bb = b.bubbles[i];
+        var cyc = Math.floor((t * bb.sp + bb.off) / span);
+        if (bb.pc === cyc) continue;
+        var trav = (t * bb.sp + bb.off) % span;
+        if (trav < 0) trav += span;
+        var by = b.h + 30 * s - trav;
+        var bx = bb.xf * b.w + sin(t * 0.9 + bb.ph) * bb.wob;
+        var hr = bb.r + 13 * s;
+        if ((x - bx) * (x - bx) + (y - by) * (y - by) <= hr * hr) {
+          bb.pc = cyc;
+          pushFx(b, { kind: 'ring', x: bx, y: by, r: bb.r, t0: t, dur: 0.4 });
+          return 'bubble';
+        }
+      }
+
+      // 3) 珊瑚丛
+      for (i = 0; i < b.spots.length; i++) {
+        var sp = b.spots[i];
+        if (x < sp.cx - sp.hh * 0.6 || x > sp.cx + sp.hh * (sp.two ? 1.05 : 0.6) || y > sp.baseY + sp.hh * 0.04 || y < sp.baseY - sp.hh * 0.95) continue;
+        if (coralSprite(b, i)) b.ca = { i: i, t0: t, amp: 0.2 * amp };
+        pushFx(b, { kind: 'cb', x: sp.cx + (sp.two ? sp.hh * 0.25 : 0), y: sp.baseY - sp.hh * 0.75, r: sp.hh * 0.3, t0: t, dur: 1.1, amp: amp });
+        return 'coral';
+      }
+
+      // 4) 沙地
+      if (y >= sandY(x / b.w, b.sandTop, s, 1) - 2 * s) {
+        pushFx(b, { kind: 'sand', x: x, y: y, t0: t, dur: 0.55, n: quiet ? 4 : 7, amp: amp });
+        if (!quiet && Math.random() < 1 / 6) {
+          var busy = false;
+          for (i = 0; i < b.fx.length; i++) if (b.fx[i].kind === 'peek' && t - b.fx[i].t0 >= 0 && t - b.fx[i].t0 < b.fx[i].dur) busy = true;
+          if (!busy) {
+            var pr = clamp(20 * s, 9, 40);
+            pushFx(b, { kind: 'peek', x: clamp(x, pr * 1.5, b.w - pr * 1.5), y: Math.min(y, b.h - pr * 0.4), r: pr, t0: t, dur: 2.0 });
+            lastPeekFlag = true;
+          }
+        }
+        return 'sand';
+      }
+    } catch (e) { /* ignore */ }
+    return null;
+  }
+
+  function lastPeek() { return lastPeekFlag; }
 
   /* ───────────── v7：道具图标 / 齿轮 / 飘雪层 ───────────── */
 
@@ -6562,6 +6890,8 @@
     drawDecoIcon: drawDecoIcon,
     drawTankFrame: drawTankFrame,
     tankRect: tankRect,
-    drawNight: drawNight
+    drawNight: drawNight,
+    poke: poke,
+    lastPeek: lastPeek
   };
 })();

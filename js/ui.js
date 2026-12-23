@@ -3448,6 +3448,11 @@
     }
     R(ctx);
   }
+  // 请求卡片和提示条排在同一行时（矮屏），提示条往右让开卡片
+  function evCentre(cx, W, view) {
+    if (!RQL.vis || !(RQL.push > 0) || cx - W / 2 >= RQL.push) return cx;
+    return Math.min(RQL.push + W / 2, view.w - HL.m - W / 2);
+  }
   function drawEvent(ctx, state, view, t) {
     var ev = state.event;
     if (!ev || typeof ev !== 'object') { evRef = null; return; }
@@ -3472,6 +3477,7 @@
       var fs = fitSize(ctx, label, H * 0.46, L.maxW - padL - ir * 2 - gp - padR, 9);
       var tw = mw(ctx, label, fs);
       var W = padL + ir * 2 + gp + tw + padR;
+      cx = evCentre(cx, W, view);
       var x = cx - W / 2, y = L.y - (1 - p) * H * 1.1;
       S(ctx);
       ctx.globalAlpha = a;
@@ -3515,6 +3521,7 @@
     var pl = h2 * 0.3, g2 = h2 * 0.22, pr = h2 * 0.4;
     var f2 = h2 * 0.5;
     var w2 = pl + fr * 2.5 + g2 + mw(ctx, evCntStr, f2) + pr;
+    cx = evCentre(cx, w2, view);
     var x2 = cx - w2 / 2, y2 = L.y;
     var kb = (t - evBumpT) / 0.4;
     var bump = (kb >= 0 && kb < 1) ? Math.sin(kb * PI) : 0;
@@ -3547,6 +3554,233 @@
     ctx.scale(1 + bump * 0.35, 1 + bump * 0.35);
     txt(ctx, evCntStr, 0, h2 * 0.03, f2, done ? '#fff3b0' : '#ffffff', done ? '#7a4a00' : 'rgba(0,30,70,0.6)', 0.18, 'left');
     R(ctx);
+  }
+
+  // ═════════════ 朋友的小请求卡片（v16） ═════════════
+  // 左侧、HUD 下方的一个对话气泡：左边是来点单的朋友，气泡里是目标图示 + 一排圆点（要几只 / 已抓几只）。不用文字，不拦截点击。
+  var REQ_COLORS = {                 // 七种颜色请求用的色值（小鱼剪影的填充色）
+    red: '#ff5a5a', orange: '#ff9a3c', yellow: '#ffd23c', green: '#4fc878',
+    blue: '#4aa8f5', purple: '#9a7bf0', pink: '#ff8fc0'
+  };
+  var REQ_FADE = 0.5;                // 过期 / 完成后的淡出时长
+  var REQ_DONE = 2.4;                // 完成后 main 保留请求的时长（契约）
+  // 最后一帧的快照：main 清空 request 后靠它做淡出
+  var RQ = { on: false, ref: null, kind: '', host: null, type: null, color: '', size: '', need: 0, got: 0, done: 0,
+    time: 0, t0: 0, gone: false, goneT: 0, bumpT: -100, lastGot: -1 };
+  var RQL = { vis: false, cx: 0, cy: 0, x: 0, y: 0, w: 0, h: 0, push: 0 };
+  var EVW = { key: '', w: 0 };
+  var EV_KINDS = ['school', 'hunt', 'rare', 'party', 'big'];
+
+  // 当前语言下事件提示条最宽能有多宽（卡片据此决定能不能和它排在同一行）
+  function evMaxW(ctx, H, maxW) {
+    var key = curLang() + '|' + H + '|' + maxW + '|' + FF;
+    if (EVW.key === key) return EVW.w;
+    var ir = H * 0.36, fixed = H * 0.14 + ir * 2 + H * 0.18 + H * 0.42, best = 0;
+    for (var i = 0; i < EV_KINDS.length; i++) {
+      var label = tr('event.' + EV_KINDS[i]);
+      if (!label) continue;
+      var fs = fitSize(ctx, label, H * 0.46, maxW - fixed, 9);
+      best = Math.max(best, fixed + mw(ctx, label, fs));
+    }
+    EVW.key = key; EVW.w = best;
+    return best;
+  }
+  // 颜色请求：一条该颜色的小鱼剪影
+  function reqColorFish(ctx, x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(x + r * 0.15, y, r * 0.78, r * 0.52, 0, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.2, r * 0.08);
+    ctx.strokeStyle = 'rgba(16,48,96,0.4)';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.5, y);
+    ctx.lineTo(x - r * 1.1, y - r * 0.48);
+    ctx.lineTo(x - r * 1.1, y + r * 0.48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x + r * 0.5, y - r * 0.12, r * 0.15, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#22314d';
+    ctx.beginPath(); ctx.arc(x + r * 0.54, y - r * 0.12, r * 0.08, 0, TAU); ctx.fill();
+  }
+  // 大小请求：大鲸鱼剪影
+  function reqWhale(ctx, x, y, r) {
+    ctx.fillStyle = '#3f6fb0';
+    ctx.beginPath(); ctx.ellipse(x + r * 0.1, y + r * 0.08, r * 0.92, r * 0.56, 0, 0, TAU); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.62, y + r * 0.1);
+    ctx.lineTo(x - r * 1.2, y - r * 0.5);
+    ctx.lineTo(x - r * 1.02, y + r * 0.02);
+    ctx.lineTo(x - r * 1.22, y + r * 0.46);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#cfe4f7';
+    ctx.beginPath(); ctx.ellipse(x + r * 0.2, y + r * 0.36, r * 0.6, r * 0.2, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(x + r * 0.62, y - r * 0.05, r * 0.09, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#7fd0ff';
+    ctx.lineWidth = Math.max(1.5, r * 0.09);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + r * 0.3, y - r * 0.5);
+    ctx.lineTo(x + r * 0.3, y - r * 0.82);
+    ctx.moveTo(x + r * 0.3, y - r * 0.82);
+    ctx.lineTo(x + r * 0.12, y - r * 0.98);
+    ctx.moveTo(x + r * 0.3, y - r * 0.82);
+    ctx.lineTo(x + r * 0.48, y - r * 0.98);
+    ctx.stroke();
+  }
+  // 大小请求：小虾剪影（弯弯的身体 + 尾扇 + 触须）
+  function reqShrimp(ctx, x, y, r) {
+    ctx.fillStyle = '#ff8f70';
+    ctx.beginPath(); ctx.arc(x + r * 0.42, y - r * 0.1, r * 0.4, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, y + r * 0.12, r * 0.34, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x - r * 0.4, y + r * 0.02, r * 0.26, 0, TAU); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.55, y - r * 0.05);
+    ctx.lineTo(x - r * 1.0, y - r * 0.42);
+    ctx.lineTo(x - r * 0.95, y + r * 0.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ff8f70';
+    ctx.lineWidth = Math.max(1.2, r * 0.1);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x + r * 0.7, y - r * 0.3);
+    ctx.lineTo(x + r * 1.1, y - r * 0.7);
+    ctx.moveTo(x + r * 0.76, y - r * 0.14);
+    ctx.lineTo(x + r * 1.2, y - r * 0.3);
+    ctx.stroke();
+    ctx.fillStyle = '#22314d';
+    ctx.beginPath(); ctx.arc(x + r * 0.56, y - r * 0.2, r * 0.09, 0, TAU); ctx.fill();
+  }
+
+  function drawRequest(ctx, state, view, t) {
+    var rq = state.request;
+    var s = view.s;
+    var ok = false;
+    if (rq && typeof rq === 'object') {
+      var kind = rq.kind;
+      var need = Math.floor(num(rq.need, 0));
+      var tgt = null;
+      if (kind === 'type') { tgt = fishByRef(rq.type); ok = !!tgt; }
+      else if (kind === 'color') ok = typeof rq.color === 'string' && Object.prototype.hasOwnProperty.call(REQ_COLORS, rq.color);
+      else if (kind === 'size') ok = rq.size === 'big' || rq.size === 'small';
+      if (need < 1) ok = false;
+      if (ok) {
+        if (rq !== RQ.ref) { RQ.ref = rq; RQ.t0 = t; RQ.lastGot = -1; RQ.bumpT = -100; }
+        var types = fishTypes();
+        RQ.on = true; RQ.gone = false;
+        RQ.kind = kind;
+        RQ.host = fishByRef(rq.host) || fishByRef('orange') || types[0] || null;
+        RQ.type = tgt; RQ.color = rq.color; RQ.size = rq.size;
+        RQ.need = Math.min(need, 5);
+        RQ.got = clamp(Math.floor(num(rq.got, 0)), 0, RQ.need);
+        RQ.done = Math.max(0, num(rq.done, 0));
+        RQ.time = Math.max(0, num(rq.time, t - RQ.t0));
+        if (RQ.lastGot >= 0 && RQ.got > RQ.lastGot) RQ.bumpT = t;
+        RQ.lastGot = RQ.got;
+      }
+    }
+    if (!ok) {
+      if (!RQ.on) { RQL.vis = false; return; }
+      RQ.ref = null;                                 // 请求没了（过期 / 完成后被清空）：用快照淡出
+      if (!RQ.gone) { RQ.gone = true; RQ.goneT = t; }
+    }
+    var alpha = 1;
+    if (RQ.done > 0) alpha *= clamp((REQ_DONE - RQ.done) / REQ_FADE, 0, 1);
+    if (RQ.gone) alpha *= clamp(1 - (t - RQ.goneT) / REQ_FADE, 0, 1);
+    if (alpha <= 0.03) {
+      if (RQ.gone) RQ.on = false;
+      RQL.vis = false;
+      return;
+    }
+
+    // 布局：横屏上提示条左边放得下就和它同一行（紧贴 HUD 下面），否则排到提示条那一行的下面
+    var E = eventLayout(state, view);
+    var m = HL.m, gap = Math.max(8 * s, 5);
+    var Hc = Math.max(110 * s, view.h > view.w ? 76 : 64);
+    var hr = Hc * 0.3, tail = Hc * 0.1;
+    var dr = Math.max(Hc * 0.08, 5), pitch = dr * 2.6;
+    var bw = Math.max(Hc * 0.95, RQ.need * pitch + dr * 1.4);
+    var W = hr * 2 + tail + bw;
+    var evw = evMaxW(ctx, E.H, E.maxW);
+    var centred = m + W + gap <= view.w / 2 - evw / 2;                       // 提示条居中也碰不到
+    var shifted = view.h <= view.w && m + W + gap + evw <= view.w - m;       // 矮屏：提示条往右让一点就放得下
+    var y = (centred || shifted) ? E.y : E.y + E.H + gap;
+    RQL.push = (!centred && shifted) ? m + W + gap : 0;                      // 提示条的左边界（0 = 不用让）
+    var x = m;
+    RQL.vis = true; RQL.x = x; RQL.y = y; RQL.w = W; RQL.h = Hc;
+    RQL.cx = x + W / 2 + SV.ox; RQL.cy = y + Hc / 2 + SV.oy;
+
+    var slide = RQ.time < 0.4 ? 1 - easeOutBack(RQ.time / 0.4) : 0;
+    var done = RQ.done > 0;
+    S(ctx);
+    ctx.globalAlpha = alpha * clamp(RQ.time / 0.15, 0, 1);
+    if (slide !== 0) ctx.translate(-slide * (W + m + SV.ox), 0);
+
+    // 气泡
+    var bx = x + hr * 2 + tail, bcx = bx + bw / 2;
+    ctx.fillStyle = 'rgba(0,30,70,0.18)';
+    rr(ctx, bx, y + Hc * 0.05, bw, Hc, Hc * 0.24);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(bx + 2, y + Hc * 0.4);
+    ctx.lineTo(bx - tail, y + Hc * 0.52);
+    ctx.lineTo(bx + 2, y + Hc * 0.64);
+    ctx.closePath();
+    ctx.fill();
+    rr(ctx, bx, y, bw, Hc, Hc * 0.24);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, Hc * 0.045);
+    ctx.strokeStyle = done ? '#ffd84d' : '#ffb347';
+    ctx.stroke();
+
+    // 来点单的朋友（完成时跳一下）
+    var jump = done ? Math.sin(clamp(RQ.done / 0.5, 0, 1) * PI) * Hc * 0.2 : 0;
+    if (RQ.host) artFish(ctx, RQ.host, x + hr, y + Hc * 0.5 - jump + Math.sin(t * 2.2) * Hc * 0.02, hr * 0.8, 1, t, OPT_HAPPY);
+
+    // 目标图示
+    var ty = y + Hc * 0.37, tr0 = Hc * 0.24;
+    if (RQ.kind === 'type') artFish(ctx, RQ.type, bcx, ty, tr0 * 0.92, 1, t + 1.3, OPT_NORMAL);
+    else if (RQ.kind === 'color') reqColorFish(ctx, bcx + tr0 * 0.1, ty, tr0, REQ_COLORS[RQ.color]);
+    else if (RQ.size === 'big') reqWhale(ctx, bcx + tr0 * 0.12, ty, tr0 * 1.15);
+    else reqShrimp(ctx, bcx, ty + tr0 * 0.1, tr0 * 0.55);
+
+    // 圆点：need 个空心，got 个点亮；刚亮的那个弹一下；完成后变成小星星
+    var dy = y + Hc * 0.8, dx0 = bcx - (RQ.need - 1) * pitch / 2;
+    var kb = (t - RQ.bumpT) / 0.4;
+    var bump = (kb >= 0 && kb < 1) ? Math.sin(kb * PI) : 0;
+    for (var i = 0; i < RQ.need; i++) {
+      var dx = dx0 + i * pitch, lit = i < RQ.got;
+      var sc = (lit && i === RQ.got - 1) ? 1 + bump * 0.6 : 1;
+      if (done) {
+        artStar(ctx, dx, dy, dr * 1.45 * (1 + 0.12 * Math.sin(RQ.done * 8 + i)), 0, alpha);
+      } else {
+        ctx.beginPath();
+        ctx.arc(dx, dy, dr * sc, 0, TAU);
+        if (lit) {
+          ctx.fillStyle = '#ffd23c';
+          ctx.fill();
+          ctx.lineWidth = Math.max(1.2, dr * 0.24);
+          ctx.strokeStyle = '#e09a00';
+        } else {
+          ctx.lineWidth = Math.max(1.5, dr * 0.3);
+          ctx.strokeStyle = '#b3bfcc';
+        }
+        ctx.stroke();
+      }
+    }
+    R(ctx);
+  }
+  // 请求卡片的中心（画布坐标）；没有卡片时返回 null。main 发奖励星星时可以从这里飞出
+  var RQC = { x: 0, y: 0 };
+  function requestCenter() {
+    if (!RQ.on || !RQL.vis) return null;
+    RQC.x = RQL.cx; RQC.y = RQL.cy;
+    return RQC;
   }
 
   // ═════════════ 小鱼缸、家长区、晚安（v15） ═════════════
@@ -4540,6 +4774,7 @@
       lastParent = po;
     }
     if (state.scene !== 'tank' && (tankPanel || DRAG.on)) { tankPanel = ''; DRAG.on = false; }
+    if (state.scene !== 'play') { RQ.on = false; RQ.ref = null; RQL.vis = false; }
     var stars = state.scene === 'play' ? shownStars(state) : num(state.stars, 0);
     if (lastStars >= 0 && stars > lastStars && state.scene === 'play' && lastScene === 'play') bounceT = t;
     lastStars = stars;
@@ -4569,7 +4804,7 @@
       // 之后的坐标系原点是安全矩形左上角；电脑上安全区为 0，不做任何变换
       if (v.ox !== 0 || v.oy !== 0) ctx.translate(v.ox, v.oy);
       if (state.scene === 'title') drawTitle(ctx, state, v, t);
-      else if (state.scene === 'play') { drawHUD(ctx, state, v, t); drawEvent(ctx, state, v, t); }
+      else if (state.scene === 'play') { drawHUD(ctx, state, v, t); drawRequest(ctx, state, v, t); drawEvent(ctx, state, v, t); }
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
       else if (state.scene === 'tank') drawTank(ctx, state, v, t);
       else if (state.scene === 'goodnight') drawNight(ctx, state, v, t);
@@ -4640,6 +4875,7 @@
     handleDrag: handleDrag,
     itemSlotCenter: itemSlotCenter,
     starTarget: starTarget,
-    handlePointer: handlePointer
+    handlePointer: handlePointer,
+    requestCenter: requestCenter
   };
 })();

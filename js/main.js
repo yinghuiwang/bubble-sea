@@ -80,7 +80,10 @@
     dayFriends: {},
     // v15：家长区的选项（quiet 在这里永远是布尔：没有手动选过时跟随系统的"减少动态效果"）
     prefs: prefsDefault(),
-    parentOpen: false
+    parentOpen: false,
+    // v16：朋友的小请求 null | { kind, host, type?, color?, size?, need, got, time, done }（不存档）；完成过几个（存档）
+    request: null,
+    requestsDone: 0
   });
   Game.prefs = function () { return state.prefs; };
   /** 今天的日期 'YYYY-MM-DD'（本地），state.playLog / state.dayFriends 的 key。 */
@@ -232,6 +235,14 @@
   var quietChosen = null;         // 家长手动选的安静海洋（null = 跟随系统）
   var dayKey = '';                // 今天的日期（每秒刷新一次）
   var dayTick = 0, logSaveT = 0;
+  // v16：朋友的小请求
+  var reqWait = null;             // 距下一个请求出现还有多少秒（只在真正在玩时走；null = 还没开始，用 first）
+  var REQ_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
+  var groupCache = {};
+  var reqFinish = null;           // 这一次捕获刚好数够的请求（onCatch 结尾发奖励）
+  var countQueue = [];            // 排队等着说的数数（数字 n；0 = 完成的小号角和语音），相邻两次至少隔 COUNT_GAP 秒
+  var countCool = 0;
+  var COUNT_GAP = 0.45;
 
   /** v14：音乐里的铃片对位层 —— 每秒按最近 5 秒的捕获数设一次；不在玩时为 0。 */
   function pushIntensity(force) {
@@ -571,6 +582,8 @@
       }
       // v15：小鱼缸、游玩记录、每天的新朋友；旧存档没有时为空
       loadTank(data);
+      // v16：完成过几个小请求
+      if (typeof data.requestsDone === 'number' && isFinite(data.requestsDone) && data.requestsDone > 0) state.requestsDone = Math.min(1e9, Math.floor(data.requestsDone));
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
@@ -581,11 +594,238 @@
         level: { n: state.level.n, stars: state.level.stars },
         gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') },
         variants: state.variants, shiny: state.shiny,
-        tank: tankSaveData(), playLog: playLogData(), dayFriends: state.dayFriends
+        tank: tankSaveData(), playLog: playLogData(), dayFriends: state.dayFriends,
+        requestsDone: state.requestsDone
       }));
       tankDirty = false;
       logSaveT = 0;
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
+  }
+
+  /* ───────────── 朋友的小请求（v16） ───────────── */
+
+  function reqCfg() {
+    var R = Game.CONFIG && Game.CONFIG.REQUESTS;
+    return R && typeof R === 'object' ? R : null;
+  }
+
+  function randSpan(a, d0, d1) {
+    var lo = Array.isArray(a) && a[0] >= 0 ? a[0] : d0, hi = Array.isArray(a) && a[1] >= 0 ? a[1] : d1;
+    if (hi < lo) hi = lo;
+    return lo + Math.random() * (hi - lo);
+  }
+
+  function colorGroupOf(hex) {
+    if (typeof hex !== 'string') return null;
+    if (Object.prototype.hasOwnProperty.call(groupCache, hex)) return groupCache[hex];
+    var g = null;
+    try { if (typeof Game.colorGroup === 'function') g = Game.colorGroup(hex) || null; } catch (e) { warnOnce('colorGroup', e); }
+    groupCache[hex] = g;
+    return g;
+  }
+
+  /** 这只生物（某套配色）的颜色组。 */
+  function skinGroup(type, variant) {
+    var col = type.color;
+    if (variant > 0) {
+      var vs = type.variants;
+      if (Array.isArray(vs) && vs[variant - 1] && typeof vs[variant - 1].color === 'string') col = vs[variant - 1].color;
+    }
+    return colorGroupOf(col);
+  }
+
+  function reqSmallSize() { var R = reqCfg(); return posNum(R && R.smallSize, 40); }
+
+  /** 现在抓得到的普通生物：当前关已解锁、非 big、非传说。 */
+  function reqPool() {
+    var list = (Game.CONFIG && Game.CONFIG.FISH_TYPES) || [], out = [];
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      if (d && d.id !== undefined && !d.big && !d.legend && unlockedNow(d)) out.push(d);
+    }
+    return out;
+  }
+
+  function reqHasBig() {
+    var list = (Game.CONFIG && Game.CONFIG.FISH_TYPES) || [];
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      if (d && d.big && !d.legend && unlockedNow(d) && !(d.weight <= 0)) return true;
+    }
+    return false;
+  }
+
+  /** 已解锁的普通生物（含变体配色）里有哪些颜色。 */
+  function reqColors(pool) {
+    var seen = {}, out = [], i, j, g;
+    for (i = 0; i < pool.length; i++) {
+      var vs = Array.isArray(pool[i].variants) ? pool[i].variants.length : 0;
+      for (j = 0; j <= vs; j++) {
+        g = skinGroup(pool[i], j);
+        if (g && REQ_COLORS.indexOf(g) >= 0 && !seen[g]) { seen[g] = true; out.push(g); }
+      }
+    }
+    return out;
+  }
+
+  function reqHasSmall(pool) {
+    var lim = reqSmallSize();
+    for (var i = 0; i < pool.length; i++) if (pool[i].size <= lim) return true;
+    return false;
+  }
+
+  function reqNeed(kind, value, forced) {
+    if (kind === 'size' && value === 'big') return 1;
+    if (typeof forced === 'number' && isFinite(forced)) return Math.max(1, Math.min(5, Math.floor(forced)));
+    var R = reqCfg(), tb = R && R.needByLevel, span = null;
+    if (Array.isArray(tb) && tb.length) span = tb[Math.min(tb.length - 1, Math.max(0, state.level.n - 1))];
+    var lo = Array.isArray(span) && span[0] >= 1 ? Math.floor(span[0]) : 2, hi = Array.isArray(span) && span[1] >= lo ? Math.floor(span[1]) : lo;
+    return Math.max(1, Math.min(5, lo + Math.floor(Math.random() * (hi - lo + 1))));
+  }
+
+  /** 来点单的朋友：已收集的普通生物里随机一位（尽量不是要抓的那一种）；一个都没有时用 'orange'。 */
+  function reqHost(avoid) {
+    var ids = [], k, d;
+    for (k in state.caught) {
+      if (!Object.prototype.hasOwnProperty.call(state.caught, k) || !(state.caught[k] > 0)) continue;
+      d = fishDef(k);
+      if (d && !d.big) ids.push(k);
+    }
+    if (ids.length > 1 && avoid !== undefined) ids = ids.filter(function (id) { return id !== avoid; });
+    return ids.length ? ids[(Math.random() * ids.length) | 0] : 'orange';
+  }
+
+  /** 让一个请求上场（已校验过抓得到）。 */
+  function showRequest(kind, value, need) {
+    var rq = { kind: kind, host: reqHost(kind === 'type' ? value : undefined), need: reqNeed(kind, value, need), got: 0, time: 0, done: 0 };
+    rq[kind] = value;
+    state.request = rq;
+    call('Audio', 'play', 'request');
+    call('Audio', 'say', kind === 'type' ? 'req.type' : (kind === 'color' ? 'req.color.' + value : (value === 'big' ? 'req.big' : 'req.small')), { priority: 1 });
+  }
+
+  /** 某个请求现在抓不抓得到。 */
+  function reqValid(kind, value) {
+    var pool = reqPool(), i;
+    if (kind === 'type') { for (i = 0; i < pool.length; i++) if (pool[i].id === value) return true; return false; }
+    if (kind === 'color') return reqColors(pool).indexOf(value) >= 0;
+    if (kind === 'size') return value === 'big' ? reqHasBig() : (value === 'small' ? reqHasSmall(pool) : false);
+    return false;
+  }
+
+  /** 按权重抽一个现在抓得到的请求；什么都出不了返回 false。 */
+  function rollRequest() {
+    var R = reqCfg();
+    if (!R) return false;
+    var pool = reqPool(), colors = reqColors(pool), sizes = [];
+    if (reqHasBig()) sizes.push('big');
+    if (reqHasSmall(pool)) sizes.push('small');
+    var W = R.weights && typeof R.weights === 'object' ? R.weights : {};
+    var opts = [];
+    if (pool.length) opts.push(['type', posNum(W.type, 0)]);
+    if (colors.length) opts.push(['color', posNum(W.color, 0)]);
+    if (sizes.length) opts.push(['size', posNum(W.size, 0)]);
+    var total = 0, i;
+    for (i = 0; i < opts.length; i++) total += opts[i][1];
+    if (!(total > 0)) return false;
+    var roll = Math.random() * total, kind = opts[opts.length - 1][0];
+    for (i = 0; i < opts.length; i++) { roll -= opts[i][1]; if (roll <= 0) { kind = opts[i][0]; break; } }
+    var value = kind === 'type' ? pool[(Math.random() * pool.length) | 0].id
+      : (kind === 'color' ? colors[(Math.random() * colors.length) | 0] : sizes[(Math.random() * sizes.length) | 0]);
+    showRequest(kind, value);
+    return true;
+  }
+
+  /** 清掉请求（过关 / 晚安 / 重置）；keepDone：已经完成、正在庆祝的让它播完。 */
+  function clearRequest(wait, keepDone) {
+    if (state.request && !(keepDone && state.request.done > 0)) { state.request = null; countQueue.length = 0; }
+    reqWait = wait;
+  }
+
+  function reqEvery() { var R = reqCfg(); return randSpan(R && R.every, 35, 60); }
+
+  /** 请求卡片中心（奖励星星从这里飞出）：UI.requestCenter()；没有卡片 / 接口时按"星星计数下方"估一个位置。 */
+  function reqAnchor() {
+    var v = Game.view, s = v.s || 1, p = null;
+    try {
+      if (has('UI', 'requestCenter')) p = Game.UI.requestCenter(v);
+      if (p && isFinite(p.x) && isFinite(p.y)) return { x: p.x, y: p.y };   // 复用对象：拷一份
+      p = has('UI', 'starTarget') ? Game.UI.starTarget(v) : null;
+      if (p && isFinite(p.x) && isFinite(p.y)) return { x: p.x + 40 * s, y: p.y + 110 * s };
+    } catch (e) { warnOnce('UI.requestAnchor', e); }
+    return { x: ((v.safe && v.safe.left) || 0) + 100 * s, y: ((v.safe && v.safe.top) || 0) + 170 * s };
+  }
+
+  /** onCatch 里：这一只符不符合请求；符合就数数，数够了就完成。返回是否符合。 */
+  function requestCatch(type, variant) {
+    var rq = state.request;
+    if (!rq || rq.done > 0 || !(rq.got < rq.need)) return false;
+    var hit = false;
+    if (rq.kind === 'type') hit = type.id === rq.type;
+    else if (rq.kind === 'color') hit = skinGroup(type, variant) === rq.color;
+    else if (rq.kind === 'size') hit = rq.size === 'big' ? !!type.big : (!type.big && type.size <= reqSmallSize());
+    if (!hit) return false;
+    rq.got += 1;
+    queueCount(rq.got);
+    if (rq.got >= rq.need) reqFinish = rq;       // 奖励放到 onCatch 的最后发（这一只自己的过关 / 庆祝先排好）
+    return true;
+  }
+
+  /** 数数的声音：一个泡泡包住好几只时逐个说，每个数字都说完整（相邻至少隔 COUNT_GAP 秒）。 */
+  function emitCount(n) {
+    if (n > 0) {
+      call('Audio', 'say', 'num.' + n, { priority: 1 });
+      call('Audio', 'play', 'count', { n: n });
+    } else {
+      call('Audio', 'play', 'requestDone');
+      call('Audio', 'say', 'req.done', { priority: 1, delay: 0.3 });
+    }
+    countCool = COUNT_GAP;
+  }
+
+  function queueCount(n) {
+    if (!countQueue.length && countCool <= 0) emitCount(n);
+    else if (countQueue.length < 12) countQueue.push(n);
+  }
+
+  function tickCounts(dt) {
+    if (countCool > 0) countCool -= dt;
+    if (countQueue.length && countCool <= 0) emitCount(countQueue.shift());
+  }
+
+  function finishRequest(rq) {
+    if (state.request !== rq || rq.done > 0) return;
+    rq.done = 0.0001;
+    reqWait = reqEvery();
+    state.requestsDone += 1;
+    queueCount(0);                           // 小号角和 'req.done' 排在最后一个数字之后
+    var R = reqCfg(), a = reqAnchor();
+    addBonusStars(Math.floor(posNum(R && R.stars, 2)) * rq.need, a.x, a.y);   // 走 flyStars；里面会存档
+    save();
+  }
+
+  /** 每帧（只在真正在玩时）：请求的计时、过期、完成后的收尾、下一个的出现。 */
+  function tickRequest(dt) {
+    var R = reqCfg();
+    if (!R) return;
+    var rq = state.request;
+    if (rq) {
+      if (rq.done > 0) {
+        rq.done += dt;
+        if (rq.done >= 2.4) state.request = null;
+        return;
+      }
+      rq.time += dt;
+      if (rq.time >= posNum(R.expire, 75)) { state.request = null; reqWait = reqEvery(); }   // 悄悄淡出，没有负面提示
+      return;
+    }
+    if (reqWait === null) reqWait = posNum(R.first, 25);
+    reqWait -= dt;
+    if (reqWait > 0) return;
+    // 事件进行中、过关庆祝正在播时不出新的：等它结束
+    var cel = state.celebration;
+    if (state.event || (cel && (cel.kind === 'levelUp' || cel.kind === 'bigCatch'))) { reqWait = 0; return; }
+    if (!rollRequest()) reqWait = 10;
   }
 
   /* ───────────── 庆祝 ───────────── */
@@ -628,6 +868,7 @@
     lv.n = def.n;
     lv.stars = 0;
     lv.goal = def.goal;
+    if (state.request && !(state.request.done > 0) && reqFinish !== state.request) clearRequest(reqEvery(), true);   // v16：过关清空请求
 
     var fish = [], items = [], i, d, cap = maxStack();
     for (i = 0; def.fish && i < def.fish.length; i++) { d = fishDef(def.fish[i]); if (d) fish.push(d); }
@@ -953,6 +1194,8 @@
       state.stars += gain;
       state.caught[type.id] = (state.caught[type.id] || 0) + 1;
       if (isNew) noteFriend(type.id);          // v15：今天认识的新朋友
+      // v16：朋友的小请求 —— 符合就数数（数数的语音代替这一只的普通播报）
+      var counted = requestCatch(type, info && typeof info.variant === 'number' && info.variant >= 1 ? Math.floor(info.variant) : 0);
       if (catchTimes.length < 64) catchTimes.push(t);
       // v14：星星飞到计数器才显示（Entities 会让 gain 颗星飞过去，每颗落袋时回调 onStarLand）
       if (world && state.scene === 'play' && has('Entities', 'flyStars')) { if (!(inFlight > 0)) flightIdle = 0; inFlight += gain; }
@@ -997,7 +1240,7 @@
         lastComboAt = t;
         call('Audio', 'play', type.rare ? 'rare' : 'catch', { combo: catchCombo });
         // 语音播报：「抓到小橙鱼啦！」连击中只为新朋友播报，其余的省掉，免得一长串排队
-        if (isNew || !chained) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: 0.15 });
+        if (isNew || (!chained && !counted)) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: counted ? 0.7 : 0.15 });
 
         if (isNew) {
           var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
@@ -1043,6 +1286,7 @@
         var V = variantsCfg();
         addBonusStars(Math.floor(posNum(V && V.shinyStars, 0)), x, y);
       }
+      if (reqFinish) { var fin = reqFinish; reqFinish = null; finishRequest(fin); }   // v16：请求完成的奖励
       save();
       return gain;
     },
@@ -1204,6 +1448,8 @@
       for (k in tankMem) if (Object.prototype.hasOwnProperty.call(tankMem, k)) delete tankMem[k];
       tankSeen = false;
       syncTank();
+      state.request = null; reqWait = null; reqFinish = null; countQueue.length = 0; countCool = 0;      // v16
+      state.requestsDone = 0;
       inFlight = 0; flightIdle = 0; catchCombo = 0; landStep = 0;
       state.starPop = 0;
       syncShown();
@@ -1387,6 +1633,14 @@
     if (!world || !has('Entities', 'event')) return false;
     return call('Entities', 'event', world, kind, Game.view) === true;
   };
+  /** v16：立即出一个指定的请求（value 为 type id / 颜色 / 'big' | 'small'）；现在抓不到的返回 false。 */
+  debug.request = function (kind, value, need) {
+    if (!reqCfg() || !reqValid(kind, value)) return false;
+    showRequest(kind, value, need);
+    return true;
+  };
+  /** v16：设置距下一个请求出现的秒数（测试用）。 */
+  debug.setRequestWait = function (sec) { reqWait = Math.max(0, Number(sec) || 0); return reqWait; };
   /** v15：把已收集的前几种小型生物放进鱼缸（放满为止），返回 state.tank.fish。 */
   debug.tankFill = function () {
     var list = (Game.CONFIG && Game.CONFIG.FISH_TYPES) || [];
@@ -1481,6 +1735,11 @@
       if (!(drop.time < drop.duration)) state.itemDrop = null;
     }
 
+    tickCounts(dt);
+    // v16：朋友的小请求（只在真正在玩时计时）
+    if (state.scene === 'play' && !state.restReminder) tickRequest(dt);
+    else if (state.scene === 'title' && state.request) state.request = null;
+
     // v15：鱼缸的改动节流存档
     if (tankDirty) {
       tankSaveT -= dt;
@@ -1522,6 +1781,7 @@
     clearDebuffs();
     if (state.event && (state.event.kind === 'party' || state.event.kind === 'hunt')) call('Audio', 'setMood', 'calm');
     state.event = null;
+    clearRequest(null, false);               // v16
     pushIntensity(0);
     resetPointers();
     call('Audio', 'stopVoice');
@@ -1634,8 +1894,21 @@
 
   var pointers = {};
 
+  /** v16 会回应的海底：背景里的海草 / 小气泡 / 珊瑚 / 沙地对点击的回应（Art 管画面，这里只播音效）。 */
+  function pokeBackground(x, y) {
+    if (!has('Art', 'poke')) return;
+    var hit = call('Art', 'poke', x, y, t);
+    if (hit === 'weed') call('Audio', 'play', 'swish');
+    else if (hit === 'bubble') call('Audio', 'play', 'poke', { pitch: Math.max(0, Math.min(1, 1 - y / Math.max(1, Game.view.h))) });
+    else if (hit === 'coral') call('Audio', 'play', 'boing');
+    else if (hit === 'sand') {
+      call('Audio', 'play', 'sand');
+      if (call('Art', 'lastPeek') === true) call('Audio', 'play', 'peek');
+    }
+  }
+
   function tap(x, y) {
-    var view = Game.view;
+    var view = Game.view, wasTitle = state.scene === 'title';
     if (state.settingsOpen || state.parentOpen) {
       // 设置 / 家长面板打开：点击全部交给 UI（静音、语言、难度都在面板里），绝不发射泡泡
       if (has('UI', 'handleTap')) call('UI', 'handleTap', x, y, state, view);
@@ -1643,7 +1916,11 @@
       return;
     }
     if (has('UI', 'handleTap')) {
-      if (call('UI', 'handleTap', x, y, state, view) === true) return;
+      if (call('UI', 'handleTap', x, y, state, view) === true) {
+        // 标题页的点击 UI 全部消费；还留在标题页（没点到开始 / 设置 / 鱼缸）时背景也回应一下
+        if (wasTitle && state.scene === 'title' && !state.settingsOpen && !state.restReminder) pokeBackground(x, y);
+        return;
+      }
     } else {
       // UI 模块缺失时的兜底，保证游戏仍能进入和继续
       if (state.restReminder) { Game.actions.dismissRest(); return; }
@@ -1663,7 +1940,9 @@
       else Game.actions.tankFeed(x, y);
       return;
     }
+    if (state.scene === 'title' && !state.restReminder) pokeBackground(x, y);   // UI 没消费的标题页点击
     if (state.scene !== 'play' || state.restReminder || !world) return;   // 晚安画面：孩子点哪里都没有反应
+    pokeBackground(x, y);                    // v16：与发射互不影响
     if (!has('Entities', 'shoot')) return;
     var fired = call('Entities', 'shoot', world, x, y, view);
     if (fired === 'stunned') {

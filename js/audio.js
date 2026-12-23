@@ -670,7 +670,98 @@
     return id === 'chest' || id === 'bubbler' ? id : 'ding';
   }
 
+  // v16：数数用的音阶，n = 1~5
+  var COUNT_LADDER = [N.C6, N.D6, N.E6, N.G6, 1760.0];
+
   var SFX = {
+    // v16 朋友的小请求 —— 来客提示：门铃似的"叮-咚"。后面紧跟一句语音，所以不到半秒
+    request: {
+      gap: 0.5,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.E6, 0, t, 0.2, 0.14 * k, 0.004);
+        tone(sfxBus, 'sine', N.E6 * 2, 0, t, 0.07, 0.02 * k, 0.004);
+        tone(sfxBus, 'sine', N.C6, 0, t + 0.15, 0.3, 0.14 * k, 0.004);
+        tone(sfxBus, 'sine', N.C6 * 2, 0, t + 0.15, 0.09, 0.02 * k, 0.004);
+        return 0.47;
+      }
+    },
+
+    // 数数：随 n（1~5）升高的一声清脆"叮"。和"一！二！"的语音同时响，所以很短很轻，只做陪衬。
+    // 一个泡泡包住好几只时会在同一帧连数几下：不丢弃，往后排成间隔 0.1 秒的"叮叮叮"（最多排 0.45 秒）
+    count: {
+      gap: 0.1,
+      defer: 0.45,
+      duck: 0.4,
+      make: function (t, k, opts) {
+        var n = opts && typeof opts === 'object' ? opts.n : 1;
+        if (typeof n !== 'number' || !isFinite(n)) n = 1;
+        n = Math.max(1, Math.min(COUNT_LADDER.length, Math.round(n)));
+        var f = COUNT_LADDER[n - 1];
+        tone(sfxBus, 'sine', f, 0, t, 0.18, 0.11 * k, 0.003);
+        tone(sfxBus, 'sine', f * 2, 0, t, 0.05, 0.015 * k, 0.003);
+        return 0.2;
+      }
+    },
+
+    // 请求完成：欢快的小号角"哒哒-哒 哒——"（不到 1 秒，比 levelUp 短得多，也不压别的音效）
+    requestDone: {
+      gap: 1,
+      make: function (t, k) {
+        var seq = [[N.G5, 0, 0.07], [N.G5, 0.09, 0.07], [N.A5, 0.18, 0.1], [N.C6, 0.3, 0.5]];
+        for (var i = 0; i < seq.length; i++) {
+          tone(sfxBus, 'triangle', seq[i][0], 0, t + seq[i][1], seq[i][2], 0.15 * k, 0.012);
+          tone(sfxBus, 'sine', seq[i][0] / 2, 0, t + seq[i][1], seq[i][2], 0.07 * k, 0.012);
+        }
+        tone(sfxBus, 'sine', N.E5, 0, t + 0.3, 0.5, 0.07 * k, 0.02);
+        tone(sfxBus, 'sine', N.C4, 0, t + 0.3, 0.45, 0.1 * k, 0.02);
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.48, 0.3, 0.045 * k, 0.005);
+        return 0.85;
+      }
+    },
+
+    // v16 会回应的海底：下面四个和发射音同时响，都很轻（峰值不到发射音的三分之一），各自限流
+    // 海草摆动：一下柔和的水声
+    swish: {
+      gap: 0.25,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.26, 0.12 * k, 500, 1200, 0.9, 0.1);
+        tone(sfxBus, 'sine', 330, 420, t + 0.03, 0.2, 0.03 * k, 0.08);
+        return 0.28;
+      }
+    },
+
+    // 珊瑚弹一下：上去再晃回来
+    boing: {
+      gap: 0.2,
+      make: function (t, k) {
+        tone(sfxBus, 'triangle', 290, 560, t, 0.06, 0.08 * k, 0.006);
+        tone(sfxBus, 'triangle', 560, 430, t + 0.06, 0.13, 0.06 * k, 0.006);
+        return 0.2;
+      }
+    },
+
+    // 小扬沙：沙沙两三粒
+    sand: {
+      gap: 0.25,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.14, 0.09 * k, 2400, 1800, 1, 0.02);
+        for (var i = 0; i < 3; i++) {
+          noise(sfxBus, t + 0.02 + i * 0.04, 0.025, 0.1 * k, 3200 + i * 500, 0, 2, 0.003);
+        }
+        return 0.17;
+      }
+    },
+
+    // 小海星探头：俏皮的"咻-叮"
+    peek: {
+      gap: 0.3,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 700, 1050, t, 0.07, 0.08 * k, 0.008);
+        tone(sfxBus, 'sine', 1320, 0, t + 0.1, 0.1, 0.07 * k, 0.005);
+        return 0.21;
+      }
+    },
+
     // v15 小鱼缸 —— 撒鱼食：一小把颗粒落水的沙沙声
     feed: {
       gap: 0.3,
@@ -1590,10 +1681,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v15 为 81 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的是"当前语言里除 intro.* 以外的全部"（捕获播报 / ui.* / item.* / req.* / num.*，v16 为 97 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 135 = 当前语言全部 118 段（含 37 段介绍）都放得下，还剩 17 段余量给刚切走的语言。
-  var VOICE_CACHE_MAX = 135;
+  // 150 = 当前语言全部 134 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 150;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer

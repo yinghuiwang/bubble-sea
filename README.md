@@ -158,6 +158,20 @@ Most creatures sometimes turn up in another colour (about 18% of the time), such
 - When all the bubbles are already out, the shell answers with a tiny puff of a bubble.
 - An empty bubble still floating in the water can be tapped to pop it, higher up for a higher note, like a xylophone.
 
+### Little requests from friends
+
+Every so often a friend swims in from the left with an order: the bubble next to it shows what it wants, with a row of empty dots below.
+
+- **A particular kind**: a picture of one creature, say two crabs.
+- **A colour**: red, orange, yellow, green, blue, purple or pink. Colour variants count; browns, greys, whites and black do not.
+- **Big or small**: a big friend is one of the big creatures, small friends are the shrimp and the blue fish.
+
+Each matching catch is counted out loud ("One! Two! Three!") and lights up a dot; when they are all caught the friend says "Thank you! Let's have a party!" and you get 2 stars for each. Matching creatures have a little heart floating over them, and if none are around one soon swims in. The number asked for grows with the level, from 1–2 up to 3–5. Unfinished requests are fine: after a while the friend quietly leaves, with no message and no penalty.
+
+### A sea that answers back
+
+While playing and on the title screen, tapping anywhere also makes the sea floor react (a bubble is blown as usual): seaweed sways, background bubbles pop, coral shrinks and springs back with a few bubbles, sand puffs up, and now and then a little starfish peeks out and blinks.
+
 ### Big ones
 
 A large creature does not fit in one bubble. Several bubbles have to merge into one big bubble, and the larger the creature, the more bubbles it takes and the bigger the final bubble. A row of small bubble icons above it shows how many are still needed. Once a big one has a bubble on it, it turns around at the screen edge instead of swimming away.
@@ -214,7 +228,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 3.9 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 4.1 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -241,7 +255,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 3.3 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 3.5 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -287,6 +301,7 @@ Gameplay parameters live in `js/config.js`:
 | Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
 | Colour variants and sparkly friends | `VARIANTS`, and `variants` on each creature |
+| How often requests come, how many, and the reward | `REQUESTS` |
 | Item slots and stars for a drop that does not fit | `ITEM_SLOTS`, `ITEM_OVERFLOW_STARS` |
 | How much fits in one bubble | `MULTI_CATCH` |
 | Event pacing, kinds and weights | `PACING` |
@@ -319,7 +334,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 118 clips per language (37 catch announcements, 37 self-introductions, 44 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 134 clips per language (37 catch announcements, 37 self-introductions, 60 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs
