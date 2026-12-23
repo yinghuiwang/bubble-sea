@@ -50,7 +50,7 @@
   var lastLang = null;    // 用于检测语言切换
 
   // 复用的布局对象
-  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0, bh: 0, badgeY: 0, tankR: 0, tankX: 0, tankY: 0, tankS: 0, tankW: 0 };
+  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0, bh: 0, badgeY: 0, tankR: 0, tankX: 0, tankY: 0, tankS: 0, tankW: 0, stkX: 0, stkW: 0 };
   var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, gearX: 0, lbx: 0, lby: 0, lbw: 0, lbh: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
   var AL = { px: 0, py: 0, pw: 0, ph: 0, hh: 0, gx: 0, gy: 0, gw: 0, gh: 0, cols: 1, rows: 1, cellW: 0, cellH: 0, contentH: 0, maxScroll: 0, closeX: 0, closeY: 0, closeR: 0, titleSize: 0 };
   var RL = { x: 0, y: 0, w: 0, h: 0, cx: 0, iconY: 0, u: 0, textY: 0, font: 0, btnY: 0, btnR: 0 };
@@ -108,10 +108,10 @@
     } catch (e) { /* 忽略 */ }
   }
 
-  function act(name, arg, arg2) {
+  function act(name, arg, arg2, arg3) {
     try {
       var a = Game.actions;
-      if (a && typeof a[name] === 'function') return a[name](arg, arg2);
+      if (a && typeof a[name] === 'function') return a[name](arg, arg2, arg3);
     } catch (e) { /* 忽略 */ }
     return undefined;
   }
@@ -192,6 +192,9 @@
       case 'reset': return '重新开始';
       case 'resetConfirm': return '再点一次清空进度';
       case 'newColor': return '新颜色！';
+      case 'stickers': return '贴纸本';
+      case 'newSticker': return '新贴纸！';
+      case 'visitorThanks': return '谢谢你来找我！';
       case 'tank': return '我的鱼缸';
       case 'friends': return '朋友';
       case 'decos': return '装饰';
@@ -752,6 +755,9 @@
     TL.tankS = Math.max(22 * s, 12);
     TL.tankY = Math.min(TL.btnY - TL.tankR * 0.15, h - m - TL.tankR - TL.tankS * 1.5);
     TL.tankW = Math.min(TL.tankR * 3.4, (w - m - TL.tankX) * 2);
+    // "贴纸本"：开始按钮左侧，和鱼缸按钮对称
+    TL.stkX = Math.max(TL.cx - Rb * 1.38 - Math.max(10 * s, 6) - TL.tankR, m + TL.tankR);
+    TL.stkW = Math.min(TL.tankR * 3.4, (TL.stkX - m) * 2);
     return TL;
   }
 
@@ -849,10 +855,37 @@
     R(ctx);
     var tkT = tr('tank');
     if (tkT) txt(ctx, tkT, L.tankX, L.tankY + L.tankR + L.tankS * 0.85, fitSize(ctx, tkT, L.tankS, L.tankW, 9), '#ffffff', '#0b4f8a', 0.26);
+
+    // 贴纸本（有没看过的新贴纸时右上角一个小红点）
+    beginButton(ctx, L.stkX, L.tankY, L.tankR, '#ff7fb0', '#d0527f', pressScale('stk'));
+    iconSticker(ctx, L.tankR);
+    R(ctx);
+    if (hasKeys(state.stickersNew)) {
+      var rdr = Math.max(L.tankR * 0.26, 7);
+      S(ctx);
+      ctx.fillStyle = '#ff3b3b';
+      ctx.beginPath(); ctx.arc(L.stkX + L.tankR * 0.7, L.tankY - L.tankR * 0.7, rdr * (1 + 0.08 * Math.sin(t * 4)), 0, TAU); ctx.fill();
+      ctx.lineWidth = Math.max(1.5, rdr * 0.28);
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      R(ctx);
+    }
+    var skT = tr('stickers');
+    if (skT) txt(ctx, skT, L.stkX, L.tankY + L.tankR + L.tankS * 0.85, fitSize(ctx, skT, L.tankS, L.stkW, 9), '#ffffff', '#0b4f8a', 0.26);
+
+    // 今天的客人
+    drawVisitor(ctx, state, view, t);
   }
 
   function tapTitle(x, y, view) {
     var L = titleLayout(view);
+    if (ST && tapVisitor(x, y, ST, view)) return true;       // 点客人：只说话，不开始游戏
+    if (inCircle(x, y, L.stkX, L.tankY, L.tankR * 1.15)) {
+      press('stk');
+      play('tap');
+      act('openStickers');
+      return true;
+    }
     if (inPill(LP, x, y, TG.pad)) { tapLang('lang'); return true; }
     if (inCircle(x, y, TG.x, TG.y, TG.r + TG.pad)) { tapGear(); return true; }
     if (inCircle(x, y, L.tankX, L.tankY, L.tankR * 1.15)) {
@@ -3145,6 +3178,8 @@
     if (c.kind === 'levelUp') { drawLevelUp(ctx, c, view, t, time, dur); return; }
     if (c.kind === 'upgrade') { drawUpgrade(ctx, c, state, view, t, time, dur); return; }
     if (c.kind === 'newColor') { drawNewColor(ctx, c, state, view, t, time, dur); return; }
+    if (c.kind === 'sticker') { drawStickerCele(ctx, c, state, view, t, time, dur); return; }
+    if (c.kind === 'visitor') { drawVisitorCele(ctx, c, state, view, t, time, dur); return; }
     if (c.kind !== 'newFriend' && c.kind !== 'milestone') return;   // 未知 kind：什么都不画
     var enter = easeOutBack(time / 0.45);
     var alpha = clamp((dur - time) / 0.4, 0, 1) * clamp(time / 0.12, 0, 1);
@@ -3781,6 +3816,510 @@
     if (!RQ.on || !RQL.vis) return null;
     RQC.x = RQL.cx; RQC.y = RQL.cy;
     return RQC;
+  }
+
+  // ═════════════ 贴纸本、今天的客人（v17） ═════════════
+  var SOPT = { locked: false, wiggle: 0, lift: 0, glow: false };
+  var VOPT = { silhouette: false, happy: false, alpha: 1, hat: null };
+  function stickerDefs() { return arr((Game.CONFIG || {}).STICKERS); }
+  function stickerDef(id) {
+    var L = stickerDefs();
+    for (var i = 0; i < L.length; i++) if (L[i] && L[i].id === id) return L[i];
+    return null;
+  }
+  function hasKeys(o) {
+    if (!o || typeof o !== 'object') return false;
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k) && o[k]) return true;
+    return false;
+  }
+  function stickerOwned(state, id) { var o = state.stickers; return !!(o && typeof o === 'object' && o[id]); }
+  function stickerIsNew(state, id) { var o = state.stickersNew; return !!(o && typeof o === 'object' && o[id]); }
+  function stickerPlaced(state, id) {
+    var p = arr(state.stickerPage);
+    for (var i = 0; i < p.length; i++) if (p[i] && p[i].id === id) return p[i];
+    return null;
+  }
+  function seasonHat() {
+    try {
+      var se = (typeof Game.season === 'function') ? Game.season() : null;
+      return (se && typeof se.hat === 'string') ? se.hat : null;
+    } catch (e) { return null; }
+  }
+  // 一张贴纸：Art.drawSticker；缺失时画一个白底圆片 + 生物 / 星星
+  function artSticker(ctx, id, x, y, size, t, locked, wiggle, lift, glow) {
+    SOPT.locked = locked; SOPT.wiggle = wiggle; SOPT.lift = lift; SOPT.glow = glow;
+    var A = Game.Art;
+    if (A && typeof A.drawSticker === 'function') {
+      var d = saveDepth;
+      try { A.drawSticker(ctx, id, x, y, size, t, SOPT); return; } catch (e) { saveDepth = d; }
+    }
+    var r = size / 2 * (1 + lift * 0.15);
+    S(ctx);
+    ctx.translate(x, y);
+    if (wiggle > 0) ctx.rotate(Math.sin(t * 30) * 0.18 * wiggle);
+    if (glow) {
+      ctx.fillStyle = 'rgba(255,216,77,0.55)';
+      ctx.beginPath(); ctx.arc(0, 0, r * 1.18, 0, TAU); ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(0,30,70,' + (0.18 + 0.14 * lift) + ')';
+    ctx.beginPath(); ctx.arc(0, r * (0.06 + 0.1 * lift), r, 0, TAU); ctx.fill();
+    ctx.fillStyle = locked ? '#dfe5ec' : '#ffffff';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.08);
+    ctx.strokeStyle = locked ? '#b3bfcc' : '#ffd0e0';
+    ctx.stroke();
+    var def = stickerDef(id), art = def && def.art;
+    var ft = art && art.fish ? fishByRef(art.fish) : null;
+    if (locked) {
+      if (ft) artFish(ctx, ft, 0, 0, r * 0.52, 1, 0, OPT_SIL);
+      else { ctx.fillStyle = '#b3bfcc'; ctx.beginPath(); ctx.arc(0, 0, r * 0.4, 0, TAU); ctx.fill(); }
+    } else if (ft) {
+      artFish(ctx, skinOf(ft, Math.floor(num(art.variant, 0))), 0, 0, r * 0.55, 1, t, OPT_NORMAL);
+    } else {
+      artStar(ctx, 0, 0, r * 0.6, 0, 1);
+    }
+    R(ctx);
+  }
+  // 贴纸本图标：一张卷角的贴纸，上面一颗星
+  function iconSticker(ctx, r) {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.5, -r * 0.5);
+    ctx.lineTo(r * 0.5, -r * 0.5);
+    ctx.lineTo(r * 0.5, r * 0.18);
+    ctx.lineTo(r * 0.18, r * 0.5);
+    ctx.lineTo(-r * 0.5, r * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#ffc2d8';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.5, r * 0.18);
+    ctx.lineTo(r * 0.18, r * 0.18);
+    ctx.lineTo(r * 0.18, r * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    artStar(ctx, -r * 0.06, -r * 0.08, r * 0.3, 0, 1);
+  }
+  // 礼物盒：open 0~1（盖子掀起来）
+  function drawGift(ctx, x, y, r, open) {
+    S(ctx);
+    ctx.translate(x, y);
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = '#ff6b8f';
+    rr(ctx, -r * 0.8, -r * 0.25, r * 1.6, r * 1.15, r * 0.14);
+    ctx.fill();
+    ctx.fillStyle = '#ffd84d';
+    ctx.fillRect(-r * 0.16, -r * 0.25, r * 0.32, r * 1.15);
+    S(ctx);
+    ctx.translate(-r * 0.9, -r * 0.25);
+    ctx.rotate(-open * 0.9);
+    ctx.translate(0, -open * r * 0.25);
+    ctx.fillStyle = '#ff8fb0';
+    rr(ctx, 0, -r * 0.42, r * 1.8, r * 0.42, r * 0.12);
+    ctx.fill();
+    ctx.fillStyle = '#ffd84d';
+    ctx.fillRect(r * 0.74, -r * 0.42, r * 0.32, r * 0.42);
+    ctx.beginPath(); ctx.arc(r * 0.72, -r * 0.5, r * 0.2, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(r * 1.08, -r * 0.5, r * 0.2, 0, TAU); ctx.fill();
+    R(ctx);
+    R(ctx);
+  }
+
+  // ───────────── 标题页：今天的客人 ─────────────
+  var VP = { ok: false, type: null, id: '', x: 0, y: 0, r: 0, dir: 1, caught: false, spin: 0 };
+  function visitorLayout(state, view, t) {
+    VP.ok = false;
+    var vs = state.visitor;
+    if (!vs || typeof vs !== 'object') return VP;
+    var type = fishByRef(vs.id);
+    if (!type || typeof vs.id !== 'string') return VP;
+    var L = TL, w = view.w, s = view.s;
+    var m = Math.max(12 * s, 8), gap = Math.max(12 * s, 8);
+    var lvW = Math.min(w * 0.8, badgeW(levelText(levelN(state)), L.bh));
+    // r 是鱼身半径（传给 drawFish 的 r），不小于 24，否则帽子会糊
+    var x0 = L.cx + lvW / 2 + gap, x1 = w - m;
+    var r = Math.max(L.bh * 0.5, 34 * s, 24);
+    if (x1 - x0 < r * 2.5) return VP;
+    // 头顶的礼物泡泡会伸到副标题那一行：副标题比徽章宽时，再往右让一点（让不开就保持原位）
+    var subT = tr('subtitle');
+    if (subT && L.subY + L.sub * 0.6 > L.badgeY + L.bh / 2 - r * 1.9) {
+      var xs = L.cx + Math.min(w * 0.9, estW(subT, 0.6) * L.sub * 1.08) / 2 + r * 0.3;
+      if (xs > x0 && x1 - xs >= r * 2.5) x0 = xs;
+    }
+    var base = (x0 + x1) / 2, by = L.badgeY + L.bh / 2 + r * 0.08;
+    var amp = Math.max(0, (x1 - x0) / 2 - r * 1.25);
+    VP.caught = !!vs.caught;
+    if (VP.caught) {                       // 开心地转圈
+      var a = t * 1.6;
+      VP.x = base + Math.cos(a) * Math.min(amp, r * 0.7);
+      VP.y = by + Math.sin(a) * r * 0.4;
+      VP.dir = Math.sin(a) <= 0 ? 1 : -1;
+      var ph = frac(t / 3.2);
+      VP.spin = ph < 0.25 ? ph / 0.25 * TAU : 0;
+    } else {                               // 轻轻来回游
+      VP.x = base + Math.sin(t * 0.7) * amp * 0.8;
+      VP.y = by + Math.sin(t * 1.9) * r * 0.16;
+      VP.dir = Math.cos(t * 0.7) >= 0 ? 1 : -1;
+      VP.spin = 0;
+    }
+    VP.type = skinOf(type, Math.floor(num(vs.variant, 0)));
+    VP.id = type.id;
+    VP.r = r;
+    VP.ok = true;
+    return VP;
+  }
+  function drawVisitor(ctx, state, view, t) {
+    var V = visitorLayout(state, view, t);
+    if (!V.ok) return;
+    var r = V.r;
+    S(ctx);
+    ctx.fillStyle = 'rgba(255,244,190,0.35)';
+    ctx.beginPath(); ctx.arc(V.x, V.y, r * 1.12, 0, TAU); ctx.fill();
+    R(ctx);
+    VOPT.happy = V.caught; VOPT.hat = seasonHat();
+    S(ctx);
+    ctx.translate(V.x, V.y);
+    if (V.spin) ctx.rotate(V.spin * V.dir);
+    artFish(ctx, V.type, 0, 0, r, V.dir, t, VOPT);
+    R(ctx);
+    if (!V.caught) {
+      // 头顶的小礼物盒（装在一个泡泡里，轻轻浮动）
+      // （放在头顶偏后一点：正上方是帽子，而且再往上就碰到标题了）
+      var gx = V.x - V.dir * r * 0.85;
+      var gy = V.y - r * 0.95 + Math.sin(t * 2.6) * r * 0.06, gr = Math.max(r * 0.4, 9);
+      S(ctx);
+      ctx.fillStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(gx, gy, gr, 0, TAU); ctx.fill();
+      ctx.lineWidth = Math.max(1.2, gr * 0.1);
+      ctx.strokeStyle = '#ffb347';
+      ctx.stroke();
+      R(ctx);
+      drawGift(ctx, gx, gy + gr * 0.08, gr * 0.52, 0);
+    } else {
+      artSparkle(ctx, V.x + r * 1.0, V.y - r * 0.95, r * (0.2 + 0.06 * Math.sin(t * 5)), '#ffffff', 1);
+    }
+  }
+  function tapVisitor(x, y, state, view) {
+    titleLayout(view);
+    var V = visitorLayout(state, view, lastT);
+    if (!V.ok) return false;
+    if (!inCircle(x, y, V.x, V.y - (V.caught ? 0 : V.r * 0.4), Math.max(V.r * 1.5, 32))) return false;
+    play('tap');
+    voiceSay(V.caught ? 'intro.' + V.id : 'ui.visitor');
+    return true;
+  }
+
+  // ───────────── 贴纸本场景 ─────────────
+  var SK = { px: 0, py: 0, pw: 1, ph: 1, tx: 0, ty: 0, tw: 1, th: 1, horiz: true, cell: 60, lines: 1, size: 40,
+    br: 0, bx: 0, by: 0, max: 0, content: 0, g: 0 };
+  var stkScroll = 0;
+  var SD = { on: false, id: '', from: '', x: 0, y: 0, t0: 0 };     // 正在拖的贴纸
+  var WG = { id: '', t0: -100 };                                    // 摇一摇
+  var SPQ = { x: 0, y: 0, w: 1, h: 1 };
+  function wiggleOf(id, t) {
+    if (WG.id !== id) return 0;
+    var k = (t - WG.t0) / 0.6;
+    return (k >= 0 && k < 1) ? Math.sin(k * PI) : 0;
+  }
+  function stickerLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8), g = Math.max(10 * s, 6);
+    var land = w > h;
+    // 页面：Art.stickerPageRect（画布坐标）→ 局部坐标；没有时自己按同样的比例分
+    var q = null;
+    try {
+      var A = Game.Art;
+      if (A && typeof A.stickerPageRect === 'function') q = A.stickerPageRect(rawView);
+    } catch (e) { q = null; }
+    if (q && q.w > 20 && q.h > 20 && isFinite(q.x) && isFinite(q.y)) {
+      SK.px = q.x - SV.ox; SK.py = q.y - SV.oy; SK.pw = q.w; SK.ph = q.h;
+    } else if (land) {
+      SK.px = m; SK.py = m; SK.pw = (w - m * 2) * 0.68; SK.ph = h - m * 2;
+    } else {
+      SK.px = m; SK.py = m; SK.pw = w - m * 2; SK.ph = (h - m * 2) * 0.7;
+    }
+    // 托盘：页面之外剩下的那一块（竖屏在下面、横向滑动；横屏在右边、上下滑动）
+    SK.horiz = !land;
+    if (land) {
+      SK.tx = SK.px + SK.pw + g; SK.ty = m; SK.tw = Math.max(40, w - m - SK.tx); SK.th = h - m * 2;
+    } else {
+      SK.tx = m; SK.ty = SK.py + SK.ph + g; SK.tw = w - m * 2; SK.th = Math.max(40, h - m - SK.ty);
+    }
+    var n = stickerDefs().length;
+    var minCell = Math.max(100 * s, 66);
+    var across = SK.horiz ? SK.th : SK.tw;
+    SK.lines = Math.max(1, Math.floor((across - g) / minCell));
+    SK.cell = (across - g) / SK.lines;
+    SK.pitch = Math.min(SK.cell, minCell * 1.2);     // 滑动方向的间距：只有一排时别让格子太宽
+    SK.content = Math.ceil(n / SK.lines) * SK.pitch + g;
+    SK.max = Math.max(0, SK.content - (SK.horiz ? SK.tw : SK.th));
+    stkScroll = clamp(num(stkScroll, 0), 0, SK.max);
+    SK.size = Math.min(SK.pw, SK.ph) * 0.17;
+    SK.br = Math.max(42 * s, 28);
+    SK.bx = m + SK.br; SK.by = m + SK.br;
+    SK.g = g;
+    return SK;
+  }
+  // 托盘里第 i 张的中心（局部坐标）
+  function trayX(i) {
+    var g = SK.g / 2;
+    return SK.horiz ? SK.tx + g + (Math.floor(i / SK.lines) + 0.5) * SK.pitch - stkScroll
+                    : SK.tx + g + (i % SK.lines + 0.5) * SK.cell;
+  }
+  function trayY(i) {
+    var g = SK.g / 2;
+    return SK.horiz ? SK.ty + g + (i % SK.lines + 0.5) * SK.cell
+                    : SK.ty + g + (Math.floor(i / SK.lines) + 0.5) * SK.pitch - stkScroll;
+  }
+  function inTray(x, y) { return x >= SK.tx && x <= SK.tx + SK.tw && y >= SK.ty && y <= SK.ty + SK.th; }
+  function inPage(x, y, pad) { return x >= SK.px - pad && x <= SK.px + SK.pw + pad && y >= SK.py - pad && y <= SK.py + SK.ph + pad; }
+  function trayIndexAt(x, y) {
+    if (!inTray(x, y)) return -1;
+    var defs = stickerDefs(), g = SK.g / 2;
+    var along = (SK.horiz ? x - SK.tx + stkScroll : y - SK.ty + stkScroll) - g;
+    var cross = (SK.horiz ? y - SK.ty : x - SK.tx) - g;
+    var a = Math.floor(along / SK.pitch), c = Math.floor(cross / SK.cell);
+    if (a < 0 || c < 0 || c >= SK.lines) return -1;
+    var i = a * SK.lines + c;
+    return (i >= 0 && i < defs.length && defs[i]) ? i : -1;
+  }
+  // 页面上点中的贴纸（后贴的在上面）
+  function pageStickerAt(state, x, y) {
+    var p = arr(state.stickerPage);
+    for (var i = p.length - 1; i >= 0; i--) {
+      var it = p[i];
+      if (!it || !stickerDef(it.id)) continue;
+      var sx = SK.px + clamp(num(it.x, 0.5), 0, 1) * SK.pw, sy = SK.py + clamp(num(it.y, 0.5), 0, 1) * SK.ph;
+      if (inCircle(x, y, sx, sy, Math.max(SK.size * 0.56, 24))) return it.id;
+    }
+    return '';
+  }
+
+  function drawStickers(ctx, state, view, t) {
+    var s = view.s;
+    var L = stickerLayout(view);
+    var defs = stickerDefs();
+    var i;
+    // 页面
+    var A = Game.Art, drawn = false;
+    if (A && typeof A.drawStickerPage === 'function') {
+      var d0 = saveDepth;
+      SPQ.x = L.px + SV.ox; SPQ.y = L.py + SV.oy; SPQ.w = L.pw; SPQ.h = L.ph;
+      S(ctx);
+      ctx.translate(-SV.ox, -SV.oy);                 // Art 用画布坐标
+      try { A.drawStickerPage(ctx, SPQ, t); drawn = true; } catch (e) { saveDepth = d0 + 1; }
+      R(ctx);
+    }
+    if (!drawn) {
+      S(ctx);
+      ctx.fillStyle = '#fff6df';
+      rr(ctx, L.px, L.py, L.pw, L.ph, Math.max(22 * s, 12));
+      ctx.fill();
+      ctx.lineWidth = Math.max(3, 6 * s);
+      ctx.strokeStyle = '#f0c987';
+      ctx.stroke();
+      R(ctx);
+    }
+    // 已贴的贴纸（正在拖的那张不画在原位）
+    var page = arr(state.stickerPage);
+    for (i = 0; i < page.length; i++) {
+      var it = page[i];
+      if (!it || !stickerDef(it.id) || (SD.on && SD.id === it.id)) continue;
+      var sx = L.px + clamp(num(it.x, 0.5), 0, 1) * L.pw, sy = L.py + clamp(num(it.y, 0.5), 0, 1) * L.ph;
+      var rot = num(it.rot, 0);
+      S(ctx);
+      ctx.translate(sx, sy);
+      if (rot) ctx.rotate(rot);
+      artSticker(ctx, it.id, 0, 0, L.size, t, false, wiggleOf(it.id, t), 0, false);
+      R(ctx);
+    }
+    // 托盘
+    S(ctx);
+    ctx.fillStyle = 'rgba(10,50,110,0.58)';
+    rr(ctx, L.tx, L.ty, L.tw, L.th, Math.max(22 * s, 12));
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, 3 * s);
+    ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.rect(L.tx, L.ty, L.tw, L.th);
+    ctx.clip();
+    var ts = Math.max(40, L.pitch * 0.76);        // 固定一个尺寸（美术按 2px 分档缓存），不小于 40px
+    for (i = 0; i < defs.length; i++) {
+      var def = defs[i];
+      if (!def) continue;
+      var cx = trayX(i), cy = trayY(i);
+      if (cx < L.tx - L.cell || cx > L.tx + L.tw + L.cell || cy < L.ty - L.cell || cy > L.ty + L.th + L.cell) continue;
+      var owned = stickerOwned(state, def.id);
+      var used = owned && (!!stickerPlaced(state, def.id) || (SD.on && SD.id === def.id));
+      if (used) { S(ctx); ctx.globalAlpha = 0.3; }
+      artSticker(ctx, def.id, cx, cy, ts, t, !owned, wiggleOf(def.id, t), 0, owned && !used && stickerIsNew(state, def.id));
+      if (used) R(ctx);
+    }
+    R(ctx);
+    // 滑动条
+    if (L.max > 0) {
+      var bw = Math.max(6 * s, 4);
+      S(ctx);
+      ctx.fillStyle = 'rgba(255,255,255,0.75)';
+      if (L.horiz) {
+        var tl = Math.max(30, L.tw * L.tw / L.content);
+        rr(ctx, L.tx + (L.tw - tl) * (stkScroll / L.max), L.ty + L.th - bw * 1.5, tl, bw, bw / 2);
+      } else {
+        var tl2 = Math.max(30, L.th * L.th / L.content);
+        rr(ctx, L.tx + L.tw - bw * 1.5, L.ty + (L.th - tl2) * (stkScroll / L.max), bw, tl2, bw / 2);
+      }
+      ctx.fill();
+      R(ctx);
+    }
+    // 返回
+    beginButton(ctx, L.bx, L.by, L.br, '#4db8ff', '#1f7fc4', pressScale('sk.back'));
+    ctx.scale(-1, 1);
+    iconPlay(ctx, L.br);
+    R(ctx);
+    // 拖起来的那张：跟着手指，稍微放大（lift）
+    if (SD.on && stickerDef(SD.id)) {
+      var lift = clamp((t - SD.t0) / 0.15, 0, 1);
+      artSticker(ctx, SD.id, SD.x, SD.y - L.size * 0.35 * lift, L.size, t, false, 0, lift, false);
+    }
+  }
+  function stickerWiggle(id) { WG.id = id; WG.t0 = lastT; }
+  function stickerTapAt(x, y, state) {
+    if (inCircle(x, y, SK.bx, SK.by, SK.br * 1.15)) {
+      press('sk.back'); play('page'); act('closeStickers');
+      return true;
+    }
+    var id = pageStickerAt(state, x, y);
+    if (!id) {
+      var i = trayIndexAt(x, y);
+      if (i >= 0) id = stickerDefs()[i].id;
+    }
+    if (id) {
+      stickerWiggle(id);
+      if (stickerOwned(state, id)) act('stickerTap', id);     // 音效和自我介绍由 main 播
+      else play('tap');
+    }
+    return true;
+  }
+  // 松手：页面内 → 贴上 / 移动；从页面拖回托盘 → 收起
+  function stickerDrop(state) {
+    var id = SD.id, from = SD.from, x = SD.x, y = SD.y - SK.size * 0.35;
+    SD.on = false;
+    if (from === 'page' && inTray(SD.x, SD.y)) { act('stickerRemove', id); play('page'); return; }
+    if (from === 'tray' && !inPage(x, y, SK.size * 0.3)) return;
+    var hx = SK.size / 2 / SK.pw, hy = SK.size / 2 / SK.ph;
+    var fx = clamp((x - SK.px) / SK.pw, Math.min(hx, 0.5), Math.max(1 - hx, 0.5));
+    var fy = clamp((y - SK.py) / SK.ph, Math.min(hy, 0.5), Math.max(1 - hy, 0.5));
+    // 页面左上角可能被返回按钮压住一点：别把贴纸贴到按钮底下（往页面里推开）
+    var qx = SK.px + fx * SK.pw - SK.bx, qy = SK.py + fy * SK.ph - SK.by;
+    var qd = Math.sqrt(qx * qx + qy * qy), need = SK.br + SK.size * 0.4;
+    if (qd < need) {
+      var ux = qd > 0.5 ? qx / qd : 0.7071, uy = qd > 0.5 ? qy / qd : 0.7071;
+      if (ux < 0.2 && uy < 0.2) { ux = 0.7071; uy = 0.7071; }
+      fx = clamp((SK.bx + ux * need - SK.px) / SK.pw, Math.min(hx, 0.5), Math.max(1 - hx, 0.5));
+      fy = clamp((SK.by + uy * need - SK.py) / SK.ph, Math.min(hy, 0.5), Math.max(1 - hy, 0.5));
+    }
+    if (act('stickerPlace', id, fx, fy) === false) { stickerWiggle(id); return; }
+    play('stick');
+    stickerWiggle(id);
+  }
+
+  // 庆祝小卡片的公共部分：算好大小、画好底板，留在"卡片中心为原点"的坐标系里（调用方画完内容后 R(ctx) 一次）
+  var MC = { ok: false, W: 0, H: 0, r: 0, top: 0, alpha: 1, pad: 0 };
+  function miniCard(ctx, state, view, label, time, dur, wr, border) {
+    var w = view.w, h = view.h, s = view.s;
+    MC.ok = false;
+    var alpha = clamp((dur - time) / 0.3, 0, 1) * clamp(time / 0.1, 0, 1);
+    if (alpha <= 0) return MC;
+    var enter = easeOutBack(time / 0.32);
+    var m = Math.max(12 * s, 8);
+    var r = Math.max(Math.min(w, h) * 0.09, 26);
+    var f0 = Math.min(Math.max(44 * s, 20), h * 0.09);
+    var pad = Math.max(16 * s, 10);
+    var fs = label ? fitSize(ctx, label, f0, w - m * 2 - pad * 2, 10) : 0;
+    var tw = label ? mw(ctx, label, fs) * 1.06 : 0;
+    var W = Math.min(w - m * 2, Math.max(tw + pad * 2, r * wr));
+    var titleH = label ? fs * 1.25 : 0;
+    var H = pad + titleH + r * 2.4 + pad * 0.7;
+    var E = eventLayout(state, view);
+    var cy = clamp(h * 0.36, E.y + H / 2, Math.max(E.y + H / 2, h - m - H / 2));
+    if (cy + H / 2 > h - m) cy = Math.max(m + H / 2, h - m - H / 2);
+    S(ctx);
+    ctx.globalAlpha = alpha;
+    ctx.translate(w / 2, cy);
+    ctx.scale(enter, enter);
+    ctx.fillStyle = 'rgba(0,30,70,0.2)';
+    rr(ctx, -W / 2, -H / 2 + H * 0.04, W, H, Math.max(26 * s, 14));
+    ctx.fill();
+    ctx.fillStyle = '#fffaf0';
+    rr(ctx, -W / 2, -H / 2, W, H, Math.max(26 * s, 14));
+    ctx.fill();
+    ctx.lineWidth = Math.max(3, 6 * s);
+    ctx.strokeStyle = border;
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 2.5 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    if (label) txt(ctx, label, 0, -H / 2 + pad + titleH / 2, fs, '#ff7a1a', '#ffffff', 0.26);
+    MC.ok = true; MC.W = W; MC.H = H; MC.r = r; MC.alpha = alpha; MC.pad = pad;
+    MC.top = -H / 2 + pad + titleH;                 // 内容区的上沿；内容区高 r * 2.4
+    return MC;
+  }
+  // 新贴纸：一张贴纸"啪"地贴到卡片上
+  function drawStickerCele(ctx, c, state, view, t, time, dur) {
+    if (typeof c.id !== 'string' || !stickerDef(c.id)) return;
+    var M = miniCard(ctx, state, view, tr('newSticker'), time, dur, 4.2, '#ff8fb0');
+    if (!M.ok) return;
+    var r = M.r, fy = M.top + r * 1.2;
+    var k = clamp((time - 0.15) / 0.22, 0, 1);       // 从上方大一圈落下来
+    var sc = 1 + (1 - k) * (1 - k) * 1.1;
+    var land = time - 0.37;                           // 落下之后：压扁回弹 + 一圈扩散
+    if (land >= 0 && land < 0.35) {
+      S(ctx);
+      ctx.globalAlpha = M.alpha * (1 - land / 0.35) * 0.7;
+      ctx.lineWidth = Math.max(2, r * 0.1);
+      ctx.strokeStyle = '#ffb347';
+      ctx.beginPath(); ctx.arc(0, fy, r * (1.05 + land / 0.35 * 0.7), 0, TAU); ctx.stroke();
+      R(ctx);
+    }
+    if (time >= 0.15) {
+      var squash = (land >= 0 && land < 0.25) ? Math.sin(land / 0.25 * PI) * 0.12 : 0;
+      S(ctx);
+      ctx.translate(0, fy - (1 - k) * r * 0.8);
+      ctx.scale(sc * (1 + squash), sc * (1 - squash));
+      ctx.rotate(-0.12);
+      artSticker(ctx, c.id, 0, 0, r * 1.9, t, false, 0, 1 - k, land >= 0);
+      R(ctx);
+    }
+    if (land >= 0) {
+      for (var i = 0; i < 4; i++) {
+        var a = i * TAU / 4 + 0.6 + time * 0.8;
+        artSparkle(ctx, Math.cos(a) * r * 1.5, fy + Math.sin(a) * r * 0.95, r * (0.16 + 0.05 * Math.sin(time * 6 + i)), '#ffffff', M.alpha);
+      }
+    }
+    R(ctx);
+  }
+  // 抓到今天的客人：戴帽子的客人 + 打开的礼物盒
+  function drawVisitorCele(ctx, c, state, view, t, time, dur) {
+    var type = fishByRef(c.type);
+    if (!type) return;
+    var M = miniCard(ctx, state, view, tr('visitorThanks'), time, dur, 5.4, '#ffb347');
+    if (!M.ok) return;
+    var r = M.r, fy = M.top + r * 1.2;
+    var fxp = -Math.min(r * 1.25, M.W / 2 - M.pad - r), gx = Math.min(r * 1.35, M.W / 2 - M.pad - r * 0.8);
+    ctx.fillStyle = '#d6f0ff';
+    ctx.beginPath(); ctx.ellipse(fxp, fy, r * 1.15, r * 1.05, 0, 0, TAU); ctx.fill();
+    VOPT.happy = true; VOPT.hat = (typeof c.hat === 'string' && c.hat) ? c.hat : seasonHat();
+    artFish(ctx, skinOf(type, Math.floor(num(c.variant, 0))), fxp, fy + Math.sin(time * 5) * r * 0.05, r * 0.8, 1, t, VOPT);
+    var open = clamp((time - 0.35) / 0.3, 0, 1);
+    drawGift(ctx, gx, fy + r * 0.25, r * 0.62, open);
+    if (open > 0) {
+      for (var i = 0; i < 3; i++) {
+        var p = frac(time * 0.7 + i * 0.33);
+        artStar(ctx, gx + (i - 1) * r * 0.42, fy - r * 0.15 - p * r * 0.9, r * 0.17 * (1 - p * 0.5), time * 2 + i, M.alpha * open * (1 - p));
+      }
+    }
+    R(ctx);
   }
 
   // ═════════════ 小鱼缸、家长区、晚安（v15） ═════════════
@@ -4678,8 +5217,8 @@
   }
 
   // ───────────── 按下 / 移动 / 抬起（main 转发；见文件末尾 Game.UI.handlePointer） ─────────────
-  var PT = { on: false, id: null, mode: '', arg: null, x0: 0, y0: 0, ly: 0, moved: 0, slop: 10 };
-  function pointerEnd() { PT.on = false; PT.mode = ''; DRAG.on = false; }
+  var PT = { on: false, id: null, mode: '', arg: null, x0: 0, y0: 0, lx: 0, ly: 0, moved: 0, slop: 10 };
+  function pointerEnd() { PT.on = false; PT.mode = ''; DRAG.on = false; SD.on = false; }
   function handlePointer(phase, x, y, state, view, id) {
     try {
       extInput = true;
@@ -4690,8 +5229,8 @@
           var vm = getView(view);
           if (!vm) return true;
           var mx = num(x, 0) - vm.ox, my = num(y, 0) - vm.oy;
-          var dy = my - PT.ly;
-          PT.ly = my;
+          var dy = my - PT.ly, dxm = mx - PT.lx;
+          PT.ly = my; PT.lx = mx;
           PT.moved = Math.max(PT.moved, Math.abs(mx - PT.x0), Math.abs(my - PT.y0));
           if (PT.mode === 'hold') {
             if (HOLD.id && !inCircle(mx, my, HOLD.x, HOLD.y, HOLD.r * 1.3)) holdCancel();
@@ -4699,10 +5238,29 @@
             if (PT.mode === 'parent') parScroll = clamp(parScroll - dy, 0, parMax);
             else if (PT.mode === 'ui' && tankPanel) tankScroll = clamp(tankScroll - dy, 0, tankMax);
             else if (PT.mode === 'deco') { DRAG.on = true; DRAG.id = PT.arg; DRAG.x = mx; DRAG.y = my; }
+            else if (PT.mode === 'sk.scroll') stkScroll = clamp(stkScroll - (SK.horiz ? dxm : dy), 0, SK.max);
+            else if (PT.mode === 'sk.page' || PT.mode === 'sk.tray') {
+              if (!SD.on) {
+                var lift = PT.mode === 'sk.page';
+                if (!lift) {
+                  // 托盘里：朝页面方向拖 = 撕下来；顺着托盘方向 = 滑动托盘。没得到 / 已贴的只能滑动
+                  var tdx = Math.abs(mx - PT.x0), tdy = Math.abs(my - PT.y0);
+                  lift = stickerOwned(state, PT.arg) && !stickerPlaced(state, PT.arg) && (SK.horiz ? tdy > tdx : tdx > tdy);
+                }
+                if (lift) {
+                  SD.on = true; SD.id = PT.arg; SD.from = PT.mode === 'sk.page' ? 'page' : 'tray'; SD.t0 = lastT;
+                  play('peel');
+                } else {
+                  PT.mode = 'sk.scroll';
+                  stkScroll = clamp(stkScroll - (SK.horiz ? mx - PT.x0 : my - PT.y0), 0, SK.max);
+                }
+              }
+              if (SD.on) { SD.x = mx; SD.y = my; }
+            }
           }
           return true;
         }
-        var mode = PT.mode, moved = PT.moved, arg = PT.arg, wasDrag = DRAG.on, dragX = DRAG.x;
+        var mode = PT.mode, moved = PT.moved, arg = PT.arg, wasDrag = DRAG.on, dragX = DRAG.x, skDrag = SD.on;
         pointerEnd();
         holdCancel();
         if (phase !== 'up' || !state) return true;
@@ -4710,6 +5268,16 @@
         if (!vu) return true;
         rawView = view; ST = state;
         syncLang();
+        if (mode.charAt(0) === 's' && mode.charAt(1) === 'k') {
+          if (state.scene !== 'stickers') return true;
+          stickerLayout(vu);
+          if (skDrag) {
+            if (isFinite(x) && isFinite(y)) { SD.x = x - vu.ox; SD.y = y - vu.oy; }
+            SD.on = true;
+            stickerDrop(state);
+          } else if (mode !== 'sk.scroll' && moved < PT.slop) stickerTapAt(PT.x0, PT.y0, state);
+          return true;
+        }
         if (mode === 'parent') { if (moved < PT.slop && state.parentOpen) tapParent(PT.x0, PT.y0, state, vu); }
         else if (mode === 'ui') { if (moved < PT.slop && state.scene === 'tank') tapTankUI(PT.x0, PT.y0, state); }
         else if (mode === 'deco' && state.scene === 'tank') {
@@ -4745,9 +5313,19 @@
           if (r === 'fish' || r === 'feed') m = 'none';
           else { m = 'deco'; PT.arg = r; }
         }
+      } else if (state.scene === 'stickers') {
+        stickerLayout(v);
+        var pid = inCircle(x, y, SK.bx, SK.by, SK.br * 1.15) ? '' : pageStickerAt(state, x, y);
+        var ti = pid ? -1 : trayIndexAt(x, y);
+        if (pid) { m = 'sk.page'; PT.arg = pid; }
+        else if (ti >= 0) { m = 'sk.tray'; PT.arg = stickerDefs()[ti].id; }
+        else if (inTray(x, y)) m = 'sk.scroll';
+        else m = 'sk.ui';
+      } else if (state.scene === 'title' && tapVisitor(x, y, state, v)) {
+        m = 'none';                                  // 点客人：UI 接管这根手指，main 不开始游戏也不 poke
       } else return false;
       PT.on = true; PT.id = id; PT.mode = m;
-      PT.x0 = x; PT.y0 = y; PT.ly = y; PT.moved = 0;
+      PT.x0 = x; PT.y0 = y; PT.lx = x; PT.ly = y; PT.moved = 0;
       PT.slop = Math.max(10, 12 * v.s);
       return true;
     } catch (e) {
@@ -4775,6 +5353,7 @@
     }
     if (state.scene !== 'tank' && (tankPanel || DRAG.on)) { tankPanel = ''; DRAG.on = false; }
     if (state.scene !== 'play') { RQ.on = false; RQ.ref = null; RQL.vis = false; }
+    if (state.scene !== 'stickers' && (SD.on || stkScroll)) { SD.on = false; stkScroll = 0; }
     var stars = state.scene === 'play' ? shownStars(state) : num(state.stars, 0);
     if (lastStars >= 0 && stars > lastStars && state.scene === 'play' && lastScene === 'play') bounceT = t;
     lastStars = stars;
@@ -4808,6 +5387,7 @@
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
       else if (state.scene === 'tank') drawTank(ctx, state, v, t);
       else if (state.scene === 'goodnight') drawNight(ctx, state, v, t);
+      else if (state.scene === 'stickers') drawStickers(ctx, state, v, t);
 
       if (state.celebration) drawCelebration(ctx, state, v, t);
       if (state.itemDrop) drawItemDrop(ctx, state, v, t);
@@ -4842,6 +5422,7 @@
       if (state.scene === 'play') return tapHUD(x, y, state, v);
       if (state.scene === 'goodnight') return tapNight(x, y, v);    // 晚安：点哪里都没反应，只有按住月亮
       if (state.scene === 'tank') return tapTank(x, y, state);
+      if (state.scene === 'stickers') { stickerLayout(v); return stickerTapAt(x, y, state); }
       return false;
     } catch (e) {
       return false;
@@ -4857,6 +5438,7 @@
         if (tankPanel) tankScroll = clamp(tankScroll - num(dy, 0), 0, tankMax);
         return true;
       }
+      if (state.scene === 'stickers') { stkScroll = clamp(stkScroll - num(dy, 0), 0, SK.max); return true; }
       if (state.scene !== 'album') return false;
       if (cardIdx >= 0) return true;                 // 卡片显示期间不滚动图鉴
       var v = getView(view);

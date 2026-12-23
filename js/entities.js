@@ -65,7 +65,7 @@
   function notifyCatch(f) {
     var a = Game.actions;
     if (!a || typeof a.onCatch !== 'function') return 0;
-    try { return num(a.onCatch(f.type, f.x, f.y, { variant: f.variant | 0, shiny: !!f.shiny }), 0); } catch (err) { warnOnce('actions.onCatch', err); }
+    try { return num(a.onCatch(f.type, f.x, f.y, { variant: f.variant | 0, shiny: !!f.shiny, visitor: !!f.visitor }), 0); } catch (err) { warnOnce('actions.onCatch', err); }
     return 0;
   }
 
@@ -226,6 +226,8 @@
   var DEFAULT_CHEER = { on: 'catch', kind: 'cheer', anim: 'wiggle' };
   var INK_COLOR = '#2b1b3d', STING_COLOR = '#c58bff';
 
+  var VISITOR_NO_REACT = { ink: 1, sting: 1, dark: 1, shock: 1, burst: 1, scare: 1, hide: 1 };
+
   function notifyReact(type, r, x, y) {
     var a = Game.actions;
     if (!a || typeof a.onReact !== 'function') return;
@@ -240,6 +242,7 @@
         var r = list[i];
         if (!r) continue;
         if (r.kind === 'cheer') hasCheer = true;
+        if (f.visitor && VISITOR_NO_REACT[r.kind]) continue;   // v17：今天的客人不捣乱
         if (r.on === on) doReact(world, f, r, view);
       }
     }
@@ -293,7 +296,7 @@
       case 'scare':
         for (i = 0; i < world.fishes.length; i++) {
           o = world.fishes[i];
-          if (o === f || o.big || o.state !== 'swim' || !onScreenX(o, view)) continue;
+          if (o === f || o.big || o.visitor || o.state !== 'swim' || !onScreenX(o, view)) continue;   // 客人不受惊
           if (power > 0) o.scare = Math.max(num(o.scare, 0), num(r.time, 2) * power);
           else o.shiver = 0.5;       // 简单难度 / 护盾：只是集体抖一下
         }
@@ -865,7 +868,7 @@
     var mx = f.x + (f.face || f.dir) * f.r * 0.7;
     for (var i = 0; i < world.fishes.length; i++) {
       var q = world.fishes[i];
-      if (q === f || q.big || q.state !== 'swim' || q.flee > 0 || q.hunted || q.type.legend || q.rise > 0) continue;
+      if (q === f || q.big || q.visitor || q.state !== 'swim' || q.flee > 0 || q.hunted || q.type.legend || q.rise > 0) continue;   // 客人不会被吃
       if (eats.indexOf(q.type.id) < 0) continue;
       if (q.sch && q.sch.id === pd.sid) continue;                       // 同一群鱼，这只捕食者一次路过最多吃 1 条
       if (q.x < q.r || q.x > view.w - q.r) continue;                    // 只吃已经在屏幕里的
@@ -1369,7 +1372,7 @@
     if (cyc !== f.cyc) {
       f.cyc = cyc;
       // scuttle：每次停顿开始时可能掉头（只在屏幕里、且最多 3 次，保证它迟早会走出去，不会来回占着位置）
-      if (m.name === 'scuttle' && !f.big && f.turns < 3 && f.x > f.r * 1.5 && f.x < view.w - f.r * 1.5 && Math.random() < m.turn) {
+      if (m.name === 'scuttle' && !f.big && !f.visitor && f.turns < 3 && f.x > f.r * 1.5 && f.x < view.w - f.r * 1.5 && Math.random() < m.turn) {
         f.dir = -f.dir;
         f.turns++;
       }
@@ -1639,6 +1642,15 @@
     if (f.wt < WRAP_TIME) f.wt += dt;
     if (f.flash > 0) f.flash = Math.max(0, f.flash - dt / 0.22);
     if (f.big) return updateBigFish(world, f, dt, view, oldR);
+    if (f.visitor && f.state === 'swim' && onScreenX(f, view)) {
+      // v17：客人身边偶尔冒一两颗小星星
+      f.vst = num(f.vst, 0.4) - dt;
+      if (f.vst <= 0) {
+        f.vst = rand(0.5, 1.1);
+        var va = rand(0, TAU);
+        addParticle(world, { kind: 'sparkle', x: f.x + Math.cos(va) * f.r * 1.1, y: f.y + Math.sin(va) * f.r * 0.9, vx: 0, vy: -rand(14, 30) * s, g: 0, r: rand(7, 11) * s, color: pick(SPARKLE_COLORS), age: 0, life: rand(0.5, 0.8) });
+      }
+    }
 
     if (f.state === 'caught') {
       if (f.fz > 0) { f.fz -= dt; return true; }   // v14：捕获定格（只有它和它的泡泡停一下，世界照常）
@@ -1672,7 +1684,7 @@
 
     var speed = stepMove(f, dt, view, world.spd);   // 按各自的游动方式（v8）
     if (f.slow) speed *= f.slow;                    // "稀有现身"的那一只：慢一点
-    if (f.type.predator) speed = predStep(world, f, dt, view, speed);   // 大鱼吃小鱼（v12）
+    if (f.type.predator && !f.visitor) speed = predStep(world, f, dt, view, speed);   // 大鱼吃小鱼（v12）；客人不捕食
     if (f.yfix) {                                   // 刚离开鱼群 / 刚被救出来：慢慢回到自己的路线上
       f.yfix *= Math.max(0, 1 - dt * 0.9);
       if (Math.abs(f.yfix) < 0.5) f.yfix = 0;
@@ -2153,7 +2165,7 @@
 
     var pop = f.type.pop, fer = ferocity();
     var taps = pop ? Math.round(num(pop.taps, 0)) - (fx('giant') ? 1 : 0) : 0;   // 超级泡泡：少点一下
-    if (fer > 0 && taps > 0) {
+    if (fer > 0 && taps > 0 && !f.visitor) {     // v17：今天的客人不挣扎
       var limit = Math.max(num(cfg().POP_MIN_TIME, 1.6), num(pop.time, 3) / fer * toughness());   // 泡泡越高级越结实（v10）
       f.state = 'struggle';
       f.sg = { need: taps, done: 0, limit: limit, left: limit, bounce: 0, snd: 0.15, t: 0 };
@@ -2260,10 +2272,11 @@
     for (i = 0; i < n; i++) wrapPrep(world, list[i], view);      // wrap 反应每只各自照常
 
     var fer = ferocity(), giant = fx('giant') ? 1 : 0, need = 0, limit = Infinity;
+    for (i = 0; i < n; i++) if (list[i].visitor) fer = 0;        // v17：和今天的客人包在一起的，整泡都不挣扎
     if (fer > 0) {
       for (i = 0; i < n; i++) {
         var pop = list[i].type.pop, taps = pop ? Math.round(num(pop.taps, 0)) - giant : 0;
-        if (!(taps > 0)) continue;
+        if (!(taps > 0) || list[i].visitor) continue;
         if (taps > need) { need = taps; g.fierce = list[i]; }     // 点击数取最大的
         limit = Math.min(limit, Math.max(num(cfg().POP_MIN_TIME, 1.6), num(pop.time, 3) / fer * toughness()));   // 限时取最短的
       }
@@ -3134,9 +3147,18 @@
   var HAPPY_OPTS = { happy: true, effort: 0.25 };
   var CHEER_OPTS = { happy: true, effort: 0.25, puff: 0, tuck: 0 };
 
+  /** v17：今天的客人身后一圈柔和的光晕（几层很淡的同心圆，缓慢呼吸；不闪）。 */
+  function drawVisitorGlow(ctx, f, t) {
+    var k = 1 + 0.06 * Math.sin(t * 1.7 + num(f.phase, 0));
+    fbCircle(ctx, f.x, f.y, f.r * 1.9 * k, '#fff6c2', null, 0.10);
+    fbCircle(ctx, f.x, f.y, f.r * 1.55 * k, '#fff6c2', null, 0.12);
+    fbCircle(ctx, f.x, f.y, f.r * 1.25 * k, '#ffffff', null, 0.12);
+  }
+
   /** 画一条自由游动的鱼：带 effort；wave / leap / zigzag 让身体跟着路线抬头低头。 */
   function paintSwimmer(ctx, f, t) {
     var o = f.opts || null;
+    if (f.visitor && !f.nt) drawVisitorGlow(ctx, f, t);
     if (f.nt) t = f.nt.tt;                     // v15 晚安：越睡越慢的自己的钟（鳍也跟着慢下来）
     if (o) {
       o.effort = clamp(num(f.effort, 0), 0, 1);
@@ -3171,7 +3193,13 @@
 
   function paintFish(ctx, f, x, y, t, opts) {
     var face = f.face || f.dir, type = f.skin || f.type, drawn;
-    if (f.shiny) {
+    if (f.hat) {
+      // v17：今天的客人戴着季节的小帽子 —— 借用这次的 opts 带上 hat，画完还原（旧版 Art 不认识 hat 就忽略）
+      if (!opts) opts = HAT_OPTS;
+      opts.hat = f.hat;
+      drawn = art('drawFish', ctx, type, x, y, f.r, face, t, opts);
+      opts.hat = null;
+    } else if (f.shiny) {
       // v14：闪亮朋友 —— 借用这次的 opts 带上 shiny，画完还原（opts 对象是共用的）
       if (!opts) opts = SHINY_OPTS;
       opts.shiny = true;
@@ -3226,6 +3254,7 @@
 
   var BUBBLE_OPTS = { style: 'plain', level: 1, shield: false, sx: 1, sy: 1, angle: 0, flash: 0 };   // draw 开头每帧更新
   var SHINY_OPTS = { shiny: true };
+  var HAT_OPTS = { hat: null };
   var LAUNCHER_OPTS = { tier: 1, effects: [], stunned: 0, sleep: 0 };
 
   /** 裂纹：美术未就绪时跳过。 */
@@ -4065,6 +4094,7 @@
         if (updateFish(world, fs[i], dt, view)) fs[w++] = fs[i];
         else {
           fs[i].out = true;                               // 离场了（导演 / 捕食者据此收尾）
+          if (fs[i].visitor && fs[i].state === 'swim') act('onVisitorLeave');   // v17：客人没被抓到、游走了
           if (fs[i].pd) endHunt(fs[i]);
           if (world.hintFish === fs[i]) world.hintFish = null;
         }
@@ -4455,6 +4485,42 @@
       if (!validView(view)) return 0.5;
       var R = tankRect(view);
       return clamp(((num(x, 0) - R.x) / Math.max(1, R.w) - 0.06) / 0.88, 0, 1);
+    },
+
+    /* ── v17 今天的客人 ── */
+    /** 场上（还没被抓到、没离场）有没有客人。 */
+    hasVisitor: function (world) {
+      if (!world) return false;
+      for (var i = 0; i < world.fishes.length; i++) if (world.fishes[i].visitor && !world.fishes[i].out) return true;
+      return false;
+    },
+    /**
+     * 让今天的客人从一侧慢慢游进来：opts = { id, variant, hat }。同屏只有一位，已经有了 / 种类不对返回 null。
+     * 客人不挣扎、不受惊、不会被吃、不进鱼群、不捣乱；游出屏幕时回调 Game.actions.onVisitorLeave()。
+     */
+    spawnVisitor: function (world, view, opts) {
+      if (!world || !opts || !validView(view) || Entities.hasVisitor(world)) return null;
+      var type = typeById(opts.id);
+      if (!type || type.big) return null;
+      var f = spawnFish(world, view, false, { type: type, dir: Math.random() < 0.5 ? 1 : -1 });
+      if (!f) return null;
+      var V = cfg().VISITOR, vs = type.variants, vn = Array.isArray(vs) ? vs.length : 0;
+      f.visitor = true;
+      f.hat = typeof opts.hat === 'string' && opts.hat ? opts.hat : null;
+      f.boost = 0;                                     // 不冲，慢慢游进来
+      f.rise = 0;
+      f.sk = clamp(num(V && V.speed, 0.7), 0.2, 2);    // 比平时慢一点，好抓
+      f.rk = 1.08;                                     // 稍微大一点点，好认
+      f.r = fishRadius(f, view);
+      f.x = f.dir > 0 ? -f.r * 2 : view.w + f.r * 2;
+      if (type.motion !== 'crawl') f.fy = rand(0.25, 0.65);
+      f.variant = clamp(Math.floor(num(opts.variant, 0)), 0, vn);
+      f.shiny = false;
+      setSkin(f);
+      moveBand(f, view, moveAmp(f, f.mv, view));
+      f.ybase = YB.base;
+      f.y = f.ybase + f.yo;
+      return f;
     },
 
     react: function (world, type, on, x, y, view) {

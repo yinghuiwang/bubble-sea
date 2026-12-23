@@ -433,6 +433,63 @@
  * UI：state.debuffs.stun 存在时，在发射器上方画一个小的倒计时环（可选）；其余无需改动。
  * 语音新增 key：'ui.react.ink'、'ui.react.shock'、'ui.react.sting'、'ui.react.dark'，以及电鳗的捕获播报和自我介绍
  *
+ * ───────────── 贴纸本、今天的客人与四季（v17） ─────────────
+ * 【贴纸】CONFIG.STICKERS = [{ id, art, stat, n }]：art = { fish: typeId, variant? } 或 { icon: 图标名 }；stat 达到 n 就得到这张贴纸。
+ *   stat 的含义（main 提供 Game.stickerStat(stat) → number）：
+ *     caught 累计捕获只数 | kinds 认识的种类数 | bigKinds 认识的大家伙种类数 | shiny 抓到闪亮朋友的次数 | colors 见过的变体配色套数（不含原色）
+ *     requests 完成的小请求数 | multiMax 一个泡泡最多装过几只 | schools 抓完的鱼群次数（onSchool 结束且 caught ≥ 1 记一次）| rescues 救回小鱼的次数
+ *     items 用过的道具次数 | level 当前关卡号 | tankFish 鱼缸里的生物数 | grown 鱼缸里长得最大的那只到了第几级（0~3）| decos 买过的装饰数
+ *     days 玩过的不同日子数 | visitors 抓到"今天的客人"的次数 | season（特殊：n 是季节 sticker 键，见下，抓到该季节的客人时得到）
+ *   state.stickers = { [id]: 得到的日期 }、state.stickersNew = { [id]: true }（还没在贴纸本里看过的）、
+ *   state.stickerPage = [{ id, x, y, rot }]（贴在本子上的，x/y 为 0~1 的页面比例，每张最多贴一次，最多 CONFIG.STICKER_PAGE.max 张）、
+ *   state.counters = { multiMax, schools, rescues, items, days, lastDay, visitors, bookSeen }，都随存档保存。
+ *   main：checkStickers() 在捕获、onMulti、鱼群结束、救援、请求完成、用道具、过关、鱼缸操作、换日、抓到客人之后调用；新得到的贴纸：
+ *     记入 stickers + stickersNew；在 play 场景时排一个庆祝 { kind:'sticker', id, time, duration: 2.2 }（排队规则同 newFriend，不打断 levelUp / bigCatch；
+ *     一次得到多张时最多排 3 个庆祝，其余只记 new）；Audio.play('sticker')；Audio.say('ui.sticker', { priority: 0, delay: 0.5 })（20 秒节流）。
+ *     旧存档第一次载入时，按现有数据静默补发（不庆祝、不出声，但记 new）。resetProgress 时贴纸、本子、计数、客人一起清空（同图鉴）。
+ * 【贴纸本】新场景 state.scene = 'stickers'。标题页加"贴纸本"按钮（有 new 时按钮上一个小红点）。
+ *   Game.actions：openStickers()（第一次打开说 'ui.stickerBook'，counters.bookSeen 记上）、closeStickers()（回到进来前的场景，清空 stickersNew）、
+ *     stickerPlace(id, x, y) → bool（已得到才行；没贴过 → 新增，rot 随机 ±0.25 弧度；贴过 → 移动；满了返回 false）、
+ *     stickerRemove(id)、stickerTap(id)（Audio.play('stickerTap', { id })；art 为 fish 的再说 Audio.say('intro.' + fish)，同一张 10 秒内不重复）。
+ *   Art：stickerPageRect(view) → { x, y, w, h }（竖屏：上方大部分，下方留约 30% 给贴纸托盘；横屏：左侧约 68%，右侧留给托盘）、
+ *     drawStickerPage(ctx, rect, t)（奶油色的剪贴本纸页，边上淡淡的海洋涂鸦和装订孔；静态部分要缓存）、
+ *     drawSticker(ctx, id, x, y, size, t, opts)：一张模切贴纸（白色粗描边 + 小投影 + 一点高光），opts = { locked, wiggle 0~1, lift 0~1（拖起时放大 + 阴影加深）, glow }；
+ *       locked：灰色剪影 + 虚线圈，不画细节。art.fish 用 Art.drawFish（skin + variant）画；art.icon 是下面这些图标之一：
+ *       star trophy crown treasure sparkle palette heart gift bubbles hug wand bowl sprout castle sun moon balloon medal snowflake flower beachball leaf party。
+ *   UI：贴纸本场景 —— 左上返回；页面（Art.drawStickerPage）上画已贴的贴纸（大小约页面短边的 0.17）；托盘里按 STICKERS 顺序排所有贴纸：
+ *     已得到且没贴的是彩色的可以拖、已贴的变淡、没得到的 locked，new 的带 glow；放不下时托盘可以左右滑动（或两个翻页箭头）。
+ *     从托盘拖到页面 = stickerPlace（拖起时 Audio.play('peel')，松手贴上时 Audio.play('stick')）；页面上拖动 = 移动；拖回托盘 = stickerRemove；
+ *     点一下 = stickerTap + 摇一摇。不用文字。
+ *   UI 庆祝卡片 kind 'sticker'：一张贴纸从卡片上"啪"地贴下去（形式同 newFriend 但更短），文字用 i18n 'newSticker'。
+ * 【今天的客人】CONFIG.VISITOR；每天（Game.today()）一位特别的客人，state.visitor = { date, id, variant, caught }（存档）。
+ *   main：载入和每 10 秒检查一次日期，变了就换新客人：候选 = 已解锁（unlockLevel ≤ 当前关）、非 big、非 rare、非 legend 的生物，
+ *     用日期算一个稳定的哈希选出（和前一天的相同就顺延一位）；该生物有 variants 时以 VISITOR.variantChance 取一套（也由哈希决定），否则 0。
+ *   在 play 里：今天还没抓到、没有事件、没有暂停时，进入后 VISITOR.first 秒（之后每次没抓到离场再隔 retry 秒）调用
+ *     Entities.spawnVisitor(world, view, { id, variant, hat }) → 生物或 null；同屏只有一位客人。出场时 Audio.play('visitor')、Audio.say('ui.visitorHere', { priority: 1 })。
+ *   Entities：客人 f.visitor = true，从一侧慢慢游进（速度 × VISITOR.speed）、穿过屏幕后离开（离场调 Game.actions.onVisitorLeave()）；
+ *     不挣扎（无视 pop）、不受惊、不会被吃、不参与鱼群、不触发负面反应（ink / sting / dark / shock / burst / scare / hide），catch 的 cheer 照常；
+ *     绘制时传 opts.hat = hat，外加柔和的光晕和偶尔一两颗小星星；可以和别的生物一起被包住。
+ *     onCatch 的 info 带 visitor: true。
+ *   main 收到 visitor 捕获：visitor.caught = true，counters.visitors += 1，额外 VISITOR.stars 颗星（flyStars），
+ *     庆祝 { kind:'visitor', type, variant, time, duration: 2.6 }（优先级同 newFriend；同一次捕获若是 newFriend 则用 visitor 代替），
+ *     Audio.play('visitorCatch')、Audio.say('ui.visitorThanks', { priority: 1, delay: 0.4 })，然后 checkStickers（季节贴纸）。其他统计照常。
+ *   UI 标题页：在标题旁画今天的客人（Art.drawFish + hat，轻轻游动）；没抓到时头顶一个小小的礼物盒 / 问号泡泡，点它说 'ui.visitor'；
+ *     抓到了就开心地转圈，点它说 'intro.' + id。庆祝卡片 kind 'visitor'：客人戴着帽子 + 一个礼物盒打开，文字用 i18n 'visitorThanks'。
+ * 【四季】CONFIG.SEASONS（按顺序匹配，节日在前）每项 { id, from: 'MM-DD', to: 'MM-DD', hat, particles, sticker }（from > to 表示跨年）。
+ *   Game.season() → 当前季节项（按 Game.today()；config.js 末尾实现，按日期缓存）。Game.dateOverride = 'YYYY-MM-DD' | null（调试用），
+ *   main 的 Game.today() 在它不为空时直接返回它；Game.debug.setDate(str | null) 设置它并立即换季、换客人。
+ *   Art：drawBackground（非 opts.bare 时）在动态层画季节粒子 particles：'snow' 慢慢飘落的小雪花 | 'petal' 粉色花瓣 | 'sparkle' 水面闪烁的阳光
+ *     | 'leaf' 飘落的小叶子 | 'confetti' 彩纸和小气球；最多 24 个（安静模式 12 个），半透明、在生物后面、不挡视线。
+ *     drawFish 新增 opts.hat：'beanie'（毛线帽）| 'flower'（头上一朵小花）| 'sunhat'（草帽）| 'leaf'（一片小叶子）| 'party'（派对尖帽），
+ *     按各形状的头部位置画、跟着身体朝向和动画走。
+ *   Audio.setSeason(id)（可选）：背景音乐换一点点音色（winter 加轻柔的铃铛、spring 笛音、summer 木琴、autumn 温暖的拨弦、party 更欢快），不改旋律和音量。
+ *     main 在启动和换季时调用。
+ * Audio.play 新增：'sticker'（撕下贴上的"啪"+ 闪光）、'stickerTap' { id }（软软的吱吱 / 弹一下，按 id 稍有不同）、'peel'（撕起）、'stick'（贴上）、
+ *   'visitor'（神奇的门铃 + 竖琴滑音）、'visitorCatch'（打开礼物的小欢呼）。
+ * i18n 新增 key：stickers（贴纸本）、newSticker（新贴纸！）、visitorThanks（谢谢你来找我！）。
+ * 语音新增 key：'ui.sticker'、'ui.stickerBook'、'ui.visitor'、'ui.visitorHere'、'ui.visitorThanks'。
+ * Game.debug 新增：setDate(str | null)、visitor()（马上出客人，返回生物）、sticker(id)（立即得到一张）、stickersAll()（得到全部）。
+ *
  * ───────────── 朋友的小请求与会回应的海底（v16） ─────────────
  * 【小请求】游戏中（scene 'play'）时不时有一位朋友来"点单"，把数数、颜色、大小自然地融进玩法。state.request = null | {
  *     kind: 'type' | 'color' | 'size',
@@ -775,7 +832,13 @@
       'ui.tank':         'This is my little fish tank! Tap the water to feed my friends.',
       'ui.grow':         'Look, it grew bigger!',
       'ui.goodnight':    "It's getting dark. The little fish are going to sleep. Let's play again tomorrow. Good night!",
-      'ui.deco':         'Ooh, something new for the tank!'
+      'ui.deco':         'Ooh, something new for the tank!',
+      // v17：贴纸本与今天的客人
+      'ui.sticker':      'You got a new sticker!',
+      'ui.stickerBook':  'This is my sticker book. Drag a sticker onto the page!',
+      'ui.visitor':      "We have a special guest today! It's wearing a little hat. Let's find it in the sea!",
+      'ui.visitorHere':  "Look! Today's special guest is here!",
+      'ui.visitorThanks':'Thank you for finding me! Here is a present for you!'
     },
 
     // 界面语音（v4）：key 即 Game.VOICE_DATA / Audio.say 用的 key
@@ -844,7 +907,13 @@
       'ui.tank':         '这是我的小鱼缸！点一点水面，给朋友们喂好吃的吧。',
       'ui.grow':         '看，它长大啦！',
       'ui.goodnight':    '天黑啦，小鱼们要睡觉啦。我们明天再来玩吧，晚安！',
-      'ui.deco':         '哇，鱼缸里有新东西啦！'
+      'ui.deco':         '哇，鱼缸里有新东西啦！',
+      // v17：贴纸本与今天的客人
+      'ui.sticker':      '你得到了一张新贴纸！',
+      'ui.stickerBook':  '这是我的贴纸本，把贴纸拖到本子上吧！',
+      'ui.visitor':      '今天来了一位特别的客人！它戴着小帽子，快去海里找找它吧！',
+      'ui.visitorHere':  '看！今天的特别客人来啦！',
+      'ui.visitorThanks':'谢谢你找到我！送你一份礼物！'
     },
 
     // 大型鱼（big:true）相关
@@ -886,6 +955,60 @@
     LEVEL_ENDLESS: { goal: 15, speed: 0.03, speedMax: 1.6, pop: 0.05, popMax: 2.2 },
 
     // ── 一泡多鱼（v13）：fill 泡泡面积里最多用掉多少来装生物；max 一个泡泡最多几只；bonus 每多装一只额外奖励几颗星 ──
+    // ── 贴纸本、今天的客人与四季（v17）──
+    STICKERS: [
+      { id: 'first',     art: { fish: 'orange' },    stat: 'caught',   n: 1 },
+      { id: 'catch50',   art: { icon: 'star' },      stat: 'caught',   n: 50 },
+      { id: 'catch200',  art: { icon: 'trophy' },    stat: 'caught',   n: 200 },
+      { id: 'catch500',  art: { icon: 'crown' },     stat: 'caught',   n: 500 },
+      { id: 'kinds5',    art: { fish: 'clown' },     stat: 'kinds',    n: 5 },
+      { id: 'kinds12',   art: { fish: 'turtle' },    stat: 'kinds',    n: 12 },
+      { id: 'kinds24',   art: { fish: 'octopus' },   stat: 'kinds',    n: 24 },
+      { id: 'kindsAll',  art: { icon: 'treasure' },  stat: 'kinds',    n: 37 },
+      { id: 'big1',      art: { fish: 'whale' },     stat: 'bigKinds', n: 1 },
+      { id: 'big5',      art: { fish: 'bluewhale' }, stat: 'bigKinds', n: 5 },
+      { id: 'shiny1',    art: { icon: 'sparkle' },   stat: 'shiny',    n: 1 },
+      { id: 'colors10',  art: { icon: 'palette' },   stat: 'colors',   n: 10 },
+      { id: 'req1',      art: { icon: 'heart' },     stat: 'requests', n: 1 },
+      { id: 'req10',     art: { icon: 'gift' },      stat: 'requests', n: 10 },
+      { id: 'multi3',    art: { icon: 'bubbles' },   stat: 'multiMax', n: 3 },
+      { id: 'multi5',    art: { fish: 'pink', variant: 2 }, stat: 'multiMax', n: 5 },
+      { id: 'school1',   art: { fish: 'blue' },      stat: 'schools',  n: 1 },
+      { id: 'rescue1',   art: { icon: 'hug' },       stat: 'rescues',  n: 1 },
+      { id: 'items10',   art: { icon: 'wand' },      stat: 'items',    n: 10 },
+      { id: 'level3',    art: { fish: 'seahorse' },  stat: 'level',    n: 3 },
+      { id: 'level6',    art: { fish: 'penguin' },   stat: 'level',    n: 6 },
+      { id: 'level10',   art: { fish: 'dolphin' },   stat: 'level',    n: 10 },
+      { id: 'tank1',     art: { icon: 'bowl' },      stat: 'tankFish', n: 1 },
+      { id: 'grow3',     art: { icon: 'sprout' },    stat: 'grown',    n: 3 },
+      { id: 'deco3',     art: { icon: 'castle' },    stat: 'decos',    n: 3 },
+      { id: 'days3',     art: { icon: 'sun' },       stat: 'days',     n: 3 },
+      { id: 'days7',     art: { icon: 'moon' },      stat: 'days',     n: 7 },
+      { id: 'visitor1',  art: { icon: 'balloon' },   stat: 'visitors', n: 1 },
+      { id: 'visitor7',  art: { icon: 'medal' },     stat: 'visitors', n: 7 },
+      { id: 'winter',    art: { icon: 'snowflake' }, stat: 'season',   n: 'winter' },
+      { id: 'spring',    art: { icon: 'flower' },    stat: 'season',   n: 'spring' },
+      { id: 'summer',    art: { icon: 'beachball' }, stat: 'season',   n: 'summer' },
+      { id: 'autumn',    art: { icon: 'leaf' },      stat: 'season',   n: 'autumn' },
+      { id: 'party',     art: { icon: 'party' },     stat: 'season',   n: 'party' }
+    ],
+    STICKER_PAGE: { max: 40 },
+    VISITOR: {
+      first: 20,                   // 进入游戏后多少秒出现
+      retry: 40,                   // 没抓到、离场后隔多少秒再来
+      stars: 5,                    // 抓到的额外奖励
+      speed: 0.7,                  // 游动速度倍率（慢一点，好抓）
+      variantChance: 0.6           // 穿变体配色的概率
+    },
+    // 按顺序匹配，节日在前；sticker 是抓到该季节的客人时得到的季节贴纸（对应 STICKERS 里 stat 'season' 的 n）
+    SEASONS: [
+      { id: 'newyear', from: '12-31', to: '01-02', hat: 'party',  particles: 'confetti', sticker: 'party' },
+      { id: 'kidsday', from: '06-01', to: '06-01', hat: 'party',  particles: 'confetti', sticker: 'party' },
+      { id: 'winter',  from: '12-01', to: '02-29', hat: 'beanie', particles: 'snow',     sticker: 'winter' },
+      { id: 'spring',  from: '03-01', to: '05-31', hat: 'flower', particles: 'petal',    sticker: 'spring' },
+      { id: 'summer',  from: '06-01', to: '08-31', hat: 'sunhat', particles: 'sparkle',  sticker: 'summer' },
+      { id: 'autumn',  from: '09-01', to: '11-30', hat: 'leaf',   particles: 'leaf',     sticker: 'autumn' }
+    ],
     // ── 朋友的小请求（v16）──
     REQUESTS: {
       first: 25,                  // 进入游戏后多少秒出第一个
@@ -1101,6 +1224,28 @@
   Game.isUnlocked = function (idOrObj) {
     var lv = Game.state && Game.state.level;
     return Game.unlockLevel(idOrObj) <= Math.max(1, (lv && lv.n) || 1);
+  };
+
+  /** v17：当前季节（CONFIG.SEASONS 里按顺序第一个匹配今天的项）。按日期缓存。 */
+  Game.dateOverride = null;
+  var seasonCache = { key: '', value: null };
+  Game.season = function () {
+    var d = Game.dateOverride || (Game.today ? Game.today() : null);
+    if (!d) { var n = new Date(); d = n.getFullYear() + '-' + ('0' + (n.getMonth() + 1)).slice(-2) + '-' + ('0' + n.getDate()).slice(-2); }
+    if (seasonCache.key === d && seasonCache.value) return seasonCache.value;
+    var md = String(d).slice(5), list = Game.CONFIG.SEASONS || [], hit = null;
+    for (var i = 0; i < list.length && !hit; i++) {
+      var s = list[i];
+      if (s.from <= s.to ? (md >= s.from && md <= s.to) : (md >= s.from || md <= s.to)) hit = s;
+    }
+    seasonCache = { key: d, value: hit || list[list.length - 1] || null };
+    return seasonCache.value;
+  };
+  /** v17：按 id 取贴纸定义。 */
+  Game.stickerById = function (id) {
+    var L = Game.CONFIG.STICKERS || [];
+    for (var i = 0; i < L.length; i++) if (L[i].id === id) return L[i];
+    return null;
   };
 
   /** v16：颜色分组（小请求用）。按色相分成 7 组；饱和度低（灰、白、黑）返回 null。 */

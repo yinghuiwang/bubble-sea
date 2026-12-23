@@ -204,6 +204,20 @@ The fish tank button on the title screen (and in the album header) opens a littl
 
 Buying decorations lowers your star total but does not affect level progress.
 
+## Sticker book
+
+The pink button on the left of the title screen opens the sticker book; a little red dot shows when there are new stickers.
+
+There are 34 stickers, earned just by playing: the first catch; 50, 200 and 500 catches; meeting 5, 12, 24 and all kinds of friends; catching big ones; catching a sparkly friend; seeing 10 new colours; finishing requests; fitting 3 or 5 friends in one bubble; catching a whole school; rescuing little fish; using 10 items; reaching levels 3, 6 and 10; keeping, growing and decorating friends in the fish tank; playing on 3 and 7 different days; finding today's guest; and 5 seasonal stickers. A small "New sticker!" card pops up when one is earned.
+
+In the book, the tray at the bottom (on the right in landscape) holds every sticker: earned ones in colour, the rest as grey silhouettes. Drag a sticker onto the page to stick it, drag it around to move it, or drag it back to the tray to put it away. Tapping a sticker makes it wiggle, and friend stickers also introduce themselves.
+
+## Today's guest and the seasons
+
+Each day a special guest wearing a little hat comes to visit. It is picked from the date, stays the same all day, and is never the same two days in a row. It swims next to the title (tap it for a hint), and about 20 seconds into play it slowly swims into the sea. The guest is slow, never struggles and causes no mischief, so it is easy to catch; catching it gives 5 extra stars, a thank-you and a present. If it gets away, it comes back a little later.
+
+The sea follows the calendar too: snowflakes drift in winter and the guest wears a knitted hat; spring brings petals and a flower, summer brings sunlight sparkles and a straw hat, and autumn brings falling leaves and a leaf on the head. New Year's Day and Children's Day (June 1) have confetti and party hats. The background music picks up a seasonal touch as well, such as little bells in winter. Finding the guest in each season earns a matching seasonal sticker.
+
 ## For grown-ups
 
 The **Grown-ups** button in the settings opens only after being held for 3 seconds (a ring fills up), which young children rarely do. Inside:
@@ -228,7 +242,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 4.1 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 4.3 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -255,7 +269,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 3.5 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 3.7 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -302,6 +316,8 @@ Gameplay parameters live in `js/config.js`:
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
 | Colour variants and sparkly friends | `VARIANTS`, and `variants` on each creature |
 | How often requests come, how many, and the reward | `REQUESTS` |
+| Stickers and what earns them; how many fit on the page | `STICKERS`, `STICKER_PAGE` |
+| When today's guest comes and its reward; seasons and their dates | `VISITOR`, `SEASONS` |
 | Item slots and stars for a drop that does not fit | `ITEM_SLOTS`, `ITEM_OVERFLOW_STARS` |
 | How much fits in one bubble | `MULTI_CATCH` |
 | Event pacing, kinds and weights | `PACING` |
@@ -334,7 +350,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 134 clips per language (37 catch announcements, 37 self-introductions, 60 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 139 clips per language (37 catch announcements, 37 self-introductions, 65 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs

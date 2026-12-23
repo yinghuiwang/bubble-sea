@@ -12,7 +12,7 @@
  *
  * 对外接口（与 config.js 契约一致）：
  *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMood(name)
- *   / setIntensity(0~1) / setVolumes({ music, sfx, voice }) / startLullaby() / stopLullaby()
+ *   / setIntensity(0~1) / setVolumes({ music, sfx, voice }) / startLullaby() / stopLullaby() / setSeason(id)
  * 三路开关（v15）：音效 / 音乐 / 语音各自在进主增益之前再过一个 0/1 的开关节点，与总静音叠加。
  *   / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
@@ -673,7 +673,104 @@
   // v16：数数用的音阶，n = 1~5
   var COUNT_LADDER = [N.C6, N.D6, N.E6, N.G6, 1760.0];
 
+  // v17：按 id 的哈希给贴纸挑音高和音色
+  var STICKER_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
+
+  function idHash(id) {
+    var h = 0;
+    if (typeof id !== 'string') return 0;
+    for (var i = 0; i < id.length && i < 48; i++) h = (h * 31 + id.charCodeAt(i)) % 9973;
+    return h;
+  }
+
   var SFX = {
+    // v17 贴纸本 —— 得到贴纸：撕下的"嘶" → 贴上的"啪" → 两颗闪光
+    sticker: {
+      gap: 0.3,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.09, 0.08 * k, 1300, 3600, 1, 0.02);
+        noise(sfxBus, t + 0.11, 0.03, 0.1 * k, 1500, 0, 1.2, 0.002);
+        tone(sfxBus, 'sine', 420, 300, t + 0.11, 0.06, 0.14 * k, 0.004);
+        tone(sfxBus, 'sine', N.E6, 0, t + 0.19, 0.22, 0.07 * k, 0.005);
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.27, 0.26, 0.07 * k, 0.005);
+        return 0.55;
+      }
+    },
+
+    // 点贴纸：软软的"吱"或弹一下。同一张贴纸每次都是同一个声音，不同贴纸音高（六级五声音阶）和音色（两种）不同
+    stickerTap: {
+      gap: 0.12,
+      duck: 0.5,
+      make: function (t, k, opts) {
+        var h = idHash(opts && typeof opts === 'object' ? opts.id : '');
+        var f = STICKER_LADDER[h % STICKER_LADDER.length];
+        if (Math.floor(h / STICKER_LADDER.length) % 2 === 0) {
+          // 吱：上去一点再回来
+          tone(sfxBus, 'sine', f, f * 1.25, t, 0.06, 0.1 * k, 0.01);
+          tone(sfxBus, 'sine', f * 1.25, f * 1.05, t + 0.06, 0.09, 0.08 * k, 0.01);
+        } else {
+          // 弹一下
+          tone(sfxBus, 'triangle', f * 0.75, f, t, 0.05, 0.1 * k, 0.006);
+          tone(sfxBus, 'triangle', f, f * 0.9, t + 0.05, 0.1, 0.07 * k, 0.006);
+        }
+        return 0.17;
+      }
+    },
+
+    // 撕起贴纸：短短的"嘶"往上
+    peel: {
+      gap: 0.15,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.12, 0.09 * k, 1200, 3600, 1, 0.03);
+        tone(sfxBus, 'sine', 500, 900, t, 0.1, 0.04 * k, 0.03);
+        return 0.14;
+      }
+    },
+
+    // 贴上贴纸：软软的一拍
+    stick: {
+      gap: 0.15,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.03, 0.09 * k, 1300, 0, 1.2, 0.002);
+        tone(sfxBus, 'sine', 390, 285, t, 0.07, 0.13 * k, 0.004);
+        return 0.09;
+      }
+    },
+
+    // 今天的客人来了：上行的"叮-咚"门铃 + 一串竖琴滑音 + 一点余韵
+    visitor: {
+      gap: 1,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.C6, 0, t, 0.2, 0.12 * k, 0.004);
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.13, 0.3, 0.12 * k, 0.004);
+        var harp = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6, N.D6, N.E6];
+        for (var i = 0; i < harp.length; i++) {
+          tone(sfxBus, 'triangle', harp[i], 0, t + 0.32 + i * 0.045, 0.22, 0.075 * k, 0.004);
+        }
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.7, 0.28, 0.05 * k, 0.01);
+        tone(sfxBus, 'sine', N.G6 + 6, 0, t + 0.7, 0.28, 0.03 * k, 0.01);
+        return 1.0;
+      }
+    },
+
+    // 抓到客人：礼物"啵"地打开 + 小小的"哒-哒——" + 闪光
+    visitorCatch: {
+      gap: 1,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 300, 720, t, 0.07, 0.16 * k, 0.006);
+        tone(sfxBus, 'triangle', N.G5, 0, t + 0.09, 0.09, 0.12 * k, 0.01);
+        tone(sfxBus, 'triangle', N.C6, 0, t + 0.09, 0.09, 0.09 * k, 0.01);
+        var d = t + 0.21;
+        tone(sfxBus, 'triangle', N.C6, 0, d, 0.45, 0.12 * k, 0.012);
+        tone(sfxBus, 'sine', N.E5, 0, d, 0.45, 0.08 * k, 0.015);
+        tone(sfxBus, 'sine', N.G5, 0, d, 0.45, 0.08 * k, 0.015);
+        tone(sfxBus, 'sine', N.C4, 0, d, 0.35, 0.09 * k, 0.02);
+        tone(sfxBus, 'sine', N.E6, 0, d + 0.14, 0.25, 0.05 * k, 0.005);
+        tone(sfxBus, 'sine', N.G6, 0, d + 0.24, 0.3, 0.05 * k, 0.005);
+        return 0.78;
+      }
+    },
+
     // v16 朋友的小请求 —— 来客提示：门铃似的"叮-咚"。后面紧跟一句语音，所以不到半秒
     request: {
       gap: 0.5,
@@ -1500,6 +1597,62 @@
   var musicMood = 'calm';
 
   /*
+   * 季节音色（v17）：setSeason(id)。不改旋律、速度和主旋律音量，只在主旋律上叠一层很轻的点缀
+   * （每个点缀音的音量不超过主旋律音符的三成），下一个音符起生效。未知 id 恢复默认（没有点缀）。
+   *   winter   每小节第二、四拍一下轻柔的小铃铛
+   *   spring   旋律音上方高八度跟一支慢起音的"笛子"
+   *   summer   旋律音上叠一下短促的木琴敲击
+   *   autumn   旋律音下方低八度跟一下温暖的拨弦
+   *   newyear  节庆：每拍一下小鼓点，后半拍一下小镲似的高音
+   *   kidsday  节庆：后半拍蹦蹦跳跳的小钟琴（'party' 同它）
+   * 摇篮曲走另一套排音函数，不受影响；与 setMood / setIntensity 的层互相独立，可以同时存在。
+   */
+  var SEASON_LAYERS = { winter: 1, spring: 1, summer: 1, autumn: 1, newyear: 1, kidsday: 1, party: 1 };
+  var musicSeason = null;
+  var KIDS_SPARKLE = [N.C6, N.E6, N.G6, N.E6];
+
+  function scheduleSeasonLayer(step, t, stepDur, melodyFreq) {
+    switch (musicSeason) {
+      case 'winter':
+        if (step % 4 === 2) {
+          tone(musicGain, 'sine', step % 8 === 2 ? N.C7 : N.G6, 0, t, 0.22, 0.1, 0.003);
+          tone(musicGain, 'sine', (step % 8 === 2 ? N.C7 : N.G6) * 1.5, 0, t, 0.08, 0.03, 0.003);
+          noise(musicGain, t, 0.05, 0.08, 6500, 0, 3, 0.004);
+        }
+        break;
+      case 'spring':
+        if (melodyFreq) {
+          tone(musicGain, 'sine', melodyFreq * 2, 0, t + 0.02, stepDur * 1.8, 0.13, 0.07);
+          noise(musicGain, t + 0.02, 0.09, 0.03, 2800, 0, 1.5, 0.03); // 一点气声
+        }
+        break;
+      case 'summer':
+        if (melodyFreq) {
+          tone(musicGain, 'triangle', melodyFreq, 0, t, 0.13, 0.15, 0.003);
+          tone(musicGain, 'sine', melodyFreq * 4, 0, t, 0.03, 0.04, 0.002);
+        }
+        break;
+      case 'autumn':
+        if (melodyFreq) {
+          tone(musicGain, 'triangle', melodyFreq / 2, 0, t, 0.55, 0.15, 0.004);
+        }
+        break;
+      case 'newyear':
+        if (step % 2 === 0) tone(musicGain, 'sine', 210, 150, t, 0.08, 0.15, 0.004);
+        else tone(musicGain, 'sine', N.G6, 0, t, 0.05, 0.07, 0.003);
+        break;
+      case 'kidsday':
+      case 'party':
+        if (step % 2 === 1) {
+          tone(musicGain, 'sine', KIDS_SPARKLE[((step - 1) / 2) % KIDS_SPARKLE.length], 0, t, 0.16, 0.09, 0.003);
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  /*
    * 音乐强度（v14）：setIntensity(0~1)。命中密集时淡入一个铃片对位声部——只在主旋律休止的空当里
    * 轻轻应答，高一个八度、同一五声音阶，最响也不到主旋律的一半；强度每步最多变 0.06，约 6 秒淡入淡出。
    */
@@ -1529,6 +1682,9 @@
       var b = BASS[(step / 4) % BASS.length];
       if (b) tone(musicGain, 'triangle', midiToFreq(b), 0, t, stepDur * 3.8, 0.28, 0.05);
     }
+    // 季节点缀
+    if (musicSeason) scheduleSeasonLayer(step, t, stepDur, m ? midiToFreq(m) : 0);
+
     // 铃片对位声部
     if (intensityNow < intensityTarget) intensityNow = Math.min(intensityTarget, intensityNow + 0.06);
     else if (intensityNow > intensityTarget) intensityNow = Math.max(intensityTarget, intensityNow - 0.06);
@@ -1681,9 +1837,9 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的是"当前语言里除 intro.* 以外的全部"（捕获播报 / ui.* / item.* / req.* / num.*，v16 为 97 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的是"当前语言里除 intro.* 以外的全部"（捕获播报 / ui.* / item.* / req.* / num.*，v17 为 102 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 150 = 当前语言全部 134 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
+  // 150 = 当前语言全部 139 段（含 37 段介绍）都放得下，还剩 11 段余量给刚切走的语言。
   var VOICE_CACHE_MAX = 150;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
@@ -2268,6 +2424,12 @@
     } catch (e) { /* ignore */ }
   }
 
+  function setSeason(id) {
+    try {
+      musicSeason = typeof id === 'string' && Object.prototype.hasOwnProperty.call(SEASON_LAYERS, id) ? id : null;
+    } catch (e) { /* ignore */ }
+  }
+
   function setMood(name) {
     try {
       musicMood = typeof name === 'string' && Object.prototype.hasOwnProperty.call(MOODS, name) ? name : 'calm';
@@ -2371,6 +2533,7 @@
     setMood: setMood,
     setIntensity: setIntensity,
     setVolumes: setVolumes,
+    setSeason: setSeason,
     startLullaby: startLullaby,
     stopLullaby: stopLullaby,
     setMuted: setMuted,

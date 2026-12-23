@@ -83,11 +83,17 @@
     parentOpen: false,
     // v16：朋友的小请求 null | { kind, host, type?, color?, size?, need, got, time, done }（不存档）；完成过几个（存档）
     request: null,
-    requestsDone: 0
+    requestsDone: 0,
+    // v17：贴纸 { [id]: 得到的日期 }、还没看过的 { [id]: true }、贴在本子上的 [{ id, x, y, rot }]、统计、今天的客人；都存档
+    stickers: {},
+    stickersNew: {},
+    stickerPage: [],
+    counters: { multiMax: 0, schools: 0, rescues: 0, items: 0, days: 0, lastDay: '', visitors: 0, bookSeen: false },
+    visitor: null
   });
   Game.prefs = function () { return state.prefs; };
   /** 今天的日期 'YYYY-MM-DD'（本地），state.playLog / state.dayFriends 的 key。 */
-  Game.today = function () { return todayKey(); };
+  Game.today = function () { return todayKey(); };   // v17：Game.dateOverride 不为空时返回它（todayKey 里判断）
 
   /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
   function gearMax(what) {
@@ -236,6 +242,13 @@
   var dayKey = '';                // 今天的日期（每秒刷新一次）
   var dayTick = 0, logSaveT = 0;
   // v16：朋友的小请求
+  // v17：贴纸本、今天的客人、四季
+  var stickersFrom = 'title';     // 进贴纸本之前的场景
+  var lastStickerSay = -99;
+  var stickerTapAt = {};          // 每张贴纸上一次说自我介绍的游戏时间（10 秒节流）
+  var seasonId = null;            // 上一次通知 Audio 的季节
+  var visWait = null;             // 距今天的客人出场还有多少秒（null = 还没开始，用 first）
+  var dateTick = 0;
   var reqWait = null;             // 距下一个请求出现还有多少秒（只在真正在玩时走；null = 还没开始，用 first）
   var REQ_COLORS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink'];
   var groupCache = {};
@@ -365,23 +378,289 @@
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
   function dateKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
-  function todayKey() { return dateKey(new Date()); }
   var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  function todayKey() {
+    var o = Game.dateOverride;                 // v17：调试用的日期（Game.debug.setDate）
+    return typeof o === 'string' && DATE_RE.test(o) ? o : dateKey(new Date());
+  }
+  /** 'YYYY-MM-DD' 往前 / 往后 n 天。 */
+  function shiftDay(key, n) {
+    var p = key.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]);
+    d.setDate(d.getDate() + n);
+    return dateKey(d);
+  }
 
   /** 只保留最近 days 天（含今天）的记录。 */
   function pruneDays(map, days) {
-    var d = new Date();
-    d.setDate(d.getDate() - (days - 1));
-    var cut = dateKey(d);
+    var cut = shiftDay(todayKey(), -(days - 1));
     for (var k in map) if (Object.prototype.hasOwnProperty.call(map, k) && (!DATE_RE.test(k) || k < cut)) delete map[k];
   }
 
-  function refreshDay() {
+  function refreshDay(force) {
     var k = todayKey();
-    if (k === dayKey) return;
+    if (k === dayKey && !force) return;
     dayKey = k;
     pruneDays(state.playLog, 14);
     pruneDays(state.dayFriends, 7);
+    ensureVisitor();                           // v17：换了一天就换客人、换季
+    pushSeason();
+  }
+
+  /* ───────────── 四季、今天的客人（v17） ───────────── */
+
+  function currentSeason() {
+    try { if (typeof Game.season === 'function') return Game.season() || null; } catch (e) { warnOnce('season', e); }
+    return null;
+  }
+
+  function pushSeason() {
+    var se = currentSeason(), id = se && se.id !== undefined ? se.id : null;
+    if (id === seasonId) return;
+    seasonId = id;
+    if (id !== null) call('Audio', 'setSeason', id);      // 可选接口：没有就跳过
+  }
+
+  function visitorCfg() {
+    var V = Game.CONFIG && Game.CONFIG.VISITOR;
+    return V && typeof V === 'object' ? V : {};
+  }
+
+  /** FNV-1a：同一个字符串永远得到同一个数。 */
+  function hashStr(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    h ^= h >>> 15; h = Math.imul(h, 2246822519); h ^= h >>> 13;
+    return h >>> 0;
+  }
+
+  /** 能当客人的：当前关已解锁、非 big、非 rare、非 legend。 */
+  function visitorPool() {
+    var list = (Game.CONFIG && Game.CONFIG.FISH_TYPES) || [], out = [];
+    for (var i = 0; i < list.length; i++) {
+      var d = list[i];
+      if (d && d.id !== undefined && !d.big && !d.rare && !d.legend && unlockedNow(d)) out.push(d);
+    }
+    return out;
+  }
+
+  /** 'YYYY-MM-DD' 是第几天（从 1970-01-01 起）。 */
+  function dayNumber(key) {
+    var p = key.split('-');
+    return Math.round(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000);
+  }
+
+  /** 第 block 轮的出场顺序：n 位候选按这一轮的哈希洗牌（同样的 n 和 block 永远得到同一个顺序）。 */
+  function visitorOrder(n, block) {
+    var a = [], i, j, tmp, h = hashStr('visitor|' + n + '|' + block);
+    for (i = 0; i < n; i++) a.push(i);
+    for (i = n - 1; i > 0; i--) {
+      h = (Math.imul(h, 1664525) + 1013904223) >>> 0;
+      j = h % (i + 1);
+      tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+    }
+    return a;
+  }
+
+  /**
+   * 这一天的客人：只由日期（和候选名单）决定，同一天永远是同一位。
+   * 候选按"每 n 天一轮、每轮用哈希洗一次牌"轮流出场；一轮的第一位如果和上一轮的最后一位相同，就顺延一位（和第二位对调），
+   * 所以相邻两天不会是同一位。
+   */
+  function pickVisitor(date) {
+    var pool = visitorPool(), n = pool.length;
+    if (!n) return null;
+    var day = dayNumber(date), block = Math.floor(day / n), pos = ((day % n) + n) % n, idx = 0;
+    if (n === 2) idx = pos;
+    else if (n > 2) {
+      var order = visitorOrder(n, block);
+      if (pos <= 1) {
+        var prev = visitorOrder(n, block - 1);
+        if (order[0] === prev[n - 1]) { var sw = order[0]; order[0] = order[1]; order[1] = sw; }
+      }
+      idx = order[pos];
+    }
+    var type = pool[idx], vs = Array.isArray(type.variants) ? type.variants.length : 0, variant = 0;
+    var chance = visitorCfg().variantChance;
+    chance = typeof chance === 'number' && isFinite(chance) ? chance : 0;
+    if (vs > 0 && (hashStr('variant|' + date) % 1000) / 1000 < chance) variant = 1 + hashStr('which|' + date) % vs;
+    return { date: date, id: type.id, variant: variant, caught: false };
+  }
+
+  /** 客人不是今天的（或还没有）：换一位，出场计时重来。 */
+  function ensureVisitor() {
+    var v = state.visitor, k = dayKey || todayKey();
+    if (v && v.date === k && fishDef(v.id)) return;
+    state.visitor = pickVisitor(k);
+    visWait = null;
+  }
+
+  function visitorOnStage() {
+    return !!world && call('Entities', 'hasVisitor', world) === true;
+  }
+
+  /** 让今天的客人出场；返回生物或 null。 */
+  function spawnVisitorNow() {
+    var v = state.visitor, E = Game.Entities;
+    if (!v || !world || !E || typeof E.spawnVisitor !== 'function') return null;
+    var se = currentSeason(), f = null;
+    try { f = E.spawnVisitor(world, Game.view, { id: v.id, variant: v.variant, hat: se && se.hat ? se.hat : null }) || null; }
+    catch (e) { warnOnce('Entities.spawnVisitor', e); }
+    if (f) {
+      call('Audio', 'play', 'visitor');
+      call('Audio', 'say', 'ui.visitorHere', { priority: 1 });
+    }
+    return f;
+  }
+
+  /** 每帧（只在真正在玩时）：今天还没抓到、没有事件、场上没有客人 → 到点就出场。 */
+  function tickVisitor(dt) {
+    var v = state.visitor;
+    if (!v || v.caught || !has('Entities', 'spawnVisitor')) return;
+    if (visWait === null) visWait = posNum(visitorCfg().first, 20);
+    if (visitorOnStage()) return;
+    visWait -= dt;
+    if (visWait > 0) return;
+    if (state.event) { visWait = 0; return; }
+    visWait = spawnVisitorNow() ? posNum(visitorCfg().retry, 40) : 5;
+  }
+
+  /* ───────────── 贴纸（v17） ───────────── */
+
+  function stickerDefs() {
+    var L = Game.CONFIG && Game.CONFIG.STICKERS;
+    return Array.isArray(L) ? L : [];
+  }
+
+  function stickerDef(id) {
+    var L = stickerDefs();
+    for (var i = 0; i < L.length; i++) if (L[i] && L[i].id === id) return L[i];
+    return null;
+  }
+
+  function stickerPageMax() {
+    var P = Game.CONFIG && Game.CONFIG.STICKER_PAGE;
+    return Math.max(1, Math.floor(posNum(P && P.max, 40)));
+  }
+
+  function ownKeys(o) {
+    var out = [];
+    for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out.push(k);
+    return out;
+  }
+
+  /** 某项统计现在的数值（贴纸的发放条件；season 类不走这里，恒为 0）。 */
+  function stickerStat(stat) {
+    var c = state.counters, n = 0, i, k, ks, d;
+    switch (stat) {
+      case 'caught':   ks = ownKeys(state.caught); for (i = 0; i < ks.length; i++) n += state.caught[ks[i]] > 0 ? state.caught[ks[i]] : 0; return n;
+      case 'kinds':    ks = ownKeys(state.caught); for (i = 0; i < ks.length; i++) if (state.caught[ks[i]] > 0 && fishDef(ks[i])) n++; return n;
+      case 'bigKinds': ks = ownKeys(state.caught); for (i = 0; i < ks.length; i++) { d = fishDef(ks[i]); if (state.caught[ks[i]] > 0 && d && d.big) n++; } return n;
+      case 'shiny':    ks = ownKeys(state.shiny); for (i = 0; i < ks.length; i++) n += state.shiny[ks[i]] > 0 ? state.shiny[ks[i]] : 0; return n;
+      case 'colors':
+        ks = ownKeys(state.variants);
+        for (i = 0; i < ks.length; i++) { k = (state.variants[ks[i]] | 0) >>> 1; while (k) { n += k & 1; k >>>= 1; } }   // 第 0 位是原色，不算
+        return n;
+      case 'requests': return state.requestsDone || 0;
+      case 'multiMax': return c.multiMax || 0;
+      case 'schools':  return c.schools || 0;
+      case 'rescues':  return c.rescues || 0;
+      case 'items':    return c.items || 0;
+      case 'level':    return state.level.n;
+      case 'tankFish': return state.tank.fish.length;
+      case 'grown':    for (i = 0; i < state.tank.fish.length; i++) if (state.tank.fish[i]) n = Math.max(n, tankLevelOf(state.tank.fish[i].love || 0)); return n;
+      case 'decos':    return ownKeys(state.tank.owned).length;
+      case 'days':     return c.days || 0;
+      case 'visitors': return c.visitors || 0;
+      default:         return 0;
+    }
+  }
+  Game.stickerStat = stickerStat;
+
+  /** 记上新得到的贴纸；silent（旧存档补发）时不庆祝、不出声，只记 new。 */
+  function grantStickers(ids, silent) {
+    var got = [], i;
+    for (i = 0; i < ids.length; i++) {
+      if (state.stickers[ids[i]] || !stickerDef(ids[i])) continue;
+      state.stickers[ids[i]] = dayKey || todayKey();
+      state.stickersNew[ids[i]] = true;
+      got.push(ids[i]);
+    }
+    if (!got.length) return 0;
+    if (!silent) {
+      call('Audio', 'play', 'sticker');
+      if (t - lastStickerSay >= 20) { lastStickerSay = t; call('Audio', 'say', 'ui.sticker', { priority: 0, delay: 0.5 }); }
+      if (state.scene === 'play') {
+        // 排队规则同 newFriend：不打断正在播的任何庆祝；一次得到多张时最多排 3 个，其余只记 new
+        for (i = 0; i < got.length && i < 3; i++) {
+          var cel = { kind: 'sticker', id: got[i], time: 0, duration: 2.2 };
+          if (!state.celebration && !celQueue.length) state.celebration = cel;
+          else if (queuedCount('sticker') < 3) celQueue.push(cel);
+        }
+      }
+    }
+    save();
+    return got.length;
+  }
+
+  /** 按现在的统计发贴纸；返回新得到几张。 */
+  function checkStickers(silent) {
+    var L = stickerDefs(), ids = [], memo = {};
+    for (var i = 0; i < L.length; i++) {
+      var d = L[i];
+      if (!d || d.id === undefined || state.stickers[d.id] || d.stat === 'season' || typeof d.n !== 'number') continue;
+      if (memo[d.stat] === undefined) memo[d.stat] = stickerStat(d.stat);
+      if (memo[d.stat] >= d.n) ids.push(d.id);
+    }
+    return ids.length ? grantStickers(ids, silent) : 0;
+  }
+
+  /** 抓到这个季节的客人：得到季节贴纸。 */
+  function seasonSticker() {
+    var se = currentSeason(), L = stickerDefs(), ids = [];
+    if (!se || se.sticker === undefined) return;
+    for (var i = 0; i < L.length; i++) if (L[i] && L[i].stat === 'season' && L[i].n === se.sticker) ids.push(L[i].id);
+    grantStickers(ids, false);
+  }
+
+  function loadStickers(data) {
+    var k, i, e, c = state.counters, src;
+    src = data.stickers;
+    if (src && typeof src === 'object' && !Array.isArray(src)) {
+      for (k in src) if (Object.prototype.hasOwnProperty.call(src, k) && stickerDef(k) && src[k]) state.stickers[k] = typeof src[k] === 'string' && DATE_RE.test(src[k]) ? src[k] : todayKey();
+    }
+    src = data.stickersNew;
+    if (src && typeof src === 'object' && !Array.isArray(src)) {
+      for (k in src) if (Object.prototype.hasOwnProperty.call(src, k) && src[k] === true && state.stickers[k]) state.stickersNew[k] = true;
+    }
+    src = data.stickerPage;
+    for (i = 0; Array.isArray(src) && i < src.length && state.stickerPage.length < stickerPageMax(); i++) {
+      e = src[i];
+      if (!e || typeof e !== 'object' || !state.stickers[e.id] || pageIndex(e.id) >= 0) continue;
+      state.stickerPage.push({ id: e.id, x: clamp01(e.x, 0.5), y: clamp01(e.y, 0.5), rot: typeof e.rot === 'number' && isFinite(e.rot) ? Math.max(-0.6, Math.min(0.6, e.rot)) : 0 });
+    }
+    src = data.counters;
+    if (src && typeof src === 'object') {
+      var keys = ['multiMax', 'schools', 'rescues', 'items', 'days', 'visitors'];
+      for (i = 0; i < keys.length; i++) if (typeof src[keys[i]] === 'number' && isFinite(src[keys[i]]) && src[keys[i]] > 0) c[keys[i]] = Math.min(1e9, Math.floor(src[keys[i]]));
+      if (typeof src.lastDay === 'string' && DATE_RE.test(src.lastDay)) c.lastDay = src.lastDay;
+      c.bookSeen = src.bookSeen === true;
+    }
+    src = data.visitor;
+    if (src && typeof src === 'object' && typeof src.date === 'string' && DATE_RE.test(src.date)) {
+      var vd = fishDef(src.id);
+      if (vd && !vd.big) {
+        var vn = Array.isArray(vd.variants) ? vd.variants.length : 0;
+        state.visitor = { date: src.date, id: src.id, variant: typeof src.variant === 'number' && src.variant >= 1 && src.variant <= vn ? Math.floor(src.variant) : 0, caught: src.caught === true };
+      }
+    }
+  }
+
+  function clamp01(v, d) { return typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : d; }
+
+  function pageIndex(id) {
+    var p = state.stickerPage;
+    for (var i = 0; i < p.length; i++) if (p[i] && p[i].id === id) return i;
+    return -1;
   }
 
   /** 第一次抓到某种生物：记到今天的新朋友里。 */
@@ -470,6 +749,7 @@
     var before = tankLevelOf(ent.love || 0);
     ent.love = Math.min(9999, (ent.love || 0) + 1);
     tankMem[ent.id] = ent.love;
+    checkStickers();                           // v17：grown
     if (tankLevelOf(ent.love) > before) {
       call('Audio', 'play', 'grow');
       if (t - lastGrowSay >= 20) { lastGrowSay = t; call('Audio', 'say', 'ui.grow', { priority: 0, delay: 0.3 }); }
@@ -584,6 +864,8 @@
       loadTank(data);
       // v16：完成过几个小请求
       if (typeof data.requestsDone === 'number' && isFinite(data.requestsDone) && data.requestsDone > 0) state.requestsDone = Math.min(1e9, Math.floor(data.requestsDone));
+      // v17：贴纸、贴纸本、统计、今天的客人；旧存档没有时为默认值（init 里再按现有数据静默补发贴纸）
+      loadStickers(data);
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
@@ -595,7 +877,9 @@
         gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') },
         variants: state.variants, shiny: state.shiny,
         tank: tankSaveData(), playLog: playLogData(), dayFriends: state.dayFriends,
-        requestsDone: state.requestsDone
+        requestsDone: state.requestsDone,
+        stickers: state.stickers, stickersNew: state.stickersNew, stickerPage: state.stickerPage,
+        counters: state.counters, visitor: state.visitor
       }));
       tankDirty = false;
       logSaveT = 0;
@@ -798,6 +1082,7 @@
     rq.done = 0.0001;
     reqWait = reqEvery();
     state.requestsDone += 1;
+    checkStickers();                           // v17：requests
     queueCount(0);                           // 小号角和 'req.done' 排在最后一个数字之后
     var R = reqCfg(), a = reqAnchor();
     addBonusStars(Math.floor(posNum(R && R.stars, 2)) * rq.need, a.x, a.y);   // 走 flyStars；里面会存档
@@ -935,6 +1220,76 @@
       playTime = 0;
     },
 
+    /* ── v17：贴纸本、今天的客人 ── */
+
+    openStickers: function () {
+      if (state.scene === 'stickers' || state.scene === 'goodnight') return;
+      stickersFrom = state.scene;
+      state.scene = 'stickers';
+      // 本子里新贴纸自己会发光，排着的庆祝卡片不再盖在页面上
+      state.celebration = null;
+      celQueue.length = 0;
+      pushIntensity(0);
+      resetPointers();
+      call('Audio', 'play', 'page');
+      if (!state.counters.bookSeen) {
+        state.counters.bookSeen = true;
+        call('Audio', 'say', 'ui.stickerBook', { priority: 1, delay: 0.3 });
+        save();
+      }
+    },
+
+    /** 回到进来前的场景；看过了，new 标记清空。 */
+    closeStickers: function () {
+      if (state.scene !== 'stickers') return;
+      state.scene = (stickersFrom === 'play' || stickersFrom === 'album' || stickersFrom === 'tank') ? stickersFrom : 'title';
+      for (var k in state.stickersNew) if (Object.prototype.hasOwnProperty.call(state.stickersNew, k)) delete state.stickersNew[k];
+      resetPointers();
+      call('Audio', 'stopVoice');
+      call('Audio', 'play', 'page');
+      save();
+    },
+
+    /** 把一张已得到的贴纸贴到本子上（x / y 为 0~1 的页面比例）：没贴过 → 新增（随机歪一点），贴过 → 移动；满了返回 false。 */
+    stickerPlace: function (id, x, y) {
+      if (!state.stickers[id] || !stickerDef(id)) return false;
+      if (!(typeof x === 'number' && isFinite(x) && typeof y === 'number' && isFinite(y))) return false;
+      var i = pageIndex(id);
+      if (i >= 0) { state.stickerPage[i].x = clamp01(x, 0.5); state.stickerPage[i].y = clamp01(y, 0.5); }
+      else {
+        if (state.stickerPage.length >= stickerPageMax()) return false;
+        state.stickerPage.push({ id: id, x: clamp01(x, 0.5), y: clamp01(y, 0.5), rot: Math.round((Math.random() * 0.5 - 0.25) * 1000) / 1000 });
+      }
+      save();
+      return true;
+    },
+
+    stickerRemove: function (id) {
+      var i = pageIndex(id);
+      if (i < 0) return false;
+      state.stickerPage.splice(i, 1);
+      save();
+      return true;
+    },
+
+    /** 点了一张贴纸：软软的一声；画着生物的再说它的自我介绍（同一张 10 秒内不重复）。 */
+    stickerTap: function (id) {
+      var d = stickerDef(id);
+      if (!d || !state.stickers[id]) return false;
+      call('Audio', 'play', 'stickerTap', { id: id });
+      var fish = d.art && d.art.fish;
+      if (fish !== undefined && fish !== null && !(t - stickerTapAt[id] < 10)) {
+        stickerTapAt[id] = t;
+        call('Audio', 'say', 'intro.' + fish, { priority: 0, delay: 0.2 });
+      }
+      return true;
+    },
+
+    /** Entities 通知：客人没被抓到、游走了 → 隔 retry 秒再来。 */
+    onVisitorLeave: function () {
+      visWait = posNum(visitorCfg().retry, 40);
+    },
+
     /* ── v15：家长区 ── */
 
     /** 进入家长面板（盖在设置面板上；UI 负责"按住 3 秒"的门）。 */
@@ -973,6 +1328,7 @@
       call('Audio', 'stopVoice');
       call('Audio', 'stopLullaby');
       if (musicWanted) call('Audio', 'startMusic');
+      visWait = null;                              // v17：今天的客人重新按 first 计时
       var fresh = call('Entities', 'create');      // 睡着的生物不带回来：海里重新开始
       if (fresh) { world = fresh; Game.world = world; }
       resetPointers();
@@ -1020,6 +1376,7 @@
         call('Audio', 'play', 'place');
       }
       syncTank();
+      checkStickers();                         // v17：tankFish
       save();
       return true;
     },
@@ -1059,6 +1416,7 @@
       state.stars -= price;
       syncShown();
       state.tank.owned[decoId] = true;
+      checkStickers();                         // v17：decos
       if (state.tank.decos.length < tankMaxDecos()) state.tank.decos.push({ id: decoId, x: freeDecoX() });
       call('Audio', 'play', 'buy');
       call('Audio', 'say', 'ui.deco', { priority: 0, delay: 0.3 });
@@ -1156,6 +1514,8 @@
     /** v10：道具图标飞到了作用对象上（Entities 通知）—— 这时才开始计时 / 升级，播使用音效和语音。 */
     onItemArrive: function (item) {
       if (!item || item.id === undefined) return;
+      state.counters.items += 1;               // v17：用过的道具次数
+      checkStickers();
       var id = item.id;
       var dur = item.duration;
       if (typeof dur === 'number' && isFinite(dur) && dur > 0) {
@@ -1195,6 +1555,8 @@
       state.caught[type.id] = (state.caught[type.id] || 0) + 1;
       if (isNew) noteFriend(type.id);          // v15：今天认识的新朋友
       // v16：朋友的小请求 —— 符合就数数（数数的语音代替这一只的普通播报）
+      var isVisitor = !!(info && info.visitor) && !type.big;   // v17：今天的客人
+      if (state.counters.multiMax < 1) state.counters.multiMax = 1;
       var counted = requestCatch(type, info && typeof info.variant === 'number' && info.variant >= 1 ? Math.floor(info.variant) : 0);
       if (catchTimes.length < 64) catchTimes.push(t);
       // v14：星星飞到计数器才显示（Entities 会让 gain 颗星飞过去，每颗落袋时回调 onStarLand）
@@ -1240,16 +1602,18 @@
         lastComboAt = t;
         call('Audio', 'play', type.rare ? 'rare' : 'catch', { combo: catchCombo });
         // 语音播报：「抓到小橙鱼啦！」连击中只为新朋友播报，其余的省掉，免得一长串排队
-        if (isNew || (!chained && !counted)) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: counted ? 0.7 : 0.15 });
+        if (isNew || (!chained && !counted && !isVisitor)) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: counted ? 0.7 : 0.15 });
 
-        if (isNew) {
-          var friend = { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
+        if (isNew || isVisitor) {
+          // v17：抓到今天的客人 —— 庆祝优先级同 newFriend；同一次捕获若是新朋友，用 visitor 代替
+          var friend = isVisitor ? { kind: 'visitor', type: type, variant: variant, time: 0, duration: 2.6 }
+            : { kind: 'newFriend', type: type, time: 0, duration: 2.2 };
           if (bigPlaying || lvPlaying) {
-            if (queuedCount('newFriend') < 3) celQueue.push(friend);   // 不打断 bigCatch / levelUp，排在它后面
+            if (isVisitor || queuedCount('newFriend') < 3) celQueue.push(friend);   // 不打断 bigCatch / levelUp，排在它后面
           } else if (chained && cur && cur.kind === 'newFriend' && cur.time < 1) {
             // 连击里上一位新朋友才刚亮相：别一闪而过，排到后面缩短播放；最多排 3 位，再多的不排（图鉴里照样记上了）
-            friend.duration = 1.4;
-            if (queuedCount('newFriend') < 3) celQueue.push(friend);
+            if (!isVisitor) friend.duration = 1.4;
+            if (isVisitor || queuedCount('newFriend') < 3) celQueue.push(friend);
           } else {
             state.celebration = friend;
             own = friend;
@@ -1287,6 +1651,16 @@
         addBonusStars(Math.floor(posNum(V && V.shinyStars, 0)), x, y);
       }
       if (reqFinish) { var fin = reqFinish; reqFinish = null; finishRequest(fin); }   // v16：请求完成的奖励
+      if (isVisitor) {
+        // v17：客人的礼物 —— 额外的星星、谢谢的语音、季节贴纸
+        if (state.visitor) state.visitor.caught = true;
+        state.counters.visitors += 1;
+        call('Audio', 'play', 'visitorCatch');
+        call('Audio', 'say', 'ui.visitorThanks', { priority: 1, delay: 0.4 });
+        addBonusStars(Math.floor(posNum(visitorCfg().stars, 0)), x, y);
+        seasonSticker();
+      }
+      checkStickers();                         // v17：caught / kinds / shiny / colors / level / visitors
       save();
       return gain;
     },
@@ -1375,6 +1749,10 @@
         }
         if (kind === 'party' || kind === 'hunt') call('Audio', 'setMood', kind);
       } else {
+        if (kind === 'school' && state.event && state.event.kind === 'school' && state.event.caught >= 1) {
+          state.counters.schools += 1;         // v17：抓完（至少抓到 1 条）的鱼群次数
+          checkStickers();
+        }
         if (state.event && state.event.kind === kind) state.event = null;
         if (kind === 'party' || kind === 'hunt') call('Audio', 'setMood', 'calm');
       }
@@ -1401,6 +1779,8 @@
     onRescue: function (preyTypes, x, y) {
       var n = Array.isArray(preyTypes) ? preyTypes.length : 0;
       if (!(n > 0)) return;
+      state.counters.rescues += 1;             // v17
+      checkStickers();
       call('Audio', 'play', 'rescue');
       if (t - lastRescueSay >= 20) { lastRescueSay = t; call('Audio', 'say', 'ui.rescue', { priority: 0, delay: 0.6 }); }
       addBonusStars(Math.floor(posNum(Game.CONFIG && Game.CONFIG.RESCUE_STARS, 2)) * n, x, y);
@@ -1408,6 +1788,10 @@
 
     /** v13：一个泡泡一次包住了 count 只（≥ 2）：每多一只额外奖励 MULTI_CATCH.bonus 颗星（不乘倍率）。 */
     onMulti: function (count, x, y) {
+      if (typeof count === 'number' && isFinite(count) && count >= 1 && count > state.counters.multiMax) {
+        state.counters.multiMax = Math.floor(count);   // v17：一个泡泡最多装过几只
+        checkStickers();
+      }
       if (!(typeof count === 'number' && isFinite(count) && count >= 2)) return;
       call('Audio', 'play', 'multi', { count: count });
       if (t - lastMultiSay >= 20) { lastMultiSay = t; call('Audio', 'say', 'ui.multi', { priority: 0, delay: 0.5 }); }
@@ -1450,6 +1834,14 @@
       syncTank();
       state.request = null; reqWait = null; reqFinish = null; countQueue.length = 0; countCool = 0;      // v16
       state.requestsDone = 0;
+      // v17：贴纸、本子、统计、客人一起清空（同图鉴）
+      for (k in state.stickers) if (Object.prototype.hasOwnProperty.call(state.stickers, k)) delete state.stickers[k];
+      for (k in state.stickersNew) if (Object.prototype.hasOwnProperty.call(state.stickersNew, k)) delete state.stickersNew[k];
+      state.stickerPage.length = 0;
+      var cn = state.counters;
+      cn.multiMax = 0; cn.schools = 0; cn.rescues = 0; cn.items = 0; cn.days = 0; cn.lastDay = ''; cn.visitors = 0; cn.bookSeen = false;
+      state.visitor = null;                  // 关卡回到 1：客人按第 1 关的候选重新选
+      ensureVisitor();
       inFlight = 0; flightIdle = 0; catchCombo = 0; landStep = 0;
       state.starPop = 0;
       syncShown();
@@ -1468,6 +1860,7 @@
     state.stars += n;
     flyOrShow(n, x, y);                   // v14：有位置时星星飞过去才显示，否则直接计入
     var levelUp = advanceLevel(n);
+    if (levelUp) checkStickers();              // v17：level
     if (levelUp) {
       var cur = state.celebration;
       // 这次捕获自己的庆祝刚刚上场（或已有 levelUp）：排在后面；否则立刻亮相
@@ -1633,6 +2026,27 @@
     if (!world || !has('Entities', 'event')) return false;
     return call('Entities', 'event', world, kind, Game.view) === true;
   };
+  /** v17：调试用的日期（'YYYY-MM-DD' 或 null 恢复真实日期）：立即换季、换客人。返回现在的"今天"。 */
+  debug.setDate = function (str) {
+    Game.dateOverride = typeof str === 'string' && DATE_RE.test(str) ? str : null;
+    refreshDay(true);
+    return todayKey();
+  };
+  /** v17：马上让今天的客人出场，返回这只生物（场上已经有客人 / 出不了时返回 null）。 */
+  debug.visitor = function () {
+    ensureVisitor();
+    var f = spawnVisitorNow();
+    if (f) visWait = posNum(visitorCfg().retry, 40);
+    return f;
+  };
+  /** v17：立即得到一张贴纸（已有 / 不存在返回 false）。 */
+  debug.sticker = function (id) { return grantStickers([id], false) > 0; };
+  /** v17：得到全部贴纸，返回新得到几张。 */
+  debug.stickersAll = function () {
+    var L = stickerDefs(), ids = [];
+    for (var i = 0; i < L.length; i++) if (L[i] && L[i].id !== undefined) ids.push(L[i].id);
+    return grantStickers(ids, false);
+  };
   /** v16：立即出一个指定的请求（value 为 type id / 颜色 / 'big' | 'small'）；现在抓不到的返回 false。 */
   debug.request = function (kind, value, need) {
     if (!reqCfg() || !reqValid(kind, value)) return false;
@@ -1736,6 +2150,10 @@
     }
 
     tickCounts(dt);
+    // v17：每 10 秒看一眼日期（换天就换客人、换季）；今天的客人只在真正在玩时计时
+    dateTick += dt;
+    if (dateTick >= 10) { dateTick = 0; refreshDay(); }
+    if (state.scene === 'play' && !state.restReminder) tickVisitor(dt);
     // v16：朋友的小请求（只在真正在玩时计时）
     if (state.scene === 'play' && !state.restReminder) tickRequest(dt);
     else if (state.scene === 'title' && state.request) state.request = null;
@@ -1751,6 +2169,12 @@
       playTime += dt;
       dayTick += dt;
       if (dayTick >= 1 || !dayKey) { dayTick = 0; refreshDay(); }
+      if (state.counters.lastDay !== dayKey) {
+        // v17：在 play / tank 里换到新的一天 → 玩过的日子 +1
+        state.counters.lastDay = dayKey;
+        state.counters.days += 1;
+        if (!checkStickers()) save();
+      }
       state.playLog[dayKey] = (state.playLog[dayKey] || 0) + dt;
       logSaveT += dt;
       if (logSaveT >= 10) save();
@@ -2282,7 +2706,8 @@
   function init() {
     loadSettings();
     loadSave(); syncShown();
-    refreshDay();
+    refreshDay(true);                          // v17：今天的客人、季节（Audio.setSeason）
+    checkStickers(true);                       // v17：旧存档按现有数据静默补发贴纸（不庆祝、不出声，只记 new）
     pushVolumes();
     try {
       // 没有手动选过安静海洋时，系统的"减少动态效果"一变就跟着变
