@@ -3013,6 +3013,36 @@
     ctx.restore();
   }
 
+  // v15 睡着时头顶飘的小"z"：三个，慢慢往斜上方飘、变大、两头渐隐（不闪）
+  function sleepZs(ctx, x, y, r, dir, t, alpha) {
+    ctx.save();
+    try {
+      var a0 = ctx.globalAlpha * alpha;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (var i = 0; i < 3; i++) {
+        var u = (t * 0.22 + i / 3) % 1;
+        if (u < 0) u += 1;
+        var zs = clamp(r * (0.13 + 0.12 * u), 2.5, 26);
+        var zx = x + dir * r * (0.45 + 0.5 * u) + sin(u * 5 + i) * r * 0.05;
+        var zy = y - r * (0.95 + 0.85 * u);
+        ctx.globalAlpha = a0 * sin(PI * u) * 0.95;
+        ctx.beginPath();
+        ctx.moveTo(zx - zs * 0.5, zy - zs * 0.5);
+        ctx.lineTo(zx + zs * 0.5, zy - zs * 0.5);
+        ctx.lineTo(zx - zs * 0.5, zy + zs * 0.5);
+        ctx.lineTo(zx + zs * 0.5, zy + zs * 0.5);
+        ctx.lineWidth = Math.max(2, zs * 0.42);
+        ctx.strokeStyle = '#4a5aa8';
+        ctx.stroke();
+        ctx.lineWidth = Math.max(1, zs * 0.2);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   function drawFish(ctx, type, x, y, r, dir, t, opts) {
     if (!ctx) return;
     r = num(r, 0);
@@ -3045,10 +3075,19 @@
     var tt = t + seed * 10;                 // 不同种类的动画相位错开
     var st = sil ? 0 : eyeState(t, seed, happy);
     var shiny = !sil && !!(opts && opts.shiny);
+    // v15 睡觉：过半就闭眼，身体慢慢起伏
+    var sleep = opts ? clamp(num(opts.sleep, 0), 0, 1) : 0;
+    if (sleep > 0.5 && !sil) st = 1;
 
     if (shiny) shinyAura(ctx, x, y, r, t, alpha, false);
     ctx.save();
     try {
+      if (sleep > 0) {
+        var br = sin(t * 1.5 + seed * 6) * sleep;
+        ctx.translate(x, y);
+        ctx.scale(1 - 0.018 * br, 1 + 0.04 * br);
+        ctx.translate(-x, -y);
+      }
       var done = false;
       if (alpha < 0.995 && !fishLayerBroken) {
         var ext = r * 1.75;
@@ -3090,6 +3129,7 @@
     } catch (e) { /* 绘制绝不抛异常 */ }
     ctx.restore();
     if (shiny) shinyAura(ctx, x, y, r, t, alpha, true);
+    if (sleep > 0 && !sil) sleepZs(ctx, x, y, r, dir, t + seed * 3, alpha * sleep);
   }
 
   /* ───────────── 泡泡 / 星星 / 闪光 ───────────── */
@@ -3447,6 +3487,7 @@
     var tier = opts ? Math.round(clamp(num(opts.tier, 1), 1, 5)) : 1;
     var TH = SHELL_TIERS[tier - 1];
     var stunned = opts ? clamp(num(opts.stunned, 0), 0, 1) : 0;
+    var lsleep = opts ? clamp(num(opts.sleep, 0), 0, 1) : 0;   // v15：睡着（闭眼、慢慢起伏、飘小 z）
     var fxMagnet = false;
     var fxTriple = false;
     var effects = opts ? opts.effects : null;
@@ -3492,6 +3533,7 @@
       }
       ctx.rotate(lean);
       var breath = sin(t * 2.2) * 0.02;
+      if (lsleep > 0) breath += sin(t * 1.4) * 0.035 * lsleep;
       ctx.scale(1 + recoil * 0.1 + breath, 1 - recoil * 0.12 - breath);
 
       // 铰合部的小耳朵
@@ -3622,14 +3664,14 @@
           ctx.lineWidth = Math.max(1, er * 0.16);
           ctx.strokeStyle = INK;
           ctx.stroke();
-        } else if (recoil > 0.35) {
+        } else if (recoil > 0.35 && !(lsleep > 0.5)) {
           // 发射瞬间开心地眯眼
           ctx.beginPath();
           ctx.arc(ex, ey + er * 0.3, er * 0.78, PI * 1.12, PI * 1.88);
           ctx.lineWidth = Math.max(lw, er * 0.3);
           ctx.strokeStyle = ink;
           ctx.stroke();
-        } else if (blink) {
+        } else if (blink || lsleep > 0.5) {
           ctx.beginPath();
           ctx.arc(ex, ey - er * 0.4, er * 0.78, PI * 0.15, PI * 0.85);
           ctx.lineWidth = Math.max(lw * 0.9, er * 0.26);
@@ -3803,6 +3845,31 @@
           ctx.fill();
         }
       }
+
+      if (lsleep > 0) {
+        // 睡着：头顶右上方慢慢飘起两个小 z，变大、两头渐隐
+        var alphaZ = ctx.globalAlpha;
+        for (i = 0; i < 2; i++) {
+          var zu = (t * 0.2 + i * 0.5) % 1;
+          if (zu < 0) zu += 1;
+          var zs = R * (0.16 + 0.14 * zu);
+          var zx = R * (0.75 + 0.55 * zu) + sin(zu * 5 + i) * R * 0.05;
+          var zy = -R * (1.05 + 0.95 * zu);
+          ctx.globalAlpha = alphaZ * sin(PI * zu) * lsleep * 0.95;
+          ctx.beginPath();
+          ctx.moveTo(zx - zs * 0.5, zy - zs * 0.5);
+          ctx.lineTo(zx + zs * 0.5, zy - zs * 0.5);
+          ctx.lineTo(zx - zs * 0.5, zy + zs * 0.5);
+          ctx.lineTo(zx + zs * 0.5, zy + zs * 0.5);
+          ctx.lineWidth = Math.max(2, zs * 0.42);
+          ctx.strokeStyle = '#4a5aa8';
+          ctx.stroke();
+          ctx.lineWidth = Math.max(1, zs * 0.2);
+          ctx.strokeStyle = '#ffffff';
+          ctx.stroke();
+        }
+        ctx.globalAlpha = alphaZ;
+      }
     } catch (e) { /* ignore */ }
     LW = savedLW;
     ctx.restore();
@@ -3810,6 +3877,7 @@
 
   /* ───────────── 背景 ───────────── */
 
+  var bgBare = null; // opts.bare 的那一份，单独缓存，结构同 bg
   var bg = null; // { w, h, sc, layer, sandTop, s, weeds, bubbles, beams, beamCtx, beamGrad }
 
   var WEED_COLORS = ['#3ecf8e', '#2fb67a', '#7bdc6a', '#25a59a'];
@@ -3908,7 +3976,7 @@
   }
 
   // 静态层：海水渐变、远山、沙地、石头、珊瑚（缓存到离屏 canvas）
-  function paintStatic(g, w, h, s, sandTop) {
+  function paintStatic(g, w, h, s, sandTop, bare) {
     var rnd = makeRand(20240607);
     var i, xf, n;
 
@@ -3967,6 +4035,7 @@
       g.arc(px, py, (1.5 + rnd() * 2.5) * s, 0, TAU);
       g.fill();
     }
+    if (bare) return;   // v15 鱼缸用：只要水和沙，不要小石子、石头、珊瑚
     var pebbleColors = ['#ffb3c7', '#bfe3ff', '#ffffff', '#c9b6ff'];
     n = Math.round(clamp(w / (140 * s), 4, 12));
     for (i = 0; i < n; i++) {
@@ -4005,7 +4074,7 @@
     }
   }
 
-  function buildBackground(ctx, w, h) {
+  function buildBackground(ctx, w, h, bare) {
     var s = Math.min(w, h) / 720;
     if (!(s > 0)) s = 1;
     var sandH = clamp(h * 0.15, 70 * s, 150 * s);
@@ -4015,7 +4084,7 @@
     var i, j, n;
 
     var b = {
-      w: w, h: h, s: s, sc: 1, sandTop: sandTop, layer: null,
+      w: w, h: h, s: s, sc: 1, sandTop: sandTop, layer: null, bare: !!bare,
       weeds: [], bubbles: [], beams: [], beamCtx: null, beamGrad: null
     };
 
@@ -4074,11 +4143,12 @@
       ch = Math.ceil(h * sc);
     }
     b.sc = sc;
+    if (bare) b.weeds = [];
     var layer = makeCanvas(cw, ch);
     if (layer) {
       try {
         layer.g.setTransform(sc, 0, 0, sc, 0, 0);
-        paintStatic(layer.g, w, h, s, sandTop);
+        paintStatic(layer.g, w, h, s, sandTop, bare);
         b.layer = layer;
       } catch (e) {
         b.layer = null;
@@ -4087,7 +4157,7 @@
     return b;
   }
 
-  function drawBackground(ctx, w, h, t) {
+  function drawBackground(ctx, w, h, t, opts) {
     if (!ctx) return;
     var v = Game.view || {};
     w = num(w, num(v.w, 0));
@@ -4100,11 +4170,20 @@
     ctx.save();
     try {
       var sc = clamp(ctxScale(ctx), 0.5, 3);
-      if (!bg || bg.w !== w || bg.h !== h || Math.abs(bg.reqSc - sc) > 0.01) {
-        bg = buildBackground(ctx, w, h);
-        bg.reqSc = sc;
+      var b;
+      if (opts && opts.bare) {
+        if (!bgBare || bgBare.w !== w || bgBare.h !== h || Math.abs(bgBare.reqSc - sc) > 0.01) {
+          bgBare = buildBackground(ctx, w, h, true);
+          bgBare.reqSc = sc;
+        }
+        b = bgBare;
+      } else {
+        if (!bg || bg.w !== w || bg.h !== h || Math.abs(bg.reqSc - sc) > 0.01) {
+          bg = buildBackground(ctx, w, h);
+          bg.reqSc = sc;
+        }
+        b = bg;
       }
-      var b = bg;
       var s = b.s;
       var i, k;
 
@@ -4113,7 +4192,7 @@
         ctx.drawImage(b.layer.canvas, 0, 0, w, h);
       } else {
         ctx.save();
-        paintStatic(ctx, w, h, s, b.sandTop);
+        paintStatic(ctx, w, h, s, b.sandTop, b.bare);
         ctx.restore();
       }
 
@@ -5663,6 +5742,800 @@
     ctx.restore();
   }
 
+  /* ───────────── v15：小鱼缸——装饰 / 图标 / 玻璃缸 / 夜色 ───────────── */
+
+  // 装饰都在"单位坐标"里画：原点是底部中心（立在沙地上），y 向上为负，1 = 基准高度 size。
+  // t 驱动轻微的常态动画，a 是点击小动画的进度 0~1（0 = 常态）。
+
+  function dkPulse(a) { return a > 0 ? sin(PI * a) : 0; }
+
+  function dkBubble(g, x, y, r, alpha) {
+    if (!(alpha > 0.01) || !(r > 0)) return;
+    g.save();
+    g.globalAlpha *= clamp(alpha, 0, 1);
+    circ(g, x, y, r);
+    g.fillStyle = 'rgba(214,244,255,0.38)';
+    g.fill();
+    strokeOnly(g, 'rgba(255,255,255,0.92)', LW * 0.7);
+    g.lineCap = 'round';
+    g.beginPath();
+    g.arc(x, y, r * 0.58, PI * 1.1, PI * 1.45);
+    strokeOnly(g, '#ffffff', LW * 0.55);
+    g.restore();
+  }
+
+  function dkStar(g, x, y, r, alpha) {
+    if (!(alpha > 0.01) || !(r > 0)) return;
+    g.save();
+    g.globalAlpha *= clamp(alpha, 0, 1);
+    sparklePath(g, x, y, r);
+    g.lineJoin = 'round';
+    fillStroke(g, '#fff3a6', '#d99a00', LW * 0.6);
+    g.restore();
+  }
+
+  // 一串往上飘的泡泡 / 小星星：第 i 个在 a 走到 d0 + i*gap 时出发，飘 rise 高，两头渐隐
+  function dkStream(g, a, n, x0, y0, rise, spread, r0, stars) {
+    for (var i = 0; i < n; i++) {
+      var v = (a - 0.08 - i * (0.34 / n)) / 0.58;
+      if (v <= 0 || v >= 1) continue;
+      var al = Math.sqrt(sin(PI * v));
+      var bx = x0 + ((i * 7) % 5 - 2) * spread * 0.5 * v + sin(v * 5 + i * 2.1) * spread * 0.35;
+      var by = y0 - v * rise;
+      var rr = r0 * (0.7 + 0.6 * ((i * 3) % 4) / 3) * (0.7 + 0.3 * v);
+      if (stars && (i % 2)) dkStar(g, bx, by, rr * 1.25, al);
+      else dkBubble(g, bx, by, rr, al);
+    }
+  }
+
+  function dkSand(g, w) {
+    ell(g, 0, 0, w, 0.035);
+    g.fillStyle = '#fbdc98';
+    g.fill();
+  }
+
+  function decoWeed(g, t, a) {
+    var B = [-0.17, 0.74, '#2fb67a', 0, 0.03, 0.95, '#3ecf8e', 1.3, 0.19, 0.6, '#7bdc6a', 2.5];
+    var amp = 0.075 + 0.1 * dkPulse(a);
+    for (var i = 0; i < 3; i++) {
+      var bx = B[i * 4], bh = B[i * 4 + 1], col = B[i * 4 + 2], ph = B[i * 4 + 3];
+      var lx = bx, ly = -0.045;
+      g.beginPath();
+      g.moveTo(lx, ly);
+      for (var k = 1; k <= 6; k++) {
+        var f = k / 6;
+        var nx = bx + sin(t * 1.3 + ph + k * 0.65) * amp * f * f;
+        var ny = -0.045 - (bh - 0.045) * f;
+        if (k < 6) g.quadraticCurveTo(lx, ly, (lx + nx) / 2, (ly + ny) / 2);
+        else g.quadraticCurveTo(lx, ly, nx, ny);
+        lx = nx; ly = ny;
+      }
+      tube(g, 0.08, col, darken(col, 0.35));
+    }
+    dkSand(g, 0.34);
+  }
+
+  function decoCoral(g, t, a) {
+    var col = '#ff7fa0';
+    var rnd = makeRand(4242);
+    g.lineJoin = 'round';
+    g.lineCap = 'round';
+    g.beginPath();
+    coralBranch(g, 0, -0.06, -PI / 2 + sin(t * 0.8) * 0.025, 0.33, 3, rnd);
+    strokeOnly(g, darken(col, 0.38), 0.105 + LW * 2);
+    strokeOnly(g, col, 0.105);
+    g.save();
+    g.translate(-0.016, -0.012);
+    strokeOnly(g, lighten(col, 0.42), 0.028);
+    g.restore();
+    dkSand(g, 0.26);
+  }
+
+  function decoAnemone(g, t, a) {
+    var i;
+    var wave = 0.05 + 0.09 * dkPulse(a);
+    // 触手（在后面）
+    for (i = 0; i < 7; i++) {
+      var ang = -PI / 2 + (i - 3) * 0.27;
+      var sw = sin(t * 1.5 + i * 0.9) * wave;
+      var ex = cos(ang + sw) * 0.46;
+      var ey = -0.36 + sin(ang + sw) * 0.46;
+      var mx = cos(ang) * 0.24 + sw * 0.6;
+      var my = -0.36 + sin(ang) * 0.24;
+      g.beginPath();
+      g.moveTo((i - 3) * 0.045, -0.34);
+      g.quadraticCurveTo(mx, my, ex, ey);
+      tube(g, 0.075, (i % 2) ? '#ffb8d6' : '#ff9ec4', '#b8527f');
+      circ(g, ex, ey, 0.052);
+      fillStroke(g, '#fff0a8', '#c9962a', LW * 0.8);
+    }
+    // 身体
+    g.beginPath();
+    g.moveTo(-0.17, 0);
+    g.bezierCurveTo(-0.24, -0.16, -0.2, -0.36, -0.19, -0.38);
+    g.lineTo(0.19, -0.38);
+    g.bezierCurveTo(0.2, -0.36, 0.24, -0.16, 0.17, 0);
+    g.closePath();
+    fillStroke(g, '#b58cff', '#6f4fb8');
+    ell(g, 0, -0.38, 0.19, 0.05);
+    fillStroke(g, '#9a70f0', '#6f4fb8');
+    ell(g, -0.09, -0.2, 0.035, 0.09, 0.1);
+    g.fillStyle = 'rgba(255,255,255,0.4)';
+    g.fill();
+    dkSand(g, 0.26);
+  }
+
+  function decoRock(g, t, a) {
+    // 后面的大石头 + 前面的小石头
+    g.beginPath();
+    g.moveTo(-0.5, 0);
+    g.bezierCurveTo(-0.52, -0.56, 0.42, -0.62, 0.46, 0);
+    g.closePath();
+    fillStroke(g, '#9fb0e0', '#5b6fb0');
+    ell(g, -0.2, -0.3, 0.13, 0.05, -0.4);
+    g.fillStyle = 'rgba(255,255,255,0.32)';
+    g.fill();
+    g.beginPath();
+    g.moveTo(0.14, 0);
+    g.bezierCurveTo(0.14, -0.27, 0.56, -0.29, 0.58, 0);
+    g.closePath();
+    fillStroke(g, '#b4c2ea', '#5b6fb0');
+    // 青苔
+    circ(g, -0.4, -0.03, 0.06); g.fillStyle = '#6bd08a'; g.fill();
+    circ(g, -0.31, -0.02, 0.045); g.fill();
+    // 趴在石头上的小海星
+    g.save();
+    g.translate(0.02, -0.4);
+    g.rotate(-0.25 + sin(t * 0.9) * 0.07 + dkPulse(a) * 0.5);
+    g.beginPath();
+    for (var i = 0; i < 10; i++) {
+      var ang = -PI / 2 + i * PI / 5;
+      var rr = (i % 2) ? 0.1 : 0.2;
+      if (i === 0) g.moveTo(cos(ang) * rr, sin(ang) * rr);
+      else g.lineTo(cos(ang) * rr, sin(ang) * rr);
+    }
+    g.closePath();
+    g.lineJoin = 'round';
+    fillStroke(g, '#ffa94d', '#b86a1e');
+    g.fillStyle = INK;
+    circ(g, -0.04, -0.01, 0.018); g.fill();
+    circ(g, 0.04, -0.01, 0.018); g.fill();
+    g.beginPath();
+    g.arc(0, 0.015, 0.035, PI * 0.15, PI * 0.85);
+    strokeOnly(g, INK, LW * 0.7);
+    g.restore();
+    dkSand(g, 0.56);
+  }
+
+  function decoBubbler(g, t, a) {
+    var i;
+    // 常态：隔一阵冒三颗小泡泡
+    if (!(a > 0)) {
+      for (i = 0; i < 3; i++) {
+        var u = (t * 0.26 + i * 0.1) % 1;
+        if (u < 0) u += 1;
+        if (u >= 0.5) continue;
+        var v = u / 0.5;
+        dkBubble(g, (i - 1) * 0.07 + sin(v * 6 + i) * 0.04, -0.36 - v * 0.62, 0.035 + 0.025 * v, Math.sqrt(sin(PI * v)));
+      }
+    } else {
+      dkStream(g, a, 8, 0, -0.36, 1.7, 0.2, 0.085, false);
+    }
+    // 石头
+    g.beginPath();
+    g.moveTo(-0.38, 0);
+    g.bezierCurveTo(-0.46, -0.3, -0.2, -0.4, 0, -0.38);
+    g.bezierCurveTo(0.24, -0.4, 0.46, -0.28, 0.38, 0);
+    g.closePath();
+    fillStroke(g, '#c4cee0', '#6f7fa3');
+    var H = [-0.2, -0.2, 0.05, 0.0, -0.27, 0.06, 0.2, -0.17, 0.045, -0.06, -0.11, 0.04, 0.13, -0.3, 0.035];
+    g.fillStyle = '#7f8fb3';
+    for (i = 0; i < 5; i++) { ell(g, H[i * 3], H[i * 3 + 1], H[i * 3 + 2], H[i * 3 + 2] * 0.7); g.fill(); }
+    ell(g, -0.24, -0.3, 0.07, 0.025, -0.5);
+    g.fillStyle = 'rgba(255,255,255,0.45)';
+    g.fill();
+    dkSand(g, 0.42);
+  }
+
+  function decoChest(g, t, a) {
+    var open = clamp(dkPulse(a) * 1.7, 0, 1);
+    var wood = '#c9833f', woodL = '#7a4a1e', gold = '#ffd24d', goldL = '#b8860b';
+    var i;
+    // 箱子里面
+    if (open > 0) {
+      ell(g, 0, -0.4, 0.4, 0.05 + 0.05 * open);
+      fillStroke(g, '#5a3414', woodL);
+      ell(g, 0, -0.41, 0.3, 0.03 + 0.06 * open);
+      g.fillStyle = gold;
+      g.fill();
+    }
+    // 箱盖（绕后面的合页翻起来）
+    g.save();
+    g.translate(-0.43, -0.4);
+    g.rotate(-open * 0.95);
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.bezierCurveTo(0, -0.3, 0.86, -0.3, 0.86, 0);
+    g.closePath();
+    fillStroke(g, wood, woodL);
+    g.beginPath();
+    g.moveTo(0.02, -0.07); g.bezierCurveTo(0.1, -0.2, 0.76, -0.2, 0.84, -0.07);
+    strokeOnly(g, '#e0a35c', LW * 0.9);
+    for (i = -1; i <= 1; i += 2) {
+      rrect(g, 0.43 + i * 0.27 - 0.04, -0.215, 0.08, 0.215, 0.02);
+      fillStroke(g, gold, goldL, LW * 0.8);
+    }
+    g.restore();
+    // 箱体
+    rrect(g, -0.43, -0.4, 0.86, 0.4, 0.05);
+    fillStroke(g, wood, woodL);
+    g.beginPath();
+    g.moveTo(-0.4, -0.2); g.lineTo(0.4, -0.2);
+    strokeOnly(g, '#a8672c', LW * 0.8);
+    for (i = -1; i <= 1; i += 2) {
+      rrect(g, i * 0.27 - 0.04, -0.4, 0.08, 0.4, 0.02);
+      fillStroke(g, gold, goldL, LW * 0.8);
+    }
+    // 锁
+    rrect(g, -0.065, -0.44, 0.13, 0.16, 0.04);
+    fillStroke(g, gold, goldL, LW * 0.8);
+    circ(g, 0, -0.37, 0.022);
+    g.fillStyle = goldL;
+    g.fill();
+    dkSand(g, 0.5);
+    // 冒出来的泡泡和小星星
+    if (a > 0) dkStream(g, a, 7, 0, -0.5, 1.15, 0.3, 0.07, true);
+  }
+
+  function decoCastle(g, t, a) {
+    var wall = '#ffd9a0', wallL = '#b8823c', roof = '#ff7fa0', roofL = '#b84a6a';
+    var i;
+    function cone(cx, y, hw, hh, fill, line) {
+      g.beginPath();
+      g.moveTo(cx - hw, y); g.lineTo(cx, y - hh); g.lineTo(cx + hw, y);
+      g.closePath();
+      g.lineJoin = 'round';
+      fillStroke(g, fill, line);
+    }
+    function win(cx, cy, w, h) {
+      g.beginPath();
+      g.moveTo(cx - w, cy + h); g.lineTo(cx - w, cy - h * 0.2);
+      g.arc(cx, cy - h * 0.2, w, PI, TAU);
+      g.lineTo(cx + w, cy + h);
+      g.closePath();
+    }
+    // 小旗（常态轻轻摆，点击后用力飘）
+    var p = dkPulse(a);
+    var fl = 0.15 + 0.06 * p;
+    var fw = sin(t * 2.2) * 0.012 + sin(a * TAU * 3) * 0.04 * p;
+    g.beginPath();
+    g.moveTo(0, -0.84); g.lineTo(0, -0.985);
+    strokeOnly(g, wallL, LW * 1.1);
+    g.beginPath();
+    g.moveTo(0, -0.98);
+    g.quadraticCurveTo(fl * 0.5, -0.975 + fw * 1.5, fl, -0.94 + fw);
+    g.quadraticCurveTo(fl * 0.5, -0.925 - fw, 0, -0.9);
+    g.closePath();
+    g.lineJoin = 'round';
+    fillStroke(g, '#ffd24d', '#b8860b', LW * 0.8);
+    // 中间的高塔
+    rrect(g, -0.115, -0.7, 0.23, 0.4, 0.02);
+    fillStroke(g, wall, wallL);
+    cone(0, -0.69, 0.16, 0.18, '#b58cff', '#6f4fb8');
+    win(0, -0.56, 0.04, 0.05);
+    fillStroke(g, '#5b7fd6', wallL, LW * 0.8);
+    // 两边的塔
+    for (i = -1; i <= 1; i += 2) {
+      rrect(g, i * 0.31 - 0.12, -0.54, 0.24, 0.54, 0.02);
+      fillStroke(g, wall, wallL);
+      cone(i * 0.31, -0.53, 0.16, 0.2, roof, roofL);
+      win(i * 0.31, -0.36, 0.04, 0.05);
+      fillStroke(g, '#5b7fd6', wallL, LW * 0.8);
+      g.beginPath();
+      g.moveTo(i * 0.31 - 0.11, -0.16); g.lineTo(i * 0.31 + 0.11, -0.16);
+      strokeOnly(g, '#e8b878', LW * 0.8);
+    }
+    // 城墙和垛口
+    rrect(g, -0.22, -0.36, 0.44, 0.36, 0.02);
+    fillStroke(g, '#ffe4b8', wallL);
+    for (i = -1; i <= 1; i++) {
+      rrect(g, i * 0.14 - 0.045, -0.42, 0.09, 0.08, 0.015);
+      fillStroke(g, '#ffe4b8', wallL);
+    }
+    // 大门
+    win(0, -0.11, 0.085, 0.11);
+    fillStroke(g, '#a86a3c', '#6e4220');
+    circ(g, 0.04, -0.07, 0.014);
+    g.fillStyle = '#ffd24d';
+    g.fill();
+    dkSand(g, 0.52);
+  }
+
+  function decoShip(g, t, a) {
+    var wood = '#b9773f', woodL = '#6e4220';
+    // 船后面的一小丛海草
+    g.beginPath();
+    g.moveTo(-0.5, -0.04);
+    g.quadraticCurveTo(-0.56 + sin(t * 1.3) * 0.03, -0.2, -0.5 + sin(t * 1.3 + 1) * 0.05, -0.4);
+    tube(g, 0.06, '#3ecf8e', '#278a5c');
+    g.save();
+    g.rotate(-0.13);
+    // 桅杆和打了补丁的帆
+    g.beginPath();
+    g.moveTo(0.0, -0.3); g.lineTo(0.02, -0.88);
+    tube(g, 0.05, '#d99a5b', woodL);
+    var sw = sin(t * 1.1) * 0.015;
+    g.beginPath();
+    g.moveTo(0.05, -0.84);
+    g.quadraticCurveTo(0.3 + sw, -0.74, 0.4 + sw, -0.5);
+    g.quadraticCurveTo(0.2, -0.47 + sw, 0.05, -0.42);
+    g.closePath();
+    g.lineJoin = 'round';
+    fillStroke(g, '#fff3d6', '#b8a070');
+    rrect(g, 0.14, -0.62, 0.09, 0.08, 0.015);
+    fillStroke(g, '#ff9ec4', '#b8527f', LW * 0.7);
+    // 小旗
+    g.beginPath();
+    g.moveTo(0.02, -0.88); g.lineTo(-0.12, -0.84 + sw); g.lineTo(0.02, -0.79);
+    g.closePath();
+    fillStroke(g, '#ff7f7f', '#b84a4a', LW * 0.8);
+    // 船尾的小舱
+    rrect(g, -0.5, -0.47, 0.3, 0.2, 0.03);
+    fillStroke(g, '#d99a5b', woodL);
+    circ(g, -0.35, -0.38, 0.045);
+    fillStroke(g, '#bfe3ff', woodL, LW * 0.8);
+    // 船身
+    g.beginPath();
+    g.moveTo(-0.58, -0.3);
+    g.lineTo(0.6, -0.3);
+    g.quadraticCurveTo(0.52, -0.04, 0.3, -0.01);
+    g.lineTo(-0.36, -0.01);
+    g.quadraticCurveTo(-0.56, -0.04, -0.58, -0.3);
+    g.closePath();
+    fillStroke(g, wood, woodL);
+    g.beginPath();
+    g.moveTo(-0.52, -0.16); g.quadraticCurveTo(0, -0.12, 0.52, -0.16);
+    strokeOnly(g, '#93592a', LW * 0.8);
+    rrect(g, -0.6, -0.33, 1.22, 0.07, 0.03);
+    fillStroke(g, '#e0a868', woodL);
+    // 舷窗
+    circ(g, 0.12, -0.17, 0.075);
+    fillStroke(g, '#2c4a7a', '#ffd24d', LW * 1.3);
+    circ(g, -0.2, -0.17, 0.05);
+    fillStroke(g, '#2c4a7a', '#ffd24d', LW * 1.1);
+    g.restore();
+    dkSand(g, 0.6);
+    // 舷窗里探出来的小泡泡
+    if (a > 0) dkStream(g, a, 6, 0.1, -0.2, 1.1, 0.16, 0.06, false);
+  }
+
+  function decoLighthouse(g, t, a) {
+    var p = dkPulse(a);
+    var c = sin(t * 0.7);           // 灯慢慢转：投影到左右方向的分量
+    var ly = -0.785;
+    var i;
+    // 光束（在塔后面）
+    for (i = -1; i <= 1; i += 2) {
+      var len = Math.max(0, c * i) * 0.62 + p * 0.5;
+      if (len < 0.02) continue;
+      var gr = g.createLinearGradient(0, 0, i * len, 0);
+      gr.addColorStop(0, 'rgba(255,244,170,0.6)');
+      gr.addColorStop(1, 'rgba(255,244,170,0)');
+      g.beginPath();
+      g.moveTo(0, ly - 0.03);
+      g.lineTo(i * len, ly - 0.03 - len * 0.26);
+      g.lineTo(i * len, ly + 0.03 + len * 0.26);
+      g.lineTo(0, ly + 0.03);
+      g.closePath();
+      g.fillStyle = gr;
+      g.fill();
+    }
+    // 礁石底座
+    g.beginPath();
+    g.moveTo(-0.36, 0);
+    g.bezierCurveTo(-0.38, -0.14, 0.38, -0.14, 0.36, 0);
+    g.closePath();
+    fillStroke(g, '#9fb0e0', '#5b6fb0');
+    // 塔身（红白条纹）
+    g.beginPath();
+    g.moveTo(-0.19, -0.07); g.lineTo(-0.115, -0.68); g.lineTo(0.115, -0.68); g.lineTo(0.19, -0.07);
+    g.closePath();
+    g.lineJoin = 'round';
+    g.fillStyle = '#ffffff';
+    g.fill();
+    g.save();
+    g.clip();
+    g.fillStyle = '#ff6b6b';
+    g.fillRect(-0.3, -0.56, 0.6, 0.12);
+    g.fillRect(-0.3, -0.32, 0.6, 0.12);
+    g.restore();
+    g.beginPath();
+    g.moveTo(-0.19, -0.07); g.lineTo(-0.115, -0.68); g.lineTo(0.115, -0.68); g.lineTo(0.19, -0.07);
+    g.closePath();
+    strokeOnly(g, '#7a84a8');
+    // 门和小窗
+    g.beginPath();
+    g.moveTo(-0.05, -0.07); g.lineTo(-0.05, -0.15); g.arc(0, -0.15, 0.05, PI, TAU); g.lineTo(0.05, -0.07);
+    g.closePath();
+    fillStroke(g, '#a86a3c', '#6e4220', LW * 0.8);
+    circ(g, 0, -0.38, 0.035);
+    fillStroke(g, '#bfe3ff', '#7a84a8', LW * 0.8);
+    // 平台、灯室、屋顶
+    rrect(g, -0.17, -0.72, 0.34, 0.055, 0.02);
+    fillStroke(g, '#5b6fb0', '#3d4a80');
+    rrect(g, -0.09, -0.86, 0.18, 0.145, 0.02);
+    fillStroke(g, '#fff0a0', '#7a84a8');
+    g.beginPath();
+    g.moveTo(-0.14, -0.855); g.quadraticCurveTo(0, -1.04, 0.14, -0.855);
+    g.closePath();
+    fillStroke(g, '#ff6b6b', '#b84a4a');
+    // 灯光：朝向我们时最亮（缓慢变化，不闪）
+    var front = 0.5 + 0.5 * cos(t * 0.7);
+    var hr = 0.1 + 0.07 * front + 0.1 * p;
+    var hg = g.createRadialGradient(0, ly, 0, 0, ly, hr);
+    hg.addColorStop(0, 'rgba(255,252,210,' + (0.55 + 0.35 * Math.max(front, p)).toFixed(3) + ')');
+    hg.addColorStop(1, 'rgba(255,244,170,0)');
+    g.fillStyle = hg;
+    circ(g, 0, ly, hr);
+    g.fill();
+    dkSand(g, 0.42);
+  }
+
+  function decoRainbowArch(g, t, a) {
+    var p = dkPulse(a);
+    var cy = -0.06, R = 0.7, bw = 0.066;
+    var i;
+    // 亮一下：背后一圈柔光
+    if (p > 0) {
+      g.save();
+      g.globalAlpha *= 0.5 * p;
+      g.beginPath();
+      g.arc(0, cy, R - bw * 3, PI, TAU);
+      g.lineCap = 'butt';
+      strokeOnly(g, '#fff8c4', bw * 6 + 0.16);
+      g.restore();
+    }
+    g.lineCap = 'butt';
+    for (i = 0; i < 6; i++) {
+      g.beginPath();
+      g.arc(0, cy, R - bw * (i + 0.5), PI, TAU);
+      strokeOnly(g, RAINBOW[i], bw + 0.004);
+    }
+    g.beginPath();
+    g.arc(0, cy, R, PI, TAU);
+    g.arc(0, cy, R - bw * 6, TAU, PI, true);
+    g.closePath();
+    g.lineJoin = 'round';
+    strokeOnly(g, '#8a5fb0');
+    if (p > 0) {
+      g.save();
+      g.globalAlpha *= 0.4 * p;
+      g.beginPath();
+      g.arc(0, cy, R - bw * 3, PI, TAU);
+      strokeOnly(g, '#ffffff', bw * 6);
+      g.restore();
+    }
+    // 两脚的小云朵
+    var CL = [-0.16, -0.05, 0.1, 0, -0.1, 0.12, 0.15, -0.045, 0.09];
+    for (var side = -1; side <= 1; side += 2) {
+      var cx = side * (R - bw * 3);
+      var pass;
+      for (pass = 0; pass < 2; pass++) {
+        g.beginPath();
+        for (i = 0; i < 3; i++) {
+          g.moveTo(cx + CL[i * 3] + CL[i * 3 + 2], CL[i * 3 + 1] - 0.04);
+          g.arc(cx + CL[i * 3], CL[i * 3 + 1] - 0.04, CL[i * 3 + 2], 0, TAU);
+        }
+        if (pass === 0) strokeOnly(g, '#8fb0de', LW * 2);
+        else { g.fillStyle = '#ffffff'; g.fill(); }
+      }
+    }
+    // 小闪光（缓慢变大变小）
+    var SP = [-0.42, -0.78, 0.5, -0.66, 0, -0.3, -0.7, -0.5, 0.74, -0.42];
+    for (i = 0; i < 5; i++) {
+      if (i >= 3 && !(p > 0)) break;
+      var k = i < 3 ? (0.75 + 0.25 * sin(t * 1.1 + i * 2.1)) * (1 + 0.5 * p) : p;
+      dkStar(g, SP[i * 2], SP[i * 2 + 1], 0.055 * k, i < 3 ? 1 : p);
+    }
+    dkSand(g, 0.86);
+  }
+
+  // 每种装饰：绘制函数、点击时"弹一下"的幅度、常态包围盒 [左, 右, 上]（单位坐标，上为到底部的高度）
+  var DECOS = {
+    weed: { fn: decoWeed, bounce: 0.1, box: [-0.34, 0.34, 1.0] },
+    coral: { fn: decoCoral, bounce: 0.1, box: [-0.47, 0.51, 0.87] },
+    anemone: { fn: decoAnemone, bounce: 0.1, box: [-0.41, 0.41, 0.89] },
+    rock: { fn: decoRock, bounce: 0.1, box: [-0.56, 0.59, 0.61] },
+    bubbler: { fn: decoBubbler, bounce: 0.08, box: [-0.42, 0.42, 0.68] },
+    chest: { fn: decoChest, bounce: 0.04, box: [-0.5, 0.5, 0.64] },
+    castle: { fn: decoCastle, bounce: 0.04, box: [-0.52, 0.52, 1.0] },
+    ship: { fn: decoShip, bounce: 0.04, box: [-0.65, 0.6, 0.93] },
+    lighthouse: { fn: decoLighthouse, bounce: 0.04, box: [-0.38, 0.38, 0.97] },
+    rainbowarch: { fn: decoRainbowArch, bounce: 0.05, box: [-0.86, 0.86, 0.84] }
+  };
+
+  function decoDef(id) {
+    if (id && typeof id === 'object') id = id.id;
+    return (typeof id === 'string' && Object.prototype.hasOwnProperty.call(DECOS, id)) ? DECOS[id] : null;
+  }
+
+  function paintDeco(ctx, d, x, y, size, t, a) {
+    var savedLW = LW;
+    ctx.save();
+    try {
+      ctx.translate(x, y);
+      ctx.scale(size, size);
+      if (a > 0) {
+        var b = sin(a * PI * 3) * (1 - a) * d.bounce;
+        ctx.scale(1 - b * 0.6, 1 + b);
+      }
+      LW = clamp(size * 0.03, 1.5, 2 + size * 0.012) / size;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      d.fn(ctx, t, a);
+    } catch (e) { /* ignore */ }
+    LW = savedLW;
+    ctx.restore();
+  }
+
+  function drawDeco(ctx, id, x, y, size, t, anim) {
+    if (!ctx) return;
+    var d = decoDef(id);
+    if (!d) return;
+    size = num(size, 0);
+    if (!(size > 1)) return;
+    if (size > 4000) size = 4000;
+    paintDeco(ctx, d, num(x, 0), num(y, 0), size, num(t, 0), clamp(num(anim, 0), 0, 1));
+  }
+
+  // 抽屉里的小图标：把常态的装饰整个缩进半径 r 的圆里（居中）
+  function drawDecoIcon(ctx, id, x, y, r) {
+    if (!ctx) return;
+    var d = decoDef(id);
+    if (!d) return;
+    r = num(r, 0);
+    if (!(r > 1)) return;
+    if (r > 4000) r = 4000;
+    var bx = d.box;
+    var bw = bx[1] - bx[0], bh = bx[2] + 0.04;
+    var size = r * 2 / Math.sqrt(bw * bw + bh * bh);
+    paintDeco(ctx, d, num(x, 0) - (bx[0] + bx[1]) * 0.5 * size, num(y, 0) + (bh * 0.5 - 0.04) * size, size, 0, 0);
+  }
+
+  // 鱼缸在画面里的位置（让出安全区和一点边）：x/y/w/h 是玻璃内侧的水域，floor 是装饰底部该放的 y
+  function tankRect(view) {
+    var v = (view && typeof view === 'object') ? view : (Game.view || {});
+    var w = num(v.w, 0), h = num(v.h, 0);
+    var s = num(v.s, 0);
+    if (!(s > 0)) s = Math.min(w, h) / 720;
+    if (!(s > 0)) s = 1;
+    var sf = v.safe || {};
+    var m = 14 * s;
+    var x0 = Math.max(0, num(sf.left, 0)) + m;
+    var y0 = Math.max(0, num(sf.top, 0)) + m;
+    var x1 = w - Math.max(0, num(sf.right, 0)) - m;
+    var y1 = h - Math.max(0, num(sf.bottom, 0)) - 24 * s;
+    if (x1 < x0) x1 = x0;
+    if (y1 < y0) y1 = y0;
+    var sandH = clamp(h * 0.15, 70 * s, 150 * s);
+    if (sandH > h * 0.3) sandH = h * 0.3;
+    var floor = Math.min(h - sandH + 48 * s, y1 - 18 * s);
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0, floor: floor, s: s };
+  }
+
+  function drawTankFrame(ctx, view, t) {
+    if (!ctx) return;
+    var v = (view && typeof view === 'object') ? view : (Game.view || {});
+    var W = num(v.w, 0), H = num(v.h, 0);
+    if (!(W > 4) || !(H > 4)) return;
+    t = num(t, 0);
+    ctx.save();
+    try {
+      var R = tankRect(v);
+      var s = R.s;
+      if (R.w < 8 || R.h < 8) { ctx.restore(); return; }
+      var x0 = R.x, y0 = R.y, x1 = R.x + R.w, y1 = R.y + R.h;
+      var rad = Math.min(26 * s, R.w * 0.2, R.h * 0.2);
+      var i;
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+
+      // 1) 缸里：贴着前玻璃的沙地边沿 + 水面
+      ctx.save();
+      rrect(ctx, x0, y0, R.w, R.h, rad);
+      ctx.clip();
+      var sb = 13 * s;
+      ctx.fillStyle = '#e3b765';
+      ctx.fillRect(x0, y1 - sb, R.w, sb);
+      ctx.fillStyle = '#f7d996';
+      ctx.fillRect(x0, y1 - sb, R.w, 3.5 * s);
+      // 水面：顶上一条浅色的空气层，下沿是慢慢起伏的波浪
+      var wy = y0 + 20 * s;
+      var step = Math.max(8, R.w / 40);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      for (i = 0; i <= R.w + step; i += step) {
+        ctx.lineTo(x0 + i, wy + sin(i / (70 * s) + t * 0.9) * 3 * s + sin(i / (31 * s) - t * 0.6) * 1.5 * s);
+      }
+      ctx.lineTo(x1, y0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(236,250,255,0.78)';
+      ctx.fill();
+      ctx.beginPath();
+      for (i = 0; i <= R.w + step; i += step) {
+        var yy = wy + sin(i / (70 * s) + t * 0.9) * 3 * s + sin(i / (31 * s) - t * 0.6) * 1.5 * s;
+        if (i === 0) ctx.moveTo(x0 + i, yy); else ctx.lineTo(x0 + i, yy);
+      }
+      ctx.lineWidth = Math.max(1.5, 3 * s);
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ctx.stroke();
+      // 玻璃高光：左上两道斜的柔光，右下一小道
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      var gw = Math.min(R.w * 0.09, 70 * s), gh = Math.min(R.h * 0.5, 330 * s), gx = x0 + R.w * 0.05, gy = y0 + 34 * s;
+      ctx.beginPath();
+      ctx.moveTo(gx + gh * 0.32, gy); ctx.lineTo(gx + gh * 0.32 + gw, gy);
+      ctx.lineTo(gx + gw, gy + gh); ctx.lineTo(gx, gy + gh);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(gx + gh * 0.32 + gw * 1.35, gy); ctx.lineTo(gx + gh * 0.32 + gw * 1.75, gy);
+      ctx.lineTo(gx + gw * 1.75, gy + gh); ctx.lineTo(gx + gw * 1.35, gy + gh);
+      ctx.closePath();
+      ctx.fill();
+      var hh2 = gh * 0.4, hx = x1 - R.w * 0.05 - gw * 0.6 - hh2 * 0.32, hy = y1 - sb - 20 * s - hh2;
+      ctx.beginPath();
+      ctx.moveTo(hx + hh2 * 0.32, hy); ctx.lineTo(hx + hh2 * 0.32 + gw * 0.6, hy);
+      ctx.lineTo(hx + gw * 0.6, hy + hh2); ctx.lineTo(hx, hy + hh2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // 2) 缸外：暖色的房间和放鱼缸的小木架（把缸外的海底盖住）
+      ctx.beginPath();
+      ctx.rect(0, 0, W, H);
+      rrect2(ctx, x0, y0, R.w, R.h, rad);
+      ctx.fillStyle = '#ffe9c9';
+      ctx.fill('evenodd');
+      var shelfY = y1 + 7 * s;
+      if (shelfY < H) {
+        ctx.fillStyle = '#e0a868';
+        ctx.fillRect(0, shelfY, W, H - shelfY);
+        ctx.fillStyle = '#c98a4b';
+        ctx.fillRect(0, shelfY, W, Math.min(5 * s, H - shelfY));
+      }
+
+      // 3) 玻璃缸的边：深色外线 + 浅色玻璃 + 内侧一道白色高光
+      var ew = Math.max(3, 7 * s);
+      rrect(ctx, x0, y0, R.w, R.h, rad);
+      ctx.lineWidth = ew + Math.max(2, 3.5 * s);
+      ctx.strokeStyle = '#3f86b8';
+      ctx.stroke();
+      ctx.lineWidth = ew;
+      ctx.strokeStyle = '#c9efff';
+      ctx.stroke();
+      ctx.lineWidth = Math.max(1, ew * 0.3);
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.beginPath();
+      ctx.moveTo(x0 - ew * 0.12, y1 - rad - R.h * 0.25);
+      ctx.lineTo(x0 - ew * 0.12, y0 + rad);
+      ctx.arc(x0 + rad, y0 + rad, rad + ew * 0.12, PI, PI * 1.5);
+      ctx.lineTo(x0 + rad + R.w * 0.3, y0 - ew * 0.12);
+      ctx.stroke();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
+  // 追加到当前路径里的圆角矩形（不 beginPath，给 evenodd 挖洞用）
+  function rrect2(g, x, y, w, h, rad) {
+    g.moveTo(x + rad, y);
+    g.lineTo(x + w - rad, y);
+    g.quadraticCurveTo(x + w, y, x + w, y + rad);
+    g.lineTo(x + w, y + h - rad);
+    g.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    g.lineTo(x + rad, y + h);
+    g.quadraticCurveTo(x, y + h, x, y + h - rad);
+    g.lineTo(x, y + rad);
+    g.quadraticCurveTo(x, y, x + rad, y);
+    g.closePath();
+  }
+
+  // 晚安的夜色：整屏深蓝叠加 + 月亮 + 慢慢明暗的小星星 + 一道月光
+  var NIGHT_STARS = (function () {
+    var rnd = makeRand(77031), a = [], i;
+    for (i = 0; i < 26; i++) a.push({ x: rnd(), y: rnd() * rnd(), s: 0.6 + rnd() * 0.8, p: rnd() * TAU, k: 0.35 + rnd() * 0.4 });
+    return a;
+  })();
+
+  function drawNight(ctx, view, t, alpha) {
+    if (!ctx) return;
+    var v = (view && typeof view === 'object') ? view : (Game.view || {});
+    var W = num(v.w, 0), H = num(v.h, 0);
+    if (!(W > 4) || !(H > 4)) return;
+    alpha = clamp(num(alpha, 1), 0, 1);
+    if (alpha <= 0) return;
+    t = num(t, 0);
+    var s = num(v.s, 0);
+    if (!(s > 0)) s = Math.min(W, H) / 720;
+    var sf = v.safe || {};
+    var top = Math.max(0, num(sf.top, 0)), right = Math.max(0, num(sf.right, 0)), left = Math.max(0, num(sf.left, 0));
+    ctx.save();
+    try {
+      var base = ctx.globalAlpha * alpha;
+      var i;
+      // 深蓝色的夜：上面深、下面稍浅，留得住生物的轮廓
+      ctx.globalAlpha = base;
+      var gr = ctx.createLinearGradient(0, 0, 0, H);
+      gr.addColorStop(0, 'rgba(14,24,74,0.78)');
+      gr.addColorStop(0.6, 'rgba(18,34,96,0.62)');
+      gr.addColorStop(1, 'rgba(22,40,104,0.5)');
+      ctx.fillStyle = gr;
+      ctx.fillRect(0, 0, W, H);
+      // 月亮的位置：右上角，让出安全区
+      var mr = clamp(46 * s, 18, 90);
+      var mx = W - right - mr * 2.1, my = top + mr * 1.9;
+      // 月光：从月亮往左下的一道很淡的光
+      var bl = Math.min(H * 0.75, 620 * s);
+      var bg2 = ctx.createLinearGradient(mx, my, mx - bl * 0.45, my + bl);
+      bg2.addColorStop(0, 'rgba(255,246,200,0.2)');
+      bg2.addColorStop(1, 'rgba(255,246,200,0)');
+      ctx.fillStyle = bg2;
+      ctx.beginPath();
+      ctx.moveTo(mx - mr * 0.7, my); ctx.lineTo(mx + mr * 0.7, my);
+      ctx.lineTo(mx - bl * 0.45 + mr * 3.2, my + bl); ctx.lineTo(mx - bl * 0.45 - mr * 3.2, my + bl);
+      ctx.closePath();
+      ctx.fill();
+      // 星星：只有缓慢的明暗和大小变化
+      ctx.fillStyle = '#fff6c4';
+      for (i = 0; i < NIGHT_STARS.length; i++) {
+        var st = NIGHT_STARS[i];
+        var sx = left + st.x * (W - left - right);
+        var sy = top + 14 * s + st.y * H * 0.5;
+        if (Math.abs(sx - mx) < mr * 1.8 && Math.abs(sy - my) < mr * 1.8) continue;
+        var tw = 0.5 + 0.5 * sin(t * st.k + st.p);
+        ctx.globalAlpha = base * (0.55 + 0.4 * tw);
+        sparklePath(ctx, sx, sy, clamp(7 * s * st.s, 2, 16) * (0.8 + 0.25 * tw));
+        ctx.fill();
+      }
+      // 月亮：柔光 + 弯月 + 闭着眼睛的小脸
+      ctx.globalAlpha = base;
+      var hg = ctx.createRadialGradient(mx, my, mr * 0.6, mx, my, mr * 2.3);
+      hg.addColorStop(0, 'rgba(255,244,180,0.42)');
+      hg.addColorStop(1, 'rgba(255,244,180,0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.arc(mx, my, mr * 2.3, 0, TAU);
+      ctx.fill();
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(-0.35 + sin(t * 0.5) * 0.04);
+      ctx.beginPath();
+      ctx.arc(0, 0, mr, PI * 0.28, PI * 1.72);
+      ctx.arc(mr * 0.62, 0, mr * 0.84, PI * 1.6, PI * 0.4, true);
+      ctx.closePath();
+      ctx.lineJoin = 'round';
+      ctx.fillStyle = '#ffe58a';
+      ctx.fill();
+      ctx.lineWidth = clamp(mr * 0.08, 1.5, 5);
+      ctx.strokeStyle = '#d9a82a';
+      ctx.stroke();
+      ctx.lineCap = 'round';
+      ctx.lineWidth = clamp(mr * 0.07, 1.2, 4);
+      ctx.strokeStyle = '#8a6420';
+      ctx.beginPath();
+      ctx.arc(-mr * 0.5, -mr * 0.12, mr * 0.13, PI * 0.1, PI * 0.9);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(-mr * 0.52, mr * 0.3, mr * 0.12, PI * 0.15, PI * 0.85);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,140,150,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(-mr * 0.74, mr * 0.12, mr * 0.11, mr * 0.075, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   /* ───────────── 导出 ───────────── */
 
   Game.Art = {
@@ -5684,6 +6557,11 @@
     drawHeart: drawHeart,
     drawEventIcon: drawEventIcon,
     drawWhirl: drawWhirl,
-    drawBait: drawBait
+    drawBait: drawBait,
+    drawDeco: drawDeco,
+    drawDecoIcon: drawDecoIcon,
+    drawTankFrame: drawTankFrame,
+    tankRect: tankRect,
+    drawNight: drawNight
   };
 })();

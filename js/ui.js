@@ -50,7 +50,7 @@
   var lastLang = null;    // 用于检测语言切换
 
   // 复用的布局对象
-  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0, bh: 0, badgeY: 0 };
+  var TL = { cx: 0, ts: 0, titleY: 0, sub: 0, subY: 0, R: 0, btnY: 0, bh: 0, badgeY: 0, tankR: 0, tankX: 0, tankY: 0, tankS: 0, tankW: 0 };
   var HL = { m: 0, br: 0, pad: 0, by: 0, muteX: 0, albumX: 0, gearX: 0, lbx: 0, lby: 0, lbw: 0, lbh: 0, px: 0, py: 0, pw: 0, ph: 0, font: 0, starR: 0, barX: 0, barY: 0, barW: 0, barH: 0 };
   var AL = { px: 0, py: 0, pw: 0, ph: 0, hh: 0, gx: 0, gy: 0, gw: 0, gh: 0, cols: 1, rows: 1, cellW: 0, cellH: 0, contentH: 0, maxScroll: 0, closeX: 0, closeY: 0, closeR: 0, titleSize: 0 };
   var RL = { x: 0, y: 0, w: 0, h: 0, cx: 0, iconY: 0, u: 0, textY: 0, font: 0, btnY: 0, btnR: 0 };
@@ -108,11 +108,12 @@
     } catch (e) { /* 忽略 */ }
   }
 
-  function act(name, arg) {
+  function act(name, arg, arg2) {
     try {
       var a = Game.actions;
-      if (a && typeof a[name] === 'function') a[name](arg);
+      if (a && typeof a[name] === 'function') return a[name](arg, arg2);
     } catch (e) { /* 忽略 */ }
+    return undefined;
   }
 
   function press(id) { pressId = id; pressT = lastT; }
@@ -191,6 +192,29 @@
       case 'reset': return '重新开始';
       case 'resetConfirm': return '再点一次清空进度';
       case 'newColor': return '新颜色！';
+      case 'tank': return '我的鱼缸';
+      case 'friends': return '朋友';
+      case 'decos': return '装饰';
+      case 'tankFull': return '鱼缸住满啦';
+      case 'parent': return '家长';
+      case 'holdToOpen': return '按住 3 秒';
+      case 'playToday': return '今天玩了';
+      case 'last7': return '最近 7 天';
+      case 'newToday': return '今天认识的新朋友';
+      case 'restTime': return '休息时间';
+      case 'restMode': return '到点之后';
+      case 'remind': return '提醒一下';
+      case 'goodnight': return '说晚安';
+      case 'music': return '音乐';
+      case 'sfx': return '音效';
+      case 'voiceLabel': return '语音';
+      case 'quiet': return '安静海洋';
+      case 'quietHint': return '不捣乱、不捕食、少闪光';
+      case 'minutes': return '{n} 分钟';
+      case 'restOff': return '不提醒';
+      case 'place': return '摆上';
+      case 'remove': return '收起';
+      case 'wakeHint': return '家长：按住月亮 3 秒';
       case 'event.school': return '鱼群来啦！';
       case 'event.hunt': return '保护小鱼！';
       case 'event.rare': return '稀有的朋友！';
@@ -722,6 +746,12 @@
     TL.bh = bhT;
     TL.badgeY = top + ts + g1 + sub + gB;
     TL.btnY = top + ts + g1 + sub + gB + bhT + g2 + Rb * 1.1;
+    // "我的鱼缸"：开始按钮右侧的小圆按钮 + 下面一行小字
+    TL.tankR = Math.max(Rb * 0.56, 28);
+    TL.tankX = Math.min(TL.cx + Rb * 1.38 + Math.max(10 * s, 6) + TL.tankR, w - m - TL.tankR);
+    TL.tankS = Math.max(22 * s, 12);
+    TL.tankY = Math.min(TL.btnY - TL.tankR * 0.15, h - m - TL.tankR - TL.tankS * 1.5);
+    TL.tankW = Math.min(TL.tankR * 3.4, (w - m - TL.tankX) * 2);
     return TL;
   }
 
@@ -812,12 +842,25 @@
     beginButton(ctx, L.cx, L.btnY, L.R, '#ffa726', '#d9741a', breathe * pressScale('start'));
     iconPlay(ctx, L.R);
     R(ctx);
+
+    // 我的鱼缸
+    beginButton(ctx, L.tankX, L.tankY, L.tankR, '#3fc1c9', '#278a91', pressScale('tank'));
+    iconTank(ctx, L.tankR);
+    R(ctx);
+    var tkT = tr('tank');
+    if (tkT) txt(ctx, tkT, L.tankX, L.tankY + L.tankR + L.tankS * 0.85, fitSize(ctx, tkT, L.tankS, L.tankW, 9), '#ffffff', '#0b4f8a', 0.26);
   }
 
   function tapTitle(x, y, view) {
     var L = titleLayout(view);
     if (inPill(LP, x, y, TG.pad)) { tapLang('lang'); return true; }
     if (inCircle(x, y, TG.x, TG.y, TG.r + TG.pad)) { tapGear(); return true; }
+    if (inCircle(x, y, L.tankX, L.tankY, L.tankR * 1.15)) {
+      press('tank');
+      play('tap');
+      act('openTank');
+      return true;
+    }
     if (inCircle(x, y, L.cx, L.btnY, L.R * 1.2)) {
       press('start');
       play('tap');
@@ -1315,8 +1358,7 @@
 
   // ───────────── v7：设置面板（任何 scene，最上层） ─────────────
   var SL = { x: 0, y: 0, w: 0, h: 0, p: 0, closeX: 0, closeY: 0, closeR: 0, titleY: 0, titleS: 0, labelY: 0, labelS: 0,
-    dx0: 0, dy: 0, dw: 0, dh: 0, dgap: 0, n: 0, hintY: 0, hintS: 0, rowY: 0, rowH: 0, sndX: 0, sndW: 0,
-    rsX: 0, rsY: 0, rsW: 0, rsH: 0 };
+    hintY: 0, hintS: 0, rowY: 0, rowH: 0, sndX: 0, sndW: 0, parX: 0, parY: 0, parR: 0 };
   var resetArmT = -100;     // "重新开始"进入确认态的时刻；3 秒内再点才真正清空
   function resetArmed() { return lastT - resetArmT >= 0 && lastT - resetArmT < 3; }
   var SP = { x: 0, y: 0, w: 0, h: 0, ok: false };   // 设置面板里的语言按钮
@@ -1340,16 +1382,13 @@
   function settingsLayout(view) {
     var w = view.w, h = view.h, s = view.s;
     var pm = Math.max(12 * s, 8), p = Math.max(18 * s, 10), g = Math.max(12 * s, 8);
-    var cw = Math.min(w - pm * 2, Math.max(640 * s, 304));
-    var hdrH = Math.max(64 * s, 56), labelH = Math.max(30 * s, 18), bh = Math.max(150 * s, 84);
-    var hintH = Math.max(30 * s, 18) * 1.3, rowH = Math.max(72 * s, 56);
+    var cw = Math.min(w - pm * 2, Math.max(560 * s, 304));
+    var hdrH = Math.max(64 * s, 56), rowH = Math.max(72 * s, 56);
+    var parR = Math.max(46 * s, 32), labS = Math.max(28 * s, 15), hintS = Math.max(22 * s, 12);
     var avail = h - pm * 2;
-    var rsH = Math.max(46 * s, 36);                 // "重新开始"：放在最底部，比其他按钮小
-    var fixed = p + hdrH + g + g * 0.7 + hintH + g + rowH + g + rsH + p;
-    var withLabel = fixed + bh + labelH + g * 0.5 <= avail;       // 矮屏省略"难度"小标题
-    var extra = withLabel ? labelH + g * 0.5 : 0;
-    if (fixed + extra + bh > avail) bh = Math.max(64, avail - fixed - extra);
-    var total = fixed + extra + bh;
+    var fixed = p + hdrH + g + rowH + g * 1.6 + g * 0.4 + labS * 1.3 + hintS * 1.4 + p;
+    if (fixed + parR * 2.4 > avail) parR = Math.max(28, (avail - fixed) / 2.4);
+    var total = fixed + parR * 2.4;
     var x = (w - cw) / 2, y = Math.max(pm, (h - total) / 2);
     SL.x = x; SL.y = y; SL.w = cw; SL.h = total; SL.p = p;
     var yy = y + p;
@@ -1359,18 +1398,8 @@
     SL.titleY = yy + hdrH / 2;
     SL.titleS = Math.max(44 * s, 22);
     yy += hdrH + g;
-    SL.labelS = withLabel ? labelH * 0.82 : 0;
-    if (withLabel) { SL.labelY = yy + labelH / 2; yy += labelH + g * 0.5; }
-    var n = diffOrder().length;
-    SL.n = n; SL.dgap = g;
-    SL.dw = (cw - p * 2 - (n - 1) * g) / n;
-    SL.dx0 = x + p; SL.dy = yy; SL.dh = bh;
-    yy += bh + g * 0.7;
-    SL.hintY = yy + hintH / 2;
-    SL.hintS = hintH / 1.3 * 0.86;
-    yy += hintH + g;
     SL.rowY = yy; SL.rowH = rowH;
-    // 底部一行：声音开关 + 语言按钮，整体居中
+    // 一行：声音开关 + 语言按钮，整体居中
     SL.sndW = rowH * 2.15;
     pillRect(SP, 0, yy, rowH);
     var rg = Math.max(16 * s, 8);
@@ -1378,19 +1407,21 @@
     if (rowW > cw - p * 2) { rg = Math.max(4, rg - (rowW - (cw - p * 2))); rowW = SL.sndW + rg + SP.w; }
     SL.sndX = x + (cw - rowW) / 2;
     SP.x = SL.sndX + SL.sndW + rg;
-    yy += rowH + g;
-    SL.rsH = rsH; SL.rsY = yy;
-    var longer = Math.max(estW(tr('reset'), 0.6), estW(tr('resetConfirm'), 0.6));
-    SL.rsW = Math.min(cw - p * 2, longer * rsH * 0.44 + rsH * 1.1);
-    SL.rsX = x + (cw - SL.rsW) / 2;
+    yy += rowH + g * 1.6;
+    // 家长入口：要按住才进得去
+    SL.parR = parR;
+    SL.parX = x + cw / 2;
+    SL.parY = yy + parR * 1.2;
+    yy += parR * 2.4 + g * 0.4;
+    SL.labelS = labS; SL.labelY = yy + labS * 0.65;
+    yy += labS * 1.3;
+    SL.hintS = hintS; SL.hintY = yy + hintS * 0.7;
     return SL;
   }
 
   function drawSettings(ctx, state, view, t) {
     var s = view.s;
     var L = settingsLayout(view);
-    var order = diffOrder(), cur = curDiff(state);
-    var i;
 
     S(ctx);
     ctx.globalAlpha = clamp((t - settingsT) / 0.2, 0, 1);
@@ -1421,52 +1452,6 @@
     var title = tr('settings');
     var tS = fitSize(ctx, title, L.titleS, L.w - (L.closeR * 2 + L.p * 1.2) * 2);
     txt(ctx, title, ccx, L.titleY, tS, '#6a5acd', '#ffffff', 0.3);
-
-    // "难度"小标题
-    if (L.labelS > 0) {
-      var lab = tr('difficulty');
-      txt(ctx, lab, ccx, L.labelY, fitSize(ctx, lab, L.labelS, L.w - L.p * 2), '#8a7fb8', null, 0);
-    }
-
-    // 难度三选一：i+1 颗星表示难度，当前项高亮
-    var baseF = Math.max(30 * s, 15);
-    for (i = 0; i < order.length; i++) {
-      var id = order[i], sel = id === cur;
-      var bx = L.dx0 + i * (L.dw + L.dgap);
-      var bcx = bx + L.dw / 2, bcy = L.dy + L.dh / 2;
-      var bs = pressScale('diff.' + id) * (sel ? 1 : 0.94);
-      S(ctx);
-      ctx.translate(bcx, bcy);
-      ctx.scale(bs, bs);
-      ctx.translate(-bcx, -bcy);
-      var brad = Math.max(22 * s, 12);
-      if (sel) {
-        ctx.fillStyle = DIFF_DARK[i % 3];
-        rr(ctx, bx, L.dy + L.dh * 0.05, L.dw, L.dh, brad);
-        ctx.fill();
-      }
-      ctx.fillStyle = sel ? DIFF_COLORS[i % 3] : '#e3ecf5';
-      rr(ctx, bx, L.dy, L.dw, L.dh, brad);
-      ctx.fill();
-      ctx.lineWidth = sel ? Math.max(3, 6 * s) : Math.max(2, 3 * s);
-      ctx.strokeStyle = sel ? '#ffffff' : '#c3d3e3';
-      ctx.stroke();
-      var cnt = i + 1;
-      var sr = Math.min(L.dh * 0.17, (L.dw * 0.84) / (cnt * 2.3));
-      var sx0 = bcx - (cnt - 1) * sr * 1.15;
-      for (var j = 0; j < cnt; j++) {
-        artStar(ctx, sx0 + j * sr * 2.3, L.dy + L.dh * 0.36, sr, 0, sel ? 1 : 0.5);
-      }
-      var dT = tr('diff.' + id) || id;
-      var dS = fitSize(ctx, dT, baseF, L.dw - Math.max(10 * s, 8));
-      if (sel) txt(ctx, dT, bcx, L.dy + L.dh * 0.76, dS, '#ffffff', DIFF_DARK[i % 3], 0.26);
-      else txt(ctx, dT, bcx, L.dy + L.dh * 0.76, dS, '#7f97b0', null, 0);
-      R(ctx);
-    }
-
-    // 当前难度的说明
-    var hint = tr('diffHint.' + cur);
-    if (hint) txt(ctx, hint, ccx, L.hintY, fitSize(ctx, hint, L.hintS, L.w - L.p * 2, 9), '#6b5b3a', null, 0);
 
     // 声音开关：喇叭 + 拨动开关
     var muted = !!state.muted;
@@ -1501,21 +1486,16 @@
     // 语言
     drawLangPill(ctx, SP, 'setLang');
 
-    // 重新开始（两步确认：点一次变红并换成确认文字，3 秒后自动恢复）
-    var armed = resetArmed();
-    var rsT = tr(armed ? 'resetConfirm' : 'reset');
-    var rsc = pressScale('reset');
-    S(ctx);
-    ctx.translate(L.rsX + L.rsW / 2, L.rsY + L.rsH / 2);
-    ctx.scale(rsc, rsc);
-    ctx.fillStyle = armed ? '#ff5a5a' : '#eef1f6';
-    rr(ctx, -L.rsW / 2, -L.rsH / 2, L.rsW, L.rsH, L.rsH / 2);
-    ctx.fill();
-    ctx.lineWidth = Math.max(1.5, L.rsH * 0.07);
-    ctx.strokeStyle = armed ? '#c93636' : '#c3ccd8';
-    ctx.stroke();
-    txt(ctx, rsT, 0, L.rsH * 0.03, fitSize(ctx, rsT, L.rsH * 0.44, L.rsW - L.rsH * 0.7, 9), armed ? '#ffffff' : '#8793a5', null, 0);
+    // 家长入口：一把小锁，外面一圈进度；按住 PARENT_HOLD 秒才进入
+    var hp = holdProgress('parent');
+    beginButton(ctx, L.parX, L.parY, L.parR, '#b9aef5', '#8a7fd0', 1 - 0.06 * hp);
+    artLock(ctx, 0, L.parR * 0.05, L.parR * 0.5);
     R(ctx);
+    drawRing(ctx, L.parX, L.parY, L.parR * 1.17, hp);
+    var pT = tr('parent');
+    if (pT) txt(ctx, pT, ccx, L.labelY, fitSize(ctx, pT, L.labelS, L.w - L.p * 2, 10), '#6a5acd', null, 0);
+    var hT = tr('holdToOpen');
+    if (hT) txt(ctx, hT, ccx, L.hintY, fitSize(ctx, hT, L.hintS, L.w - L.p * 2, 9), '#8a7fb8', null, 0);
 
     // 关闭
     beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('setClose'));
@@ -1533,17 +1513,6 @@
       act('closeSettings');
       return true;
     }
-    var order = diffOrder();
-    if (y >= L.dy && y <= L.dy + L.dh) {
-      for (var i = 0; i < order.length; i++) {
-        var bx = L.dx0 + i * (L.dw + L.dgap);
-        if (x >= bx && x <= bx + L.dw) {
-          press('diff.' + order[i]);
-          act('setDifficulty', order[i]);      // tap 音效和语音由 main 播
-          return true;
-        }
-      }
-    }
     if (x >= L.sndX && x <= L.sndX + L.sndW && y >= L.rowY && y <= L.rowY + L.rowH) {
       press('setSound');
       play('tap');
@@ -1551,17 +1520,8 @@
       return true;
     }
     if (inPill(SP, x, y, 2)) { tapLang('setLang'); return true; }
-    var rpad = Math.max(0, (44 - L.rsH) / 2);
-    if (x >= L.rsX && x <= L.rsX + L.rsW && y >= L.rsY - rpad && y <= L.rsY + L.rsH + rpad) {
-      press('reset');
-      play('tap');
-      if (resetArmed()) {
-        resetArmT = -100;
-        act('resetProgress');
-        act('closeSettings');
-      } else {
-        resetArmT = lastT;
-      }
+    if (inCircle(x, y, L.parX, L.parY, L.parR * 1.2)) {
+      holdStart('parent', L.parX, L.parY, L.parR * 1.2);   // 按下开始计时；抬起即取消（见 holdUpdate）
       return true;
     }
     // 卡片以外的遮罩 → 关闭；卡片内空白只吃掉点击
@@ -1587,6 +1547,8 @@
     AL.closeR = closeR;
     AL.closeX = px + pw - pad * 0.6 - closeR;
     AL.closeY = py + hh / 2;
+    AL.tankR = closeR * 0.9;
+    AL.tankX = AL.closeX - closeR - Math.max(10 * s, 6) - AL.tankR;
     AL.titleSize = Math.max(46 * s, 24);
     var band = hh - Math.max(8 * s, 5);
     var aph = Math.min(band - 8, Math.max(64 * s, 48));
@@ -1652,7 +1614,7 @@
     // 标题栏：[语言按钮] [★ 12/32] 标题 [✕]；放不下时先省略收集数，再缩小标题
     var hGap = Math.max(12 * s, 8);
     var hLeft = AP.ok ? AP.x + AP.w + hGap : L.px + hGap;
-    var hRight = L.closeX - L.closeR - hGap;
+    var hRight = L.tankX - L.tankR - hGap;
     var albumT = tr('album');
     var tSize = Math.round(L.titleSize);
     var tW = mw(ctx, albumT, tSize) * 1.06;            // 含描边余量
@@ -1826,6 +1788,11 @@
       }
       R(ctx);
     }
+
+    // 鱼缸入口
+    beginButton(ctx, L.tankX, L.closeY, L.tankR, '#3fc1c9', '#278a91', pressScale('tank'));
+    iconTank(ctx, L.tankR);
+    R(ctx);
 
     // 关闭按钮
     beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('close'));
@@ -2341,6 +2308,13 @@
       play('page');
       voiceStop();
       act('closeAlbum');
+      return true;
+    }
+    if (inCircle(x, y, L.tankX, L.closeY, L.tankR * 1.12)) {
+      press('tank');
+      play('tap');
+      voiceStop();
+      act('openTank');
       return true;
     }
     // 格子：只有在裁剪后的可视网格区域内才可点中
@@ -3575,6 +3549,979 @@
     R(ctx);
   }
 
+  // ═════════════ 小鱼缸、家长区、晚安（v15） ═════════════
+  // 点击区列表：绘制时登记，点击时从后往前找（坐标是安全矩形内的局部坐标）
+  function newHits() { return { a: [], n: 0 }; }
+  function hitAdd(H, x, y, w, h, kind, arg, arg2) {
+    var o = H.a[H.n] || (H.a[H.n] = { x: 0, y: 0, w: 0, h: 0, kind: '', arg: null, arg2: null });
+    H.n++;
+    o.x = x; o.y = y; o.w = w; o.h = h; o.kind = kind; o.arg = arg; o.arg2 = arg2;
+  }
+  function hitAt(H, x, y) {
+    for (var i = H.n - 1; i >= 0; i--) {
+      var o = H.a[i];
+      if (x >= o.x && x <= o.x + o.w && y >= o.y && y <= o.y + o.h) return o;
+    }
+    return null;
+  }
+  var NUMS = {};
+  function numStr(n) { return (n >= 0 && n < 1000) ? (NUMS[n] || (NUMS[n] = String(n))) : String(n); }
+  function arr(v) { return (v && typeof v === 'object' && typeof v.length === 'number') ? v : EMPTY; }
+  var rawView = null;        // main 传进来的原始 view（调 Entities 的命中判定时要用）
+
+  // ───────────── 按住才生效的按钮（家长入口、晚安的月亮） ─────────────
+  // 按下由 handlePointer('down') 开始；抬起 / 取消由 handlePointer('up' / 'cancel') 结束（main 负责转发）。
+  // main 没接 handlePointer 时不启动（宁可进不去，也不能让孩子点一下就进家长区）。
+  var HOLD = { id: '', t0: 0, x: 0, y: 0, r: 0, tick: 0 };
+  var extInput = false;      // main 调用过 handlePointer（没有它就拿不到抬起事件）
+  function holdCancel() { HOLD.id = ''; }
+  function holdDur(id) {
+    return id === 'parent' ? Math.max(0.5, num((Game.CONFIG || {}).PARENT_HOLD, 3)) : 3;
+  }
+  function holdStart(id, x, y, r) {
+    if (!extInput) return;
+    HOLD.id = id; HOLD.t0 = lastT; HOLD.x = x; HOLD.y = y; HOLD.r = r; HOLD.tick = 0;
+    play('gate');
+  }
+  function holdProgress(id) {
+    return HOLD.id === id ? clamp((lastT - HOLD.t0) / holdDur(id), 0, 1) : 0;
+  }
+  function holdUpdate(state, t) {
+    if (!HOLD.id) return;
+    var ok = HOLD.id === 'parent' ? (!!state.settingsOpen && !state.parentOpen) : state.scene === 'goodnight';
+    var el = t - HOLD.t0;
+    if (!ok || el < 0) { holdCancel(); return; }
+    var k = Math.floor(el / 0.5);
+    if (k > HOLD.tick) { HOLD.tick = k; play('gate'); }
+    if (el >= holdDur(HOLD.id)) {
+      var id = HOLD.id;
+      holdCancel();
+      play('page');
+      act(id === 'parent' ? 'openParent' : 'wakeUp');
+    }
+  }
+  function drawRing(ctx, x, y, r, p) {
+    S(ctx);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = Math.max(4, r * 0.16);
+    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+    if (p > 0) {
+      ctx.strokeStyle = '#ffd84d';
+      ctx.beginPath(); ctx.arc(x, y, r, -PI / 2, -PI / 2 + TAU * p); ctx.stroke();
+    }
+    R(ctx);
+  }
+
+  // ───────────── 小图标 ─────────────
+  function miniFishW(ctx, x, y, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.ellipse(x + r * 0.15, y, r * 0.62, r * 0.42, 0, 0, TAU); ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.3, y);
+    ctx.lineTo(x - r * 0.85, y - r * 0.38);
+    ctx.lineTo(x - r * 0.85, y + r * 0.38);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 鱼缸：圆角玻璃缸 + 水面 + 一条小鱼（画在原点）
+  function iconTank(ctx, r) {
+    ctx.fillStyle = '#ffffff';
+    rr(ctx, -r * 0.58, -r * 0.42, r * 1.16, r * 0.9, r * 0.2);
+    ctx.fill();
+    ctx.fillStyle = '#7fd0ff';
+    rr(ctx, -r * 0.48, -r * 0.2, r * 0.96, r * 0.58, r * 0.12);
+    ctx.fill();
+    miniFishW(ctx, 0, r * 0.1, r * 0.42, '#ff9a3c');
+  }
+  // 装饰：小城堡
+  function iconDeco(ctx, r, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(-r * 0.5, -r * 0.1, r, r * 0.6);
+    ctx.fillRect(-r * 0.5, -r * 0.36, r * 0.24, r * 0.3);
+    ctx.fillRect(-r * 0.12, -r * 0.36, r * 0.24, r * 0.3);
+    ctx.fillRect(r * 0.26, -r * 0.36, r * 0.24, r * 0.3);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(0, r * 0.5, r * 0.18, PI, TAU); ctx.fill();
+    ctx.fillRect(-r * 0.18, r * 0.3, r * 0.36, r * 0.2);
+  }
+  function iconMoon(ctx, r, color) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(r * 0.28, -r * 0.62);
+    ctx.bezierCurveTo(-r * 0.9, -r * 0.7, -r * 0.9, r * 0.7, r * 0.28, r * 0.62);
+    ctx.bezierCurveTo(-r * 0.22, r * 0.36, -r * 0.22, -r * 0.36, r * 0.28, -r * 0.62);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function checkBadge(ctx, x, y, r) {
+    S(ctx);
+    ctx.translate(x, y);
+    ctx.fillStyle = '#3fb565';
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+    ctx.lineWidth = Math.max(1.5, r * 0.16);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    iconCheck(ctx, r);
+    R(ctx);
+  }
+  function artDecoIcon(ctx, id, x, y, r) {
+    var A = Game.Art;
+    if (A && typeof A.drawDecoIcon === 'function') {
+      var d = saveDepth;
+      try { A.drawDecoIcon(ctx, id, x, y, r); return; } catch (e) { saveDepth = d; }
+    }
+    S(ctx);
+    ctx.translate(x, y);
+    iconDeco(ctx, r * 1.3, '#8f7bff');
+    R(ctx);
+  }
+  function decoNameOf(def) {
+    if (!def) return '';
+    if (!isCJK() && def.nameEn) return String(def.nameEn);
+    return String(def.name || def.id || '');
+  }
+
+  // ───────────── 鱼缸场景的界面层 ─────────────
+  var TK = { m: 0, g: 0, br: 0, bx: 0, by: 0, ph: 0, px: 0, py: 0, pwMax: 0, labS: 0, tabX0: 0, tabX1: 0,
+    sx: 0, sy: 0, sw: 0, sh: 0, gx: 0, gy: 0, gw: 0, gh: 0, cr: 0 };
+  var TH = newHits();
+  var tankPanel = '';          // '' | 'friends' | 'decos'
+  var tankScroll = 0, tankMax = 0;
+  var tankToastT = -100, tankShakeId = '', tankShakeT = -100, tankPanelT = -100;
+  var DRAG = { on: false, id: '', x: 0, y: 0 };
+
+  function tankOf(state) { var k = state.tank; return (k && typeof k === 'object') ? k : EMPTY; }
+  function tankCfg() { return (Game.CONFIG || {}).TANK || EMPTY; }
+  function decoDefs() { return arr(tankCfg().decos); }
+  function tankHasFish(state, id) {
+    var f = arr(tankOf(state).fish);
+    for (var i = 0; i < f.length; i++) if (f[i] && f[i].id === id) return true;
+    return false;
+  }
+  function tankPlaced(state, id) {
+    var d = arr(tankOf(state).decos);
+    for (var i = 0; i < d.length; i++) if (d[i] && d[i].id === id) return true;
+    return false;
+  }
+  function tankOwned(state, id) {
+    var o = tankOf(state).owned;
+    return !!(o && typeof o === 'object' && o[id]) || tankPlaced(state, id);
+  }
+  function isFriend(state, type) {
+    return !!type && !type.big && num((state.caught || EMPTY)[type.id], 0) > 0;
+  }
+  function tankShake(id) { tankShakeId = id; tankShakeT = lastT; }
+
+  // 缸底一整条（装饰立在那里、贴底爬的生物也在那里）不放任何按钮：
+  // 返回 + 星星数在左上角，"朋友""装饰"两个圆按钮在右上角，挑选面板从顶栏下面展开
+  function tankLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var m = Math.max(12 * s, 8), g = Math.max(12 * s, 8);
+    TK.m = m; TK.g = g;
+    TK.br = Math.max(42 * s, 28);
+    TK.bx = m + TK.br; TK.by = m + TK.br;
+    TK.ph = Math.max(64 * s, 44);
+    TK.px = m + TK.br * 2 + g; TK.py = TK.by - TK.ph / 2;
+    TK.tabX1 = w - m - TK.br;                    // 装饰
+    TK.tabX0 = TK.tabX1 - TK.br * 2 - g;         // 朋友
+    TK.pwMax = Math.max(40, TK.tabX0 - TK.br - g - TK.px);
+    TK.labS = Math.max(20 * s, 11);
+    TK.cr = Math.max(28 * s, 22);
+    TK.sw = Math.min(w - m * 2, Math.max(900 * s, 304));
+    TK.sx = (w - TK.sw) / 2;
+    TK.sy = m + TK.br * 2 + TK.labS * 1.5 + Math.max(6 * s, 4);
+    // 面板尽量不盖住缸底：下沿停在装饰区上方；实在放不下（很矮的屏）才往下延
+    var floorY = tankRectOf().floor - SV.oy;
+    var limit = Math.min(h - m - TK.cr, floorY - 70 * s) - TK.sy;
+    TK.sh = Math.min(Math.max(400 * s, 230), Math.max(limit, Math.min(150, h - m - TK.cr - TK.sy)));
+    var pad = Math.max(12 * s, 8);
+    TK.gx = TK.sx + pad; TK.gy = TK.sy + pad; TK.gw = TK.sw - pad * 2; TK.gh = TK.sh - pad * 2;
+    return TK;
+  }
+
+  function drawTab(ctx, L, x, id, label, fill, dark, active) {
+    var r = L.br;
+    beginButton(ctx, x, L.by, r, fill, dark, pressScale('tk.' + id));
+    if (id === 'friends') miniFishW(ctx, 0, 0, r * 0.78, '#ffffff');
+    else { S(ctx); ctx.translate(0, -r * 0.06); iconDeco(ctx, r * 0.62, '#ffffff'); R(ctx); }
+    R(ctx);
+    if (active) {
+      S(ctx);
+      ctx.lineWidth = Math.max(3, r * 0.14);
+      ctx.strokeStyle = '#fff3b0';
+      ctx.beginPath(); ctx.arc(x, L.by, r * 1.02, 0, TAU); ctx.stroke();
+      R(ctx);
+    }
+    if (label) txt(ctx, label, x, L.by + r + L.labS * 0.8, fitSize(ctx, label, L.labS, r * 2 + L.g - 4, 9), '#ffffff', dark, 0.26);
+    hitAdd(TH, x - r - 4, L.by - r - 4, r * 2 + 8, r * 2 + 8, 'tab', id);
+  }
+
+  function drawTankSheet(ctx, state, view, t, L) {
+    var s = view.s;
+    var friends = tankPanel === 'friends';
+    var e = easeOutBack((t - tankPanelT) / 0.25);
+    hitAdd(TH, L.sx, L.sy, L.sw, L.sh, 'sheet');
+    S(ctx);
+    if (e < 0.999) {
+      ctx.translate(L.sx + L.sw / 2, L.sy);
+      ctx.scale(1, Math.max(0.05, e));
+      ctx.translate(-(L.sx + L.sw / 2), -L.sy);
+    }
+    ctx.fillStyle = '#fffaf0';
+    rr(ctx, L.sx, L.sy, L.sw, L.sh, Math.max(26 * s, 14));
+    ctx.fill();
+    ctx.lineWidth = Math.max(4, 8 * s);
+    ctx.strokeStyle = friends ? '#ff9a3c' : '#8f7bff';
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 3 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    var minCell = friends ? Math.max(120 * s, 76) : Math.max(150 * s, 92);
+    var cols = Math.max(2, Math.floor(L.gw / minCell));
+    var cw = L.gw / cols;
+    var ch = friends ? Math.min(cw * 0.92, Math.max(130 * s, 84)) : Math.min(cw * 1.15, Math.max(176 * s, 112));
+    var types = fishTypes(), defs = decoDefs();
+    var n = 0, i;
+    if (friends) { for (i = 0; i < types.length; i++) if (isFriend(state, types[i])) n++; }
+    else n = defs.length;
+    var rows = Math.ceil(n / cols);
+    tankMax = Math.max(0, rows * ch - L.gh);
+    tankScroll = clamp(num(tankScroll, 0), 0, tankMax);
+    var stars = Math.max(0, Math.floor(num(state.stars, 0)));
+    var cp = Math.max(4 * s, 3);
+    var rad = Math.max(16 * s, 10);
+
+    S(ctx);
+    ctx.beginPath();
+    ctx.rect(L.gx, L.gy, L.gw, L.gh);
+    ctx.clip();
+    var k = -1;
+    var total = friends ? types.length : defs.length;
+    for (i = 0; i < total; i++) {
+      var it = friends ? types[i] : defs[i];
+      if (friends ? !isFriend(state, it) : !it) continue;
+      k++;
+      var col = k % cols, row = (k - col) / cols;
+      var x = L.gx + col * cw, y = L.gy + row * ch - tankScroll;
+      if (y + ch < L.gy || y > L.gy + L.gh) continue;
+      if (tankShakeId === it.id && t - tankShakeT >= 0 && t - tankShakeT < 0.4) {
+        var sk = (t - tankShakeT) / 0.4;
+        x += Math.sin(sk * PI * 6) * cw * 0.06 * (1 - sk);
+      }
+      var ccx = x + cw / 2;
+      var on = friends ? tankHasFish(state, it.id) : tankPlaced(state, it.id);
+      var owned = friends || tankOwned(state, it.id);
+      var price = friends ? 0 : Math.max(0, Math.floor(num(it.price, 0)));
+      var poor = !owned && stars < price;
+      S(ctx);
+      if (poor) ctx.globalAlpha = 0.45;
+      ctx.fillStyle = on ? '#e1f7e5' : (poor ? '#e6ebf1' : '#fff6d8');
+      rr(ctx, x + cp, y + cp, cw - cp * 2, ch - cp * 2, rad);
+      ctx.fill();
+      ctx.lineWidth = on ? Math.max(3, 5 * s) : Math.max(2, 3 * s);
+      ctx.strokeStyle = on ? '#3fb565' : (poor ? '#b8c4d2' : '#ffc94d');
+      ctx.stroke();
+      if (friends) {
+        artFish(ctx, it, ccx, y + ch * 0.52 + Math.sin(t * 2 + i) * ch * 0.015, Math.min(cw * 0.26, ch * 0.3), 1, t + i * 0.7, OPT_NORMAL);
+      } else {
+        artDecoIcon(ctx, it.id, ccx, y + ch * 0.4, Math.min(cw * 0.27, ch * 0.25));
+        var ly = y + ch * 0.8;
+        var lf = Math.max(Math.min(ch * 0.16, cw * 0.2), 12);
+        if (owned) {
+          var lab = tr(on ? 'remove' : 'place');
+          txt(ctx, lab, ccx, ly, fitSize(ctx, lab, lf, cw - cp * 2 - 8, 9), on ? '#2f8e4f' : '#7a4a00', '#ffffff', 0.26);
+        } else {
+          var ps = numStr(price);
+          var sr = lf * 0.62;
+          var pw = sr * 2 + lf * 0.2 + mw(ctx, ps, lf);
+          artStar(ctx, ccx - pw / 2 + sr, ly, sr, 0, 1);
+          txt(ctx, ps, ccx - pw / 2 + sr * 2 + lf * 0.2, ly + lf * 0.03, lf, poor ? '#7b8796' : '#ff7a1a', '#ffffff', 0.26, 'left');
+        }
+      }
+      R(ctx);
+      if (on) checkBadge(ctx, x + cw - cp - rad * 0.9, y + cp + rad * 0.9, Math.max(rad * 0.8, 9));
+      var y0 = Math.max(y, L.gy), y1 = Math.min(y + ch, L.gy + L.gh);
+      if (y1 - y0 >= 12) hitAdd(TH, x, y0, cw, y1 - y0, friends ? 'friend' : 'deco', it.id);
+    }
+    R(ctx);
+    if (n === 0) txt(ctx, isCJK() ? '？' : '?', L.sx + L.sw / 2, L.sy + L.sh / 2, Math.max(60 * s, 30), '#c9b98f', null, 0);
+    if (tankMax > 0) {
+      var bw = Math.max(8 * s, 5);
+      var thumbH = Math.max(28, L.gh * (L.gh / (rows * ch)));
+      ctx.fillStyle = 'rgba(11,79,138,0.14)';
+      rr(ctx, L.gx + L.gw - bw * 0.4, L.gy, bw, L.gh, bw / 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff9a3c';
+      rr(ctx, L.gx + L.gw - bw * 0.4, L.gy + (L.gh - thumbH) * (tankScroll / tankMax), bw, thumbH, bw / 2);
+      ctx.fill();
+    }
+    R(ctx);
+    // 关闭（压在面板右下角；右上角是"朋友 / 装饰"按钮）
+    var cx = L.sx + L.sw - L.cr * 0.9, cy = L.sy + L.sh;
+    beginButton(ctx, cx, cy, L.cr, '#ff6b6b', '#c94444', pressScale('tk.close'));
+    iconCross(ctx, L.cr);
+    R(ctx);
+    hitAdd(TH, cx - L.cr - 4, cy - L.cr - 4, L.cr * 2 + 8, L.cr * 2 + 8, 'close');
+  }
+
+  function drawTank(ctx, state, view, t) {
+    var s = view.s;
+    var L = tankLayout(view);
+    TH.n = 0;
+    // 返回
+    beginButton(ctx, L.bx, L.by, L.br, '#4db8ff', '#1f7fc4', pressScale('tk.back'));
+    ctx.scale(-1, 1);
+    iconPlay(ctx, L.br);
+    R(ctx);
+    hitAdd(TH, L.bx - L.br - 4, L.by - L.br - 4, L.br * 2 + 8, L.br * 2 + 8, 'back');
+    // 星星数（state.stars：买装饰花的是它）
+    var str = numStr(Math.max(0, Math.floor(num(state.stars, 0))));
+    var ph = L.ph, font = ph * 0.58, starR = ph * 0.34;
+    var pfix = ph * 0.22 + starR * 2 + ph * 0.14 + ph * 0.34;
+    font = fitSize(ctx, str, font, Math.max(20, L.pwMax - pfix), 10);
+    var pw = pfix + mw(ctx, str, font);
+    S(ctx);
+    ctx.fillStyle = 'rgba(10,50,110,0.45)';
+    rr(ctx, L.px, L.py, pw, ph, ph / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, ph * 0.05);
+    ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    ctx.stroke();
+    R(ctx);
+    artStar(ctx, L.px + ph * 0.22 + starR, L.py + ph / 2, starR, Math.sin(t * 1.5) * 0.08, 1);
+    txt(ctx, str, L.px + ph * 0.22 + starR * 2 + ph * 0.14, L.py + ph * 0.53, font, '#fff3b0', '#7a4a00', 0.2, 'left');
+
+    drawTab(ctx, L, L.tabX0, 'friends', tr('friends'), '#ff9a3c', '#d9741a', tankPanel === 'friends');
+    drawTab(ctx, L, L.tabX1, 'decos', tr('decos'), '#8f7bff', '#6a5acd', tankPanel === 'decos');
+    if (tankPanel) drawTankSheet(ctx, state, view, t, L);
+
+    // 提示：鱼缸住满啦（面板下沿的下面、✕ 的左边；没开面板时在顶栏下面）
+    var tt = t - tankToastT;
+    if (tt >= 0 && tt < 1.8) {
+      var msg = tr('tankFull');
+      if (msg) {
+        var th = Math.max(56 * s, 38);
+        var maxTw = (tankPanel ? L.sw - (L.cr * 1.9 + Math.max(8 * s, 5)) * 2 : view.w - L.m * 2);
+        var fs = fitSize(ctx, msg, th * 0.46, Math.max(40, maxTw - th), 9);
+        var tw = Math.min(maxTw, mw(ctx, msg, fs) + th);
+        var ty = tankPanel ? L.sy + L.sh + Math.max(8 * s, 5) : L.sy;
+        ty = Math.min(ty, view.h - L.m - th);
+        S(ctx);
+        ctx.globalAlpha = clamp(tt / 0.15, 0, 1) * clamp((1.8 - tt) / 0.3, 0, 1);
+        ctx.fillStyle = '#ff8a3c';
+        rr(ctx, view.w / 2 - tw / 2, ty, tw, th, th / 2);
+        ctx.fill();
+        ctx.lineWidth = Math.max(2, th * 0.07);
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+        txt(ctx, msg, view.w / 2, ty + th * 0.52, fs, '#ffffff', 'rgba(120,50,0,0.6)', 0.18);
+        R(ctx);
+      }
+    }
+    // 正在拖动的装饰：缸底画出松手后会落在哪里（实际大小、半透明），手指上方再跟一个带图标的泡泡
+    if (DRAG.on) {
+      var q = tankRectOf();
+      var px = decoXOf(decoFracOf(DRAG.x + SV.ox)) - SV.ox, fy = q.floor - SV.oy;
+      var A = Game.Art, E = Game.Entities;
+      S(ctx);
+      ctx.globalAlpha = 0.7;
+      var drawn = false;
+      if (A && typeof A.drawDeco === 'function' && E && typeof E.tankDecoSize === 'function') {
+        var d0 = saveDepth;
+        try {
+          var sz = E.tankDecoSize(DRAG.id, rawView);
+          if (sz > 0) { A.drawDeco(ctx, DRAG.id, px, fy, sz, t, 0); drawn = true; }
+        } catch (e) { saveDepth = d0; }
+      }
+      if (!drawn) {
+        ctx.fillStyle = '#8f7bff';
+        ctx.beginPath(); ctx.ellipse(px, fy, Math.max(30 * s, 18), Math.max(8 * s, 5), 0, 0, TAU); ctx.fill();
+      }
+      R(ctx);
+      var dr = Math.max(40 * s, 26);
+      var by2 = Math.max(DRAG.y - dr * 2.1, dr + L.m);
+      S(ctx);
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      ctx.beginPath(); ctx.arc(DRAG.x, by2, dr, 0, TAU); ctx.fill();
+      ctx.lineWidth = Math.max(2, dr * 0.1);
+      ctx.strokeStyle = '#8f7bff';
+      ctx.stroke();
+      R(ctx);
+      artDecoIcon(ctx, DRAG.id, DRAG.x, by2, dr * 0.62);
+    }
+  }
+
+  // 装饰的画布 x ↔ 存档里的 0~1：用 Entities 的换算（缸内两侧各留 6%）；没有时用同一个公式
+  function decoFracOf(X) {
+    try {
+      var E = Game.Entities;
+      if (E && typeof E.tankDecoFrac === 'function') {
+        var f = E.tankDecoFrac(X, rawView);
+        if (typeof f === 'number' && isFinite(f)) return clamp(f, 0, 1);
+      }
+    } catch (e) { /* 忽略 */ }
+    var q = tankRectOf();
+    return clamp(((X - q.x) / q.w - 0.06) / 0.88, 0, 1);
+  }
+  function decoXOf(frac) {
+    try {
+      var E = Game.Entities;
+      if (E && typeof E.tankDecoX === 'function') {
+        var x = E.tankDecoX(frac, rawView);
+        if (typeof x === 'number' && isFinite(x)) return x;
+      }
+    } catch (e) { /* 忽略 */ }
+    var q = tankRectOf();
+    return q.x + q.w * (0.06 + 0.88 * frac);
+  }
+
+  function tankFishIdx(X, Y) {
+    try {
+      var E = Game.Entities;
+      if (E && typeof E.tankFishAt === 'function') {
+        var i = E.tankFishAt(Game.tankWorld, X, Y, rawView);
+        if (typeof i === 'number' && i >= 0) return i;
+      }
+    } catch (e) { /* 忽略 */ }
+    return -1;
+  }
+  function tankDecoId(X, Y) {
+    try {
+      var E = Game.Entities;
+      if (E && typeof E.tankDecoAt === 'function') {
+        var id = E.tankDecoAt(Game.tankWorld, X, Y, rawView);
+        if (typeof id === 'string' && id) return id;
+      }
+    } catch (e) { /* 忽略 */ }
+    return null;
+  }
+  // 缸内水域（画布坐标）：Art.tankRect(view)；没有时用安全矩形
+  var TRQ = { x: 0, y: 0, w: 1, h: 1, floor: 0 };
+  function tankRectOf() {
+    try {
+      var A = Game.Art;
+      if (A && typeof A.tankRect === 'function') {
+        var q = A.tankRect(rawView);
+        if (q && q.w > 0 && q.h > 0 && isFinite(q.x) && isFinite(q.y)) {
+          TRQ.x = q.x; TRQ.y = q.y; TRQ.w = q.w; TRQ.h = q.h;
+          TRQ.floor = num(q.floor, q.y + q.h * 0.92);
+          return TRQ;
+        }
+      }
+    } catch (e) { /* 忽略 */ }
+    TRQ.x = SV.ox; TRQ.y = SV.oy; TRQ.w = Math.max(1, SV.w); TRQ.h = Math.max(1, SV.h);
+    TRQ.floor = TRQ.y + TRQ.h * 0.92;
+    return TRQ;
+  }
+  function decoAutoX(id) {
+    var defs = decoDefs(), k = 0;
+    for (var i = 0; i < defs.length; i++) if (defs[i] && defs[i].id === id) k = i;
+    return 0.12 + 0.76 * frac((k + 1) * 0.6180339);
+  }
+  // 界面元素上的点击；返回 true 表示点在了界面上（或关掉了面板）
+  function tapTankUI(x, y, state) {
+    var o = hitAt(TH, x, y);
+    if (!o) {
+      if (tankPanel) { tankPanel = ''; play('page'); return true; }
+      return false;
+    }
+    var id = o.arg;
+    if (o.kind === 'back') {
+      press('tk.back'); play('page'); tankPanel = ''; act('closeTank');
+    } else if (o.kind === 'tab') {
+      press('tk.' + id); play('tap');
+      tankPanel = (tankPanel === id) ? '' : id;
+      tankScroll = 0; tankPanelT = lastT;
+    } else if (o.kind === 'close') {
+      press('tk.close'); play('page'); tankPanel = '';
+    } else if (o.kind === 'friend') {
+      var slots = Math.max(1, Math.floor(num(tankCfg().slots, 6)));
+      if (!tankHasFish(state, id) && arr(tankOf(state).fish).length >= slots) {
+        tankToastT = lastT; tankShake(id); play('tap');
+      } else {
+        play('tap');
+        if (act('tankToggle', id) === false) tankShake(id);
+      }
+    } else if (o.kind === 'deco') {
+      play('tap');
+      if (tankPlaced(state, id)) act('tankRemove', id);
+      else if (tankOwned(state, id)) {
+        if (arr(tankOf(state).decos).length >= Math.max(1, Math.floor(num(tankCfg().maxDecos, 8)))) tankShake(id);
+        else act('tankPlace', id, decoAutoX(id));
+      } else {
+        var def = null, defs = decoDefs();
+        for (var i = 0; i < defs.length; i++) if (defs[i] && defs[i].id === id) def = defs[i];
+        if (!def || num(state.stars, 0) < num(def.price, 0)) tankShake(id);
+        else if (act('tankBuy', id) === false) tankShake(id);
+      }
+    }
+    return true;
+  }
+  // 水里的点击（不含装饰的拖动）：摸生物 / 点装饰 / 撒鱼食。x、y 是局部坐标
+  function tapTankWater(x, y, allowDeco) {
+    var X = x + SV.ox, Y = y + SV.oy;
+    var fi = tankFishIdx(X, Y);
+    if (fi >= 0) { act('tankPet', fi); return 'fish'; }
+    var di = tankDecoId(X, Y);
+    if (di) {
+      if (allowDeco) act('tankTapDeco', di);
+      return di;
+    }
+    var q = tankRectOf();                 // 只有点在缸内水域才撒鱼食
+    if (X >= q.x && X <= q.x + q.w && Y >= q.y && Y <= q.y + q.h) act('tankFeed', X, Y);
+    return 'feed';
+  }
+  function tapTank(x, y, state) {
+    if (!tapTankUI(x, y, state)) tapTankWater(x, y, true);
+    return true;
+  }
+
+  // ───────────── 晚安 ─────────────
+  var GN = { r: 0, x: 0, y: 0 };
+  function nightLayout(view) {
+    var s = view.s, m = Math.max(16 * s, 10);
+    GN.r = Math.max(40 * s, 28);
+    GN.x = view.w - m - GN.r * 1.2;
+    GN.y = view.h - m - GN.r * 1.2;
+    return GN;
+  }
+  function drawNight(ctx, state, view, t) {
+    var s = view.s;
+    var L = nightLayout(view);
+    var p = holdProgress('moon');
+    var hint = tr('wakeHint');
+    if (hint) {
+      var maxW = L.x - L.r * 1.4 - Math.max(16 * s, 10);
+      var fs = fitSize(ctx, hint, Math.max(24 * s, 13), maxW, 9);
+      S(ctx);
+      ctx.globalAlpha = 0.55;
+      txt(ctx, hint, L.x - L.r * 1.4, L.y, fs, '#dfe8ff', null, 0, 'right');
+      R(ctx);
+    }
+    // 画成带白边的按钮（和右上角 Art.drawNight 的装饰月亮区分开），外面常驻一圈进度轨道
+    S(ctx);
+    ctx.globalAlpha = 0.7 + 0.3 * p;
+    beginButton(ctx, L.x, L.y, L.r, '#4a5fb5', '#2c3a78', 1 - 0.06 * p);
+    iconMoon(ctx, L.r * 0.9, '#ffe9a0');
+    R(ctx);
+    drawRing(ctx, L.x, L.y, L.r * 1.17, p);
+    R(ctx);
+  }
+  function tapNight(x, y, view) {
+    var L = nightLayout(view);
+    if (inCircle(x, y, L.x, L.y, L.r * 1.25)) holdStart('moon', L.x, L.y, L.r * 1.25);
+    return true;
+  }
+
+  // ───────────── 家长面板 ─────────────
+  var PH = newHits();
+  var parScroll = 0, parMax = 0, parT = -100, lastParent = false, parFriend = '';
+  var PL = { x: 0, y: 0, w: 0, h: 0, p: 0, hdr: 0, closeX: 0, closeY: 0, closeR: 0, top: 0, bot: 0 };
+  var PD = { ctx: null, x: 0, w: 0, yy: 0, top: 0, bot: 0, off: 0, fl: 0, fs: 0, chH: 0, g: 0 };
+  var CHL = [], CHA = [];
+  var DK = { t: -1000, keys: [], days: [] };
+  var MINC = {};
+  var PIN = { text: null, w: -1, f: -1, ff: '', lines: [] };
+  var REST_DEF = [0, 10, 15, 20, 30];
+  var MODES = ['remind', 'goodnight'];
+  var TOGS = ['music', 'sfx', 'voice'];
+  var TOG_LABEL = ['music', 'sfx', 'voiceLabel'];
+
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function dayKeys(t) {
+    if (DK.keys.length === 7 && t - DK.t >= 0 && t - DK.t < 20) return DK;
+    DK.t = t;
+    try {
+      var d = new Date();
+      d.setHours(12, 0, 0, 0);
+      for (var i = 6; i >= 0; i--) {
+        DK.keys[i] = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        DK.days[i] = String(d.getDate());
+        d.setDate(d.getDate() - 1);
+      }
+    } catch (e) {
+      for (var j = 0; j < 7; j++) { DK.keys[j] = ''; DK.days[j] = ''; }
+    }
+    return DK;
+  }
+  function minText(n) {
+    var k = curLang() + ':' + n;
+    return MINC[k] || (MINC[k] = (tr('minutes') || '{n}').replace('{n}', String(n)));
+  }
+  function logMinutes(state, key) {
+    var lg = state.playLog;
+    var v = (lg && typeof lg === 'object' && key) ? num(lg[key], 0) : 0;
+    return v > 0 ? Math.floor(v / 60) : 0;
+  }
+  function prefsOf(state) {
+    var p = state.prefs;
+    if (p && typeof p === 'object') return p;
+    try {
+      if (typeof Game.prefs === 'function') {
+        var q = Game.prefs();
+        if (q && typeof q === 'object') return q;
+      }
+    } catch (e) { /* 忽略 */ }
+    return (Game.CONFIG || {}).PREFS_DEFAULT || EMPTY;
+  }
+  function prefOn(state, key) {
+    var v = prefsOf(state)[key];
+    if (key === 'quiet') {
+      if (v === true || v === false) return v;
+      try {                                    // null：跟随系统，问 main 实际生效的值
+        if (typeof Game.prefs === 'function') { var q = Game.prefs(); return !!(q && q.quiet); }
+      } catch (e) { /* 忽略 */ }
+      return false;
+    }
+    return v !== false;
+  }
+  function restOptions() {
+    var o = (Game.CONFIG || {}).REST_OPTIONS;
+    return (o && o.length) ? o : REST_DEF;
+  }
+
+  function parentLayout(view) {
+    var w = view.w, h = view.h, s = view.s;
+    var pm = Math.max(12 * s, 8), p = Math.max(18 * s, 10);
+    PL.w = Math.min(w - pm * 2, Math.max(760 * s, 304));
+    PL.x = (w - PL.w) / 2; PL.y = pm; PL.h = h - pm * 2; PL.p = p;
+    PL.hdr = Math.max(64 * s, 52);
+    PL.closeR = Math.max(30 * s, 24);
+    PL.closeX = PL.x + PL.w - p * 0.6 - PL.closeR;
+    PL.closeY = PL.y + p * 0.5 + PL.hdr / 2;
+    PL.top = PL.y + p * 0.5 + PL.hdr;
+    PL.bot = PL.y + PL.h - p * 0.7;
+    return PL;
+  }
+  function pHit(x, y, w, h, kind, arg, arg2) {
+    var y0 = Math.max(y - PD.off, PD.top), y1 = Math.min(y - PD.off + h, PD.bot);
+    if (y1 - y0 >= 12) hitAdd(PH, x, y0, w, y1 - y0, kind, arg, arg2);
+  }
+  function pLabel(text) {
+    PD.yy += PD.g * 0.6;
+    if (text) txt(PD.ctx, text, PD.x, PD.yy + PD.fl * 0.65, fitSize(PD.ctx, text, PD.fl, PD.w, 10), '#6a5acd', null, 0, 'left');
+    PD.yy += PD.fl * 1.5;
+  }
+  function pSmall(text) {
+    if (!text) return;
+    txt(PD.ctx, text, PD.x, PD.yy + PD.fs * 0.65, fitSize(PD.ctx, text, PD.fs, PD.w, 9), '#7c6f57', null, 0, 'left');
+    PD.yy += PD.fs * 1.55;
+  }
+  // 一行等宽的选项：文字在 CHL[i]，点击参数在 CHA[i]
+  function pChips(n, sel, kind) {
+    var ctx = PD.ctx, g = PD.g * 0.6;
+    var cw = (PD.w - (n - 1) * g) / n, hh = PD.chH;
+    for (var i = 0; i < n; i++) {
+      var x = PD.x + i * (cw + g), on = i === sel;
+      ctx.fillStyle = on ? '#4db8ff' : '#eef3f8';
+      rr(ctx, x, PD.yy, cw, hh, Math.min(hh * 0.3, 14));
+      ctx.fill();
+      ctx.lineWidth = on ? 2.5 : 1.5;
+      ctx.strokeStyle = on ? '#1f7fc4' : '#c3d3e3';
+      ctx.stroke();
+      var lab = CHL[i] || '';
+      txt(ctx, lab, x + cw / 2, PD.yy + hh * 0.52, fitSize(ctx, lab, PD.fl * 0.9, cw - 8, 9), on ? '#ffffff' : '#5c6f85', null, 0);
+      pHit(x, PD.yy, cw, hh, kind, CHA[i], null);
+    }
+    PD.yy += hh + PD.g * 0.5;
+  }
+  function pToggle(label, on, key) {
+    var ctx = PD.ctx, hh = PD.chH;
+    var tw = hh * 1.1, th = hh * 0.56;
+    var tx = PD.x + PD.w - tw, ty = PD.yy + (hh - th) / 2;
+    txt(ctx, label, PD.x, PD.yy + hh * 0.52, fitSize(ctx, label, PD.fl, PD.w - tw - 10, 10), '#4a3410', null, 0, 'left');
+    ctx.fillStyle = on ? '#5fcf80' : '#c9d4df';
+    rr(ctx, tx, ty, tw, th, th / 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(on ? tx + tw - th / 2 : tx + th / 2, ty + th / 2, th * 0.4, 0, TAU); ctx.fill();
+    pHit(PD.x, PD.yy, PD.w, hh, 'tog', key, on);
+    PD.yy += hh;
+  }
+
+  function drawParent(ctx, state, view, t) {
+    var s = view.s;
+    var L = parentLayout(view);
+    var i;
+    PH.n = 0;
+    S(ctx);
+    ctx.globalAlpha = clamp((t - parT) / 0.2, 0, 1);
+    ctx.fillStyle = 'rgba(6,30,70,0.7)';
+    ctx.fillRect(view.fx, view.fy, view.fw, view.fh);
+    R(ctx);
+    S(ctx);
+    ctx.globalAlpha = clamp((t - parT) / 0.15, 0, 1);
+    ctx.fillStyle = '#fffdf7';
+    rr(ctx, L.x, L.y, L.w, L.h, Math.max(30 * s, 16));
+    ctx.fill();
+    ctx.lineWidth = Math.max(4, 8 * s);
+    ctx.strokeStyle = '#6a5acd';
+    ctx.stroke();
+    hitAdd(PH, L.x, L.y, L.w, L.h, 'card');
+
+    var title = tr('parent');
+    txt(ctx, title, L.x + L.w / 2, L.closeY, fitSize(ctx, title, Math.max(40 * s, 20), L.w - (L.closeR * 2 + L.p * 1.2) * 2, 10), '#6a5acd', null, 0);
+
+    PD.ctx = ctx; PD.x = L.x + L.p; PD.w = L.w - L.p * 2; PD.top = L.top; PD.bot = L.bot;
+    PD.fl = Math.max(26 * s, 15); PD.fs = Math.max(21 * s, 12); PD.chH = Math.max(60 * s, 44); PD.g = Math.max(14 * s, 9);
+    parScroll = clamp(num(parScroll, 0), 0, parMax);
+    PD.off = parScroll;
+    PD.yy = L.top + PD.g * 0.2;
+
+    S(ctx);
+    ctx.beginPath();
+    ctx.rect(L.x, L.top, L.w, L.bot - L.top);
+    ctx.clip();
+    ctx.translate(0, -parScroll);
+
+    var D = dayKeys(t);
+    var P = prefsOf(state);
+    // ① 今天玩了多久
+    var today = logMinutes(state, D.keys[6]);
+    var lab = tr('playToday'), val = minText(today);
+    var vw = mw(ctx, val, PD.fl * 1.1);
+    PD.yy += PD.g * 0.4;
+    txt(ctx, lab, PD.x, PD.yy + PD.fl * 0.7, fitSize(ctx, lab, PD.fl, PD.w - vw - 10, 10), '#6a5acd', null, 0, 'left');
+    txt(ctx, val, PD.x + PD.w, PD.yy + PD.fl * 0.7, PD.fl * 1.1, '#ff7a1a', null, 0, 'right');
+    PD.yy += PD.fl * 1.7;
+    // ② 最近 7 天
+    pLabel(tr('last7'));
+    var chH = Math.max(120 * s, 84), mx = 10;
+    for (i = 0; i < 7; i++) mx = Math.max(mx, logMinutes(state, D.keys[i]));
+    var bwid = PD.w / 7;
+    var barMax = chH - PD.fs * 2.9;
+    for (i = 0; i < 7; i++) {
+      var mn = logMinutes(state, D.keys[i]);
+      var bx = PD.x + i * bwid + bwid * 0.2, bh = Math.max(2, barMax * mn / mx);
+      var by = PD.yy + PD.fs * 1.4 + barMax - bh;
+      ctx.fillStyle = i === 6 ? '#ff9a3c' : '#9cd3ff';
+      rr(ctx, bx, by, bwid * 0.6, bh, Math.min(4, bh / 2));
+      ctx.fill();
+      if (mn > 0) txt(ctx, numStr(mn), bx + bwid * 0.3, by - PD.fs * 0.6, PD.fs * 0.9, '#7c6f57', null, 0);
+      txt(ctx, D.days[i] || '', bx + bwid * 0.3, PD.yy + chH - PD.fs * 0.6, PD.fs * 0.9, i === 6 ? '#ff7a1a' : '#9aa7b6', null, 0);
+    }
+    PD.yy += chH + PD.g * 0.3;
+    // ③ 今天认识的新朋友
+    pLabel(tr('newToday'));
+    var df = state.dayFriends;
+    var list = arr(df && typeof df === 'object' ? df[D.keys[6]] : null);
+    var cell = Math.max(84 * s, 56);
+    var per = Math.max(1, Math.floor(PD.w / cell));
+    var shown = 0, selType = null, firstType = null;
+    for (i = 0; i < list.length; i++) {
+      var ft = fishByRef(list[i]);
+      if (!ft || typeof list[i] !== 'string') continue;
+      var fc = shown % per, frw = (shown - fc) / per;
+      var fx = PD.x + fc * cell + cell / 2, fy = PD.yy + frw * cell + cell / 2;
+      var isSel = parFriend === ft.id;
+      if (!firstType) firstType = ft;
+      if (isSel) selType = ft;
+      ctx.fillStyle = isSel ? '#fff0b8' : '#eef6fd';
+      ctx.beginPath(); ctx.arc(fx, fy, cell * 0.45, 0, TAU); ctx.fill();
+      ctx.lineWidth = isSel ? 3 : 1.5;
+      ctx.strokeStyle = isSel ? '#ffb347' : '#c9dcee';
+      ctx.stroke();
+      artFish(ctx, ft, fx, fy, cell * 0.26, 1, t + i, OPT_NORMAL);
+      pHit(fx - cell / 2, fy - cell / 2, cell, cell, 'friend', ft.id, null);
+      shown++;
+    }
+    if (shown === 0) {
+      txt(ctx, '—', PD.x, PD.yy + PD.fs * 0.7, PD.fs, '#9aa7b6', null, 0, 'left');
+      PD.yy += PD.fs * 1.6;
+    } else {
+      PD.yy += Math.ceil(shown / per) * cell + PD.g * 0.3;
+      var st = selType || firstType;
+      var nm = nameOf(st), intro = introOf(st);
+      if (nm) { txt(ctx, nm, PD.x, PD.yy + PD.fs * 0.7, PD.fs * 1.05, '#7a4a00', null, 0, 'left'); PD.yy += PD.fs * 1.6; }
+      if (intro) {
+        if (PIN.text !== intro || PIN.w !== PD.w || PIN.f !== PD.fs || PIN.ff !== FF) {
+          PIN.text = intro; PIN.w = PD.w; PIN.f = PD.fs; PIN.ff = FF;
+          if (isCJK()) wrapChars(ctx, intro, PD.w, PD.fs); else wrapWords(ctx, intro, PD.w, PD.fs);
+          PIN.lines.length = 0;
+          for (i = 0; i < FIT.lines.length; i++) PIN.lines.push(FIT.lines[i]);
+          FIT.text = null;                       // 借用了介绍卡片的排版缓存，让它下次重排
+        }
+        for (i = 0; i < PIN.lines.length; i++) {
+          txt(ctx, PIN.lines[i], PD.x, PD.yy + PD.fs * 0.7, PD.fs, '#7c6f57', null, 0, 'left');
+          PD.yy += PD.fs * 1.4;
+        }
+      }
+    }
+    // ④ 休息时间
+    pLabel(tr('restTime'));
+    var ro = restOptions(), rsel = -1, rm = num(P.restMinutes, 15);
+    for (i = 0; i < ro.length; i++) {
+      CHL[i] = ro[i] > 0 ? minText(ro[i]) : tr('restOff');
+      CHA[i] = ro[i];
+      if (ro[i] === rm) rsel = i;
+    }
+    pChips(ro.length, rsel, 'rest');
+    // ⑤ 到点之后
+    pLabel(tr('restMode'));
+    for (i = 0; i < 2; i++) { CHL[i] = tr(MODES[i]); CHA[i] = MODES[i]; }
+    pChips(2, P.restMode === 'goodnight' ? 1 : 0, 'mode');
+    // ⑥ 声音
+    PD.yy += PD.g * 0.5;
+    for (i = 0; i < 3; i++) pToggle(tr(TOG_LABEL[i]), prefOn(state, TOGS[i]), TOGS[i]);
+    // ⑦ 安静海洋
+    pToggle(tr('quiet'), prefOn(state, 'quiet'), 'quiet');
+    pSmall(tr('quietHint'));
+    // ⑧ 难度
+    pLabel(tr('difficulty'));
+    var order = diffOrder(), cur = curDiff(state), dsel = -1;
+    var dn = Math.min(order.length, 5);
+    for (i = 0; i < dn; i++) {
+      CHL[i] = tr('diff.' + order[i]) || order[i];
+      CHA[i] = order[i];
+      if (order[i] === cur) dsel = i;
+    }
+    pChips(dn, dsel, 'diff');
+    pSmall(tr('diffHint.' + cur));
+    // ⑨ 重新开始（两步确认）
+    PD.yy += PD.g;
+    var armed = resetArmed();
+    var rsT = tr(armed ? 'resetConfirm' : 'reset');
+    var rsH = Math.max(PD.chH * 0.9, 44);
+    var rsW = Math.min(PD.w, Math.max(mw(ctx, rsT, PD.fl * 0.9) + rsH * 1.2, rsH * 3));
+    var rsX = PD.x + (PD.w - rsW) / 2;
+    ctx.fillStyle = armed ? '#ff5a5a' : '#eef1f6';
+    rr(ctx, rsX, PD.yy, rsW, rsH, rsH / 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.5, rsH * 0.05);
+    ctx.strokeStyle = armed ? '#c93636' : '#c3ccd8';
+    ctx.stroke();
+    txt(ctx, rsT, rsX + rsW / 2, PD.yy + rsH * 0.52, fitSize(ctx, rsT, PD.fl * 0.9, rsW - rsH * 0.6, 9), armed ? '#ffffff' : '#8793a5', null, 0);
+    pHit(rsX, PD.yy, rsW, rsH, 'reset', null, null);
+    PD.yy += rsH + PD.g;
+    R(ctx);
+
+    parMax = Math.max(0, PD.yy - L.bot);
+    if (parMax > 0) {
+      var sbw = Math.max(7 * s, 5), vh = L.bot - L.top;
+      var thumb = Math.max(28, vh * vh / (vh + parMax));
+      ctx.fillStyle = 'rgba(106,90,205,0.15)';
+      rr(ctx, L.x + L.w - L.p * 0.75, L.top, sbw, vh, sbw / 2);
+      ctx.fill();
+      ctx.fillStyle = '#9b8cff';
+      rr(ctx, L.x + L.w - L.p * 0.75, L.top + (vh - thumb) * (parScroll / parMax), sbw, thumb, sbw / 2);
+      ctx.fill();
+    }
+    beginButton(ctx, L.closeX, L.closeY, L.closeR, '#ff6b6b', '#c94444', pressScale('parClose'));
+    iconCross(ctx, L.closeR);
+    R(ctx);
+    hitAdd(PH, L.closeX - L.closeR - 5, L.closeY - L.closeR - 5, L.closeR * 2 + 10, L.closeR * 2 + 10, 'close');
+    R(ctx);
+  }
+
+  function tapParent(x, y, state, view) {
+    var o = hitAt(PH, x, y);
+    if (!o) {
+      var L = parentLayout(view);
+      if (x < L.x || x > L.x + L.w || y < L.y || y > L.y + L.h) { play('page'); act('closeParent'); }
+      return true;
+    }
+    var k = o.kind;
+    if (k === 'close') { press('parClose'); play('page'); act('closeParent'); }
+    else if (k === 'rest') { play('tap'); act('setPref', 'restMinutes', o.arg); }
+    else if (k === 'mode') { play('tap'); act('setPref', 'restMode', o.arg); }
+    else if (k === 'tog') { play('tap'); act('setPref', o.arg, !o.arg2); }
+    else if (k === 'diff') { act('setDifficulty', o.arg); }          // tap 音效和语音由 main 播
+    else if (k === 'friend') { play('tap'); parFriend = o.arg; voiceSay('intro.' + o.arg); }
+    else if (k === 'reset') {
+      play('tap');
+      if (resetArmed()) {
+        resetArmT = -100;
+        act('resetProgress');
+        act('closeParent');
+        act('closeSettings');
+      } else {
+        resetArmT = lastT;
+      }
+    }
+    return true;
+  }
+
+  // ───────────── 按下 / 移动 / 抬起（main 转发；见文件末尾 Game.UI.handlePointer） ─────────────
+  var PT = { on: false, id: null, mode: '', arg: null, x0: 0, y0: 0, ly: 0, moved: 0, slop: 10 };
+  function pointerEnd() { PT.on = false; PT.mode = ''; DRAG.on = false; }
+  function handlePointer(phase, x, y, state, view, id) {
+    try {
+      extInput = true;
+      if (phase !== 'down') {
+        if (!PT.on || (id !== undefined && PT.id !== undefined && id !== PT.id)) return false;
+        if (phase === 'move') {
+          if (!state) return true;
+          var vm = getView(view);
+          if (!vm) return true;
+          var mx = num(x, 0) - vm.ox, my = num(y, 0) - vm.oy;
+          var dy = my - PT.ly;
+          PT.ly = my;
+          PT.moved = Math.max(PT.moved, Math.abs(mx - PT.x0), Math.abs(my - PT.y0));
+          if (PT.mode === 'hold') {
+            if (HOLD.id && !inCircle(mx, my, HOLD.x, HOLD.y, HOLD.r * 1.3)) holdCancel();
+          } else if (PT.moved >= PT.slop) {
+            if (PT.mode === 'parent') parScroll = clamp(parScroll - dy, 0, parMax);
+            else if (PT.mode === 'ui' && tankPanel) tankScroll = clamp(tankScroll - dy, 0, tankMax);
+            else if (PT.mode === 'deco') { DRAG.on = true; DRAG.id = PT.arg; DRAG.x = mx; DRAG.y = my; }
+          }
+          return true;
+        }
+        var mode = PT.mode, moved = PT.moved, arg = PT.arg, wasDrag = DRAG.on, dragX = DRAG.x;
+        pointerEnd();
+        holdCancel();
+        if (phase !== 'up' || !state) return true;
+        var vu = getView(view);
+        if (!vu) return true;
+        rawView = view; ST = state;
+        syncLang();
+        if (mode === 'parent') { if (moved < PT.slop && state.parentOpen) tapParent(PT.x0, PT.y0, state, vu); }
+        else if (mode === 'ui') { if (moved < PT.slop && state.scene === 'tank') tapTankUI(PT.x0, PT.y0, state); }
+        else if (mode === 'deco' && state.scene === 'tank') {
+          if (wasDrag) {
+            act('tankPlace', arg, decoFracOf(dragX + vu.ox));
+          }
+          else act('tankTapDeco', arg);
+        }
+        return true;
+      }
+      // down
+      if (!state) return false;
+      var v = getView(view);
+      if (!v) return false;
+      rawView = view; ST = state;
+      x = num(x, -1) - v.ox; y = num(y, -1) - v.oy;
+      syncLang();
+      pointerEnd();
+      holdCancel();
+      var m = '';
+      if (state.parentOpen) m = 'parent';
+      else if (state.settingsOpen) {
+        var SLp = settingsLayout(v);
+        if (!inCircle(x, y, SLp.parX, SLp.parY, SLp.parR * 1.2)) return false;
+        holdStart('parent', SLp.parX, SLp.parY, SLp.parR * 1.2);
+        m = 'hold';
+      } else if (state.restReminder) return false;
+      else if (state.scene === 'goodnight') { tapNight(x, y, v); m = 'hold'; }
+      else if (state.scene === 'tank') {
+        if (hitAt(TH, x, y) || tankPanel) m = 'ui';
+        else {
+          var r = tapTankWater(x, y, false);
+          if (r === 'fish' || r === 'feed') m = 'none';
+          else { m = 'deco'; PT.arg = r; }
+        }
+      } else return false;
+      PT.on = true; PT.id = id; PT.mode = m;
+      PT.x0 = x; PT.y0 = y; PT.ly = y; PT.moved = 0;
+      PT.slop = Math.max(10, 12 * v.s);
+      return true;
+    } catch (e) {
+      pointerEnd();
+      return phase === 'down' ? false : true;
+    }
+  }
+
   function draw(ctx, state, view, t) {
     if (!ctx || !state) return;
     var v = getView(view);
@@ -3584,6 +4531,15 @@
 
     // 星星增加检测
     ST = state;
+    rawView = view;
+    holdUpdate(state, t);
+    var po = !!state.parentOpen;
+    if (po !== lastParent) {
+      if (po) { parT = t; parScroll = 0; parFriend = ''; }
+      resetArmT = -100;
+      lastParent = po;
+    }
+    if (state.scene !== 'tank' && (tankPanel || DRAG.on)) { tankPanel = ''; DRAG.on = false; }
     var stars = state.scene === 'play' ? shownStars(state) : num(state.stars, 0);
     if (lastStars >= 0 && stars > lastStars && state.scene === 'play' && lastScene === 'play') bounceT = t;
     lastStars = stars;
@@ -3615,11 +4571,14 @@
       if (state.scene === 'title') drawTitle(ctx, state, v, t);
       else if (state.scene === 'play') { drawHUD(ctx, state, v, t); drawEvent(ctx, state, v, t); }
       else if (state.scene === 'album') drawAlbum(ctx, state, v, t);
+      else if (state.scene === 'tank') drawTank(ctx, state, v, t);
+      else if (state.scene === 'goodnight') drawNight(ctx, state, v, t);
 
       if (state.celebration) drawCelebration(ctx, state, v, t);
       if (state.itemDrop) drawItemDrop(ctx, state, v, t);
       if (state.restReminder) drawRest(ctx, state, v, t);
       if (state.settingsOpen) drawSettings(ctx, state, v, t);
+      if (state.parentOpen) drawParent(ctx, state, v, t);
     } catch (e) {
       /* 绝不向外抛 */
     }
@@ -3638,11 +4597,16 @@
       x = num(x, -1) - v.ox; y = num(y, -1) - v.oy;   // 换到安全矩形的局部坐标，与绘制用同一套布局
       syncLang();
       ST = state;
+      rawView = view;
+      if (PT.on) return true;                        // 这根手指已由 handlePointer 接管，避免重复处理
+      if (state.parentOpen) return tapParent(x, y, state, v);       // 家长面板盖在设置面板上
       if (state.settingsOpen) return tapSettings(x, y, state, v);   // 设置面板在最上层，吃掉所有点击
       if (state.restReminder) return tapRest(x, y, v);
       if (state.scene === 'title') return tapTitle(x, y, v);
       if (state.scene === 'album') return tapAlbum(x, y, state, v);
       if (state.scene === 'play') return tapHUD(x, y, state, v);
+      if (state.scene === 'goodnight') return tapNight(x, y, v);    // 晚安：点哪里都没反应，只有按住月亮
+      if (state.scene === 'tank') return tapTank(x, y, state);
       return false;
     } catch (e) {
       return false;
@@ -3652,7 +4616,12 @@
   function handleDrag(dy, state, view) {
     try {
       if (!state) return false;
+      if (state.parentOpen) { parScroll = clamp(parScroll - num(dy, 0), 0, parMax); return true; }
       if (state.settingsOpen || state.restReminder) return true;
+      if (state.scene === 'tank') {
+        if (tankPanel) tankScroll = clamp(tankScroll - num(dy, 0), 0, tankMax);
+        return true;
+      }
       if (state.scene !== 'album') return false;
       if (cardIdx >= 0) return true;                 // 卡片显示期间不滚动图鉴
       var v = getView(view);
@@ -3670,6 +4639,7 @@
     handleTap: handleTap,
     handleDrag: handleDrag,
     itemSlotCenter: itemSlotCenter,
-    starTarget: starTarget
+    starTarget: starTarget,
+    handlePointer: handlePointer
   };
 })();

@@ -202,9 +202,22 @@
     return d && d[id] && d[id].left > 0 ? d[id] : null;
   }
 
-  /** 捣乱类反应的强度：难度的 react 倍率；简单难度（0）或泡泡护盾生效时为 0 → 只播动画。 */
+  /** v15：安静海洋（家长区）—— Game.prefs().quiet；main 没提供时为 false。 */
+  function quiet() {
+    try {
+      var p = typeof Game.prefs === 'function' ? Game.prefs() : null;
+      return !!(p && p.quiet);
+    } catch (err) { return false; }
+  }
+
+  function night() {
+    var st = Game.state;
+    return !!st && st.scene === 'goodnight';
+  }
+
+  /** 捣乱类反应的强度：难度的 react 倍率；简单难度（0）、泡泡护盾生效或安静海洋时为 0 → 只播动画。 */
   function reactPower() {
-    if (fx('shield')) return 0;
+    if (fx('shield') || quiet()) return 0;
     var m = diff().react;
     return typeof m === 'number' && isFinite(m) ? Math.max(0, m) : 1;
   }
@@ -240,6 +253,7 @@
 
     switch (r.kind) {
       case 'ink':
+        if (quiet()) break;            // 安静海洋：不出墨汁
         // 一团墨从它身上喷出来；之后由整屏墨层（state.debuffs.ink）接管
         for (i = 0; i < 12; i++) {
           a = rand(0, TAU); v = rand(120, 420) * s;
@@ -256,7 +270,7 @@
         addParticle(world, { kind: 'ring', x: L.x, y: L.y, r0: 30 * s, r1: 90 * s, lw: Math.max(2, 5 * s), color: STING_COLOR, age: -0.15, life: 0.5 });
         break;
       case 'dark':
-        if (!(power > 0)) world.dimT = 0.45;    // 不生效：灯只是闪一下
+        if (!(power > 0) && !quiet()) world.dimT = 0.45;    // 不生效：灯只是闪一下（安静海洋：连闪都不闪）
         break;
       case 'burst':
         var rad = Math.max(0, num(r.radius, 200)) * s;
@@ -441,6 +455,12 @@
       alpha = 0.8 * clamp(de / 0.4, 0, 1) * clamp(dark.left / 0.6, 0, 1);                                   // 0.4 秒淡入，0.6 秒淡出
     } else if (world.dimT > 0) {
       alpha = 0.3 * Math.sin(Math.PI * clamp(world.dimT / 0.45, 0, 1));
+    }
+    // v15 晚安：慢慢变成夜晚（美术的夜色：深蓝 + 月亮 + 小星星；没有时用下面的黑暗层兜底）
+    if (num(world.night, 0) > 0 && night()) {
+      var na = smooth01(world.night);
+      if (Game.Art && typeof Game.Art.drawNight === 'function') { art('drawNight', ctx, view, t, na); return; }
+      alpha = Math.max(alpha, 0.78 * na);
     }
     if (alpha > 0.005) {
       LIGHTS.length = 0;
@@ -869,6 +889,10 @@
       if (Math.abs(f.cy) < 0.5) f.cy = 0;
     }
     if (!playing()) return speed;
+    if (quiet()) {                                                      // v15 安静海洋：不追不吃
+      if (pd.st === 'chase' || pd.st === 'bite') endHunt(f, every);
+      if (pd.st === 'idle') return speed;
+    }
 
     if (pd.st === 'idle') {
       if (busy) return speed;
@@ -1868,6 +1892,11 @@
   /** 加入粒子；到达上限时原地复用最旧的闪光粒子（星星尽量保留），数组长度永不超过 MAX_PARTICLES。 */
   function addParticle(world, p) {
     var ps = world.particles;
+    // v15 安静海洋：装饰性的粒子（闪光 / 拖尾 / 墨团）隔一个丢一个；星星、圆环、爱心、文字、小泡泡照常
+    if ((p.kind === 'sparkle' || p.kind === 'dot' || p.kind === 'blob') && quiet()) {
+      world.qn = !world.qn;
+      if (world.qn) return;
+    }
     if (ps.length < MAX_PARTICLES) { ps.push(p); return; }
     for (var i = 0; i < ps.length; i++) {
       if (ps[i].kind !== 'star') { ps[i] = p; return; }
@@ -3000,8 +3029,10 @@
   /** 画一条自由游动的鱼：带 effort；wave / leap / zigzag 让身体跟着路线抬头低头。 */
   function paintSwimmer(ctx, f, t) {
     var o = f.opts || null;
+    if (f.nt) t = f.nt.tt;                     // v15 晚安：越睡越慢的自己的钟（鳍也跟着慢下来）
     if (o) {
       o.effort = clamp(num(f.effort, 0), 0, 1);
+      if (f.nt) o.sleep = f.nt.k;              // v15 晚安：游到下方后慢慢睡着（0 → 1）
       if (f.flee > 0) o.happy = true;          // 刚刺破泡泡：得意的表情
       else if (o.happy) o.happy = false;
       // 表演（v11）：游动中的只用得上 puff / tuck（大海龟被第一个泡泡碰到时缩一下、河豚逃走后慢慢瘪回去）
@@ -3087,7 +3118,7 @@
 
   var BUBBLE_OPTS = { style: 'plain', level: 1, shield: false, sx: 1, sy: 1, angle: 0, flash: 0 };   // draw 开头每帧更新
   var SHINY_OPTS = { shiny: true };
-  var LAUNCHER_OPTS = { tier: 1, effects: [], stunned: 0 };
+  var LAUNCHER_OPTS = { tier: 1, effects: [], stunned: 0, sleep: 0 };
 
   /** 裂纹：美术未就绪时跳过。 */
   function paintCracks(ctx, x, y, r, amount, t) {
@@ -3325,6 +3356,525 @@
     return !!view && view.w > 0 && view.h > 0 && view.s > 0;
   }
 
+  /* ───────────── 晚安（v15）：海里的生物慢慢游到下方睡着 ───────────── */
+
+  function nightTarget(f, view) {
+    var s = view.s, sf = safeOf(view), m = f.r * 1.1 + 16 * s;
+    var x = f.x;
+    if (x < m || x > view.w - m) x = x < view.w / 2 ? rand(m, view.w * 0.35) : rand(view.w * 0.65, view.w - m);   // 屏幕外的游进来
+    var y;
+    if (f.type.motion === 'crawl') y = fishBaseY(f, view, f.r);
+    else if (f.big) y = view.h - sf.bottom - 120 * s - f.r * 0.45;
+    else y = view.h - sf.bottom - rand(100, 235) * s - f.r * 0.3;
+    f.nt = { x: clamp(x, Math.min(m, view.w / 2), Math.max(view.w - m, view.w / 2)), y: y, k: 0, tt: num(nightNow, 0) };
+  }
+
+  function nightStep(f, dt, view) {
+    var s = view.s;
+    f.r = fishRadius(f, view);
+    if (!f.nt) nightTarget(f, view);
+    var nt = f.nt, dx = nt.x - f.x, dy = nt.y - f.y, d = Math.sqrt(dx * dx + dy * dy);
+    nt.tt += dt * (1 - 0.65 * nt.k);
+    if (d > 2 && nt.k <= 0) {
+      var step = Math.min(d, clamp(d * 0.7, 36 * s, 130 * s) * dt);     // 慢慢游，快到了更慢
+      f.x += dx / d * step;
+      f.y += dy / d * step;
+      if (Math.abs(dx) > f.r * 0.3) f.dir = dx > 0 ? 1 : -1;
+      f.effort = 0.15;
+    } else {
+      nt.k = Math.min(1, nt.k + dt / 1.2);                              // 到了：睡着
+      f.effort = 0;
+    }
+    f.face = f.mv && f.mv.back ? -f.dir : f.dir;
+    f.pitch = 0; f.flee = 0; f.scare = 0; f.shiver = 0; f.hideT = 0; f.hunted = null; f.bite = 0;
+  }
+
+  var nightNow = 0;
+  function updateNight(world, dt, view) {
+    var fs = world.fishes, i, w, f, keep;
+    if (!world.night) {
+      // 刚入夜：泡泡、彩虹网、泡泡雨、鱼群队形、聚集点都收掉；事件由 main 清
+      world.night = 0.0001;
+      world.bubbles.length = 0;
+      world.rain.length = 0;
+      world.net = null;
+      world.shake = 0;
+      world.hintFish = null; world.hintAlpha = 0;
+      world.zaps.length = 0;
+      world.timers.length = 0;
+      world.party = null;
+      try { if (world.school) dissolveSchool(world, view); } catch (err) { world.school = null; }
+      try { if (world.gather) endGather(world); } catch (err2) { world.gather = null; }
+      world.gatherOut = null;
+    }
+    world.night = Math.min(1, world.night + dt / 4);
+    if (world.snowA > 0) world.snowA = Math.max(0, world.snowA - dt * 1.5);   // 飘雪跟着淡掉
+    world.freezeK = 1;
+    updateFlights(world, dt, view);                     // 正在飞的道具图标照常落地（库存已经扣了）
+    for (i = 0, w = 0; i < fs.length; i++) {
+      f = fs[i];
+      if (f.cheer) stepCheer(f, dt);
+      keep = true;
+      if (f.state === 'struggle') {                     // 挣扎中的：泡泡轻轻散掉，不算逃跑
+        f.state = 'swim'; f.sg = null; f.pk = null;
+        f.bubbleR = 0; f.ox = 0; f.oy = 0; f.rainMark = false;
+      }
+      if (f.state === 'swim') {
+        if (f.big) { f.merged = 0; f.bR = 0; f.warn = 0; }
+        if (f.pd) endHunt(f);
+        f.sch = null;
+        nightStep(f, dt, view);
+      } else {
+        keep = updateFish(world, f, dt, view);          // 已经包住正在飘走的 / 被吞的：走完
+      }
+      if (keep) fs[w++] = f;
+      else f.out = true;
+    }
+    fs.length = w;
+    updateParticles(world, dt, view);
+  }
+
+  /** 从晚安回来（main 通常会直接重建 world；这里是不重建时的兜底）。 */
+  function wakeWorld(world) {
+    world.night = 0;
+    for (var i = 0; i < world.fishes.length; i++) {
+      var f = world.fishes[i];
+      if (f.nt) { f.nt = null; if (f.opts) f.opts.sleep = 0; }
+    }
+  }
+
+  /* ───────────── 小鱼缸（v15）：与海里的 world 完全分开 ───────────── */
+
+  var TANK_SCALE = 0.95;        // 缸里的生物比海里略小一点（长大后正好）
+  // 装饰的尺寸（× view.s，按价位从小到大）和它的 高 × 宽（× size，与美术 drawDeco 的实际外形一致，命中判定用）
+  var TANK_DECO = {
+    weed: [150, 1.0, 0.68], coral: [120, 0.9, 0.96], anemone: [115, 0.89, 0.82], rock: [110, 0.61, 1.15],
+    bubbler: [100, 0.42, 0.84], chest: [105, 0.64, 1.0], castle: [200, 1.0, 1.04], ship: [185, 0.93, 1.25],
+    lighthouse: [210, 0.96, 0.4], rainbowarch: [170, 0.84, 1.72]
+  };
+  var TANK_DECO_DEF = [120, 0.9, 0.9];
+  function decoDim(id) { return Object.prototype.hasOwnProperty.call(TANK_DECO, id) ? TANK_DECO[id] : TANK_DECO_DEF; }
+  /** 装饰的缩放倍率（乘在 view.s 上）：竖屏缸窄时把宽装饰缩小，单个装饰最宽占水域的 30%。 */
+  function decoS(id, R, s) {
+    var dm = decoDim(id), w = dm[0] * dm[2] * s;
+    return w > 0 && R && R.w > 0 ? s * Math.min(1, R.w * 0.3 / w) : s;
+  }
+  var TANK_FOOD_MAX = 3;        // 同一时刻最多几撮鱼食
+  var TANK_FULL_AFTER = 3;      // 连吃几撮算吃饱
+  var TANK_FULL_TIME = 10;      // 吃饱后转圈多久（秒），之后又会饿
+  var TANK_FX_MAX = 90;
+  var TR = { x: 0, y: 0, w: 0, h: 0, floor: 0 };
+  var TANK_OPTS_DEF = { slots: 6, maxDecos: 8, speed: 0.45, grow: [8, 20, 40], growSize: [1, 1.12, 1.24, 1.36] };
+
+  function tankCfg() {
+    var T = cfg().TANK;
+    return T && typeof T === 'object' ? T : TANK_OPTS_DEF;
+  }
+
+  function tankState() {
+    var st = Game.state, tk = st && st.tank;
+    return tk && typeof tk === 'object' ? tk : null;
+  }
+
+  /** 缸内水域（结果放在 TR，复用）：x/y/w/h 为生物能游的范围，floor 为缸底（装饰的落脚线）。 */
+  function tankRect(view) {
+    var s = view.s, A = Game.Art, r = null;
+    if (A && typeof A.tankRect === 'function') {
+      try { r = A.tankRect(view); } catch (err) { warnOnce('Art.tankRect', err); r = null; }
+    }
+    if (r && r.w > 0 && r.h > 0 && isFinite(r.x) && isFinite(r.y) && isFinite(r.floor)) {
+      // 美术的约定：x/y/w/h 是玻璃内侧水域，生物在 y + 40×s … floor 之间活动
+      TR.x = r.x; TR.w = r.w; TR.floor = r.floor;
+      TR.y = Math.min(r.y + 40 * s, r.floor - 100 * s);
+      TR.h = TR.floor - TR.y;
+      return TR;
+    }
+    var sf = safeOf(view);
+    var x0 = sf.left + 26 * s, x1 = view.w - sf.right - 26 * s;
+    var y0 = sf.top + 104 * s, y1 = view.h - sf.bottom - 120 * s;
+    if (x1 - x0 < 120 * s) { x0 = view.w / 2 - 60 * s; x1 = view.w / 2 + 60 * s; }
+    if (y1 - y0 < 140 * s) y0 = y1 - 140 * s;
+    TR.x = x0; TR.y = y0; TR.w = x1 - x0; TR.h = y1 - y0; TR.floor = y1;
+    return TR;
+  }
+
+  function tankLevel(love) {
+    var g = tankCfg().grow, lv = 0;
+    love = num(love, 0);
+    for (var i = 0; Array.isArray(g) && i < g.length; i++) if (love >= num(g[i], Infinity)) lv = i + 1;
+    return lv;
+  }
+
+  function tankSize(lv) {
+    var gs = tankCfg().growSize;
+    return clamp(num(Array.isArray(gs) ? gs[Math.min(lv, gs.length - 1)] : NaN, 1 + 0.12 * lv), 0.3, 3);
+  }
+
+  function tankFx(tank, p) {
+    if ((p.kind === 'sparkle') && quiet()) { tank.qn = !tank.qn; if (tank.qn) return; }
+    if (tank.fx.length >= TANK_FX_MAX) tank.fx.shift();
+    tank.fx.push(p);
+  }
+
+  function tankHeart(tank, f, s) {
+    tankFx(tank, { kind: 'heart', x: f.x + rand(-0.2, 0.2) * f.r, y: f.y - f.r * 0.9, vx: rand(-12, 12) * s, vy: -rand(60, 85) * s, g: 0, r: Math.max(14 * s, f.r * 0.42), age: 0, life: 1.1 });
+  }
+
+  function tankBubble(tank, x, y, s, delay) {
+    tankFx(tank, { kind: 'bub', x: x + rand(-8, 8) * s, y: y, vx: rand(-14, 14) * s, vy: -rand(70, 120) * s, g: -20 * s, r: rand(6, 12) * s, age: -num(delay, 0), life: rand(1.1, 1.7) });
+  }
+
+  function tankMake(ent, type, view) {
+    var R = tankRect(view), s = view.s;
+    var f = {
+      ent: ent, type: type, state: 'swim', big: false,
+      rk: 1, sk: rand(0.85, 1.15),
+      dir: Math.random() < 0.5 ? 1 : -1,
+      phase: rand(0, TAU),
+      x: R.x + rand(0.15, 0.85) * R.w, y: 0, by: 0, ty: 0, yo: 0,
+      r: num(type.size, 40) * s * TANK_SCALE,
+      sz: tankSize(tankLevel(ent.love)), lv: -1,
+      pop: 0,                    // 刚放进来：从小变大
+      wander: rand(1, 5), turnT: rand(4, 9),
+      fed: 0, fullT: 0, ang: 0, spin: 1,
+      happyT: 0, cheer: null,
+      variant: 0, shiny: false, skin: type
+    };
+    initMove(f);
+    f.opts = { effort: 0, happy: false, puff: 0, tuck: 0 };
+    f.by = f.ty = f.type.motion === 'crawl' ? R.floor - f.r * 0.6 : R.y + rand(0.15, 0.8) * R.h;
+    f.y = f.by;
+    return f;
+  }
+
+  function tankDress(f) {
+    var ent = f.ent, vs = f.type.variants, vn = Array.isArray(vs) ? vs.length : 0;
+    var v = clamp(Math.floor(num(ent.variant, 0)), 0, vn);
+    if (v === f.variant && f.skinOk) return;
+    f.variant = v;
+    f.skinOk = true;
+    setSkin(f);
+  }
+
+  function tankSync(tank, view) {
+    var tk = tankState(), list = tk && Array.isArray(tk.fish) ? tk.fish : [];
+    var old = tank.fish, next = [], i, j, ent, f, type;
+    for (i = 0; i < list.length; i++) {
+      ent = list[i];
+      f = null;
+      if (!ent) { next.push(null); continue; }
+      for (j = 0; j < old.length; j++) if (old[j] && old[j].ent === ent) { f = old[j]; old[j] = null; break; }
+      if (!f) {
+        // 存档重新载入后对象换了：同一种的沿用（位置不变）
+        for (j = 0; j < old.length; j++) {
+          if (old[j] && old[j].type.id === ent.id && list.indexOf(old[j].ent) < 0) { f = old[j]; old[j] = null; f.ent = ent; break; }
+        }
+      }
+      if (!f) {
+        type = typeById(ent.id);
+        if (!type) { next.push(null); continue; }
+        f = tankMake(ent, type, view);
+      }
+      tankDress(f);
+      next.push(f);
+    }
+    tank.fish = next;
+    tank.n = list.length;
+  }
+
+  function tankStale(tank) {
+    var tk = tankState(), list = tk && Array.isArray(tk.fish) ? tk.fish : null;
+    if (!list) return tank.fish.length > 0;
+    if (list.length !== tank.fish.length) return true;
+    for (var i = 0; i < list.length; i++) {
+      var f = tank.fish[i];
+      if (f ? f.ent !== list[i] : (list[i] && typeById(list[i].id))) return true;
+    }
+    return false;
+  }
+
+  function tankNearestFood(tank, f, crawl) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < tank.food.length; i++) {
+      var q = tank.food[i];
+      if (q.fade > 0) continue;
+      var dx = q.x - f.x, dy = crawl ? 0 : q.y - f.y, d = dx * dx + dy * dy;
+      if (d < bestD) { best = q; bestD = d; }
+    }
+    return best;
+  }
+
+  function tankEat(tank, f, index, q, view) {
+    var s = view.s, i;
+    i = tank.food.indexOf(q);
+    if (i >= 0) tank.food.splice(i, 1);
+    f.fed++;
+    f.happyT = 0.9;
+    if (f.fed >= TANK_FULL_AFTER) { f.fullT = TANK_FULL_TIME; f.ang = rand(0, TAU); f.spin = Math.random() < 0.5 ? 1 : -1; }
+    for (i = 0; i < 5; i++) {
+      tankFx(tank, { kind: 'sparkle', x: q.x, y: q.y, vx: rand(-70, 70) * s, vy: rand(-90, 20) * s, g: 120 * s, r: rand(5, 9) * s, color: i % 2 ? '#ffd9a0' : '#ffffff', age: 0, life: rand(0.3, 0.5) });
+    }
+    tankHeart(tank, f, s);
+    playSound('eat');
+    act('onTankEat', index);
+  }
+
+  function tankStep(tank, f, index, dt, view, R) {
+    var s = view.s, K = clamp(num(tankCfg().speed, 0.45), 0.05, 3), m = f.mv;
+    var crawl = f.type.motion === 'crawl';
+
+    // 成长：love 过了门槛 → 慢慢变大 + 一圈闪光（音效和语音由 main 播）
+    var lv = tankLevel(f.ent.love);
+    if (f.lv >= 0 && lv > f.lv) {
+      tankFx(tank, { kind: 'ring', x: f.x, y: f.y, r0: f.r * 0.7, r1: f.r * 2.4, lw: Math.max(3, 6 * s), color: '#fff3a0', age: 0, life: 0.7 });
+      for (var gi = 0; gi < 10; gi++) {
+        var ga = TAU * gi / 10;
+        tankFx(tank, { kind: 'sparkle', x: f.x + Math.cos(ga) * f.r, y: f.y + Math.sin(ga) * f.r, vx: Math.cos(ga) * 150 * s, vy: Math.sin(ga) * 150 * s, g: 0, r: rand(8, 13) * s, color: pick(SPARKLE_COLORS), age: 0, life: rand(0.5, 0.8) });
+      }
+      f.cheer = { anim: 'hop', t: 0, dur: CHEER_DUR.hop };
+      f.happyT = 1.5;
+    }
+    f.lv = lv;
+    f.sz += (tankSize(lv) - f.sz) * Math.min(1, dt * 2.5);
+    if (f.pop < 1) f.pop = Math.min(1, f.pop + dt / 0.4);
+    f.r = num(f.type.size, 40) * s * f.sz * TANK_SCALE;
+    if (f.cheer) stepCheer(f, dt);
+    if (f.happyT > 0) f.happyT -= dt;
+    if (f.fullT > 0) { f.fullT -= dt; if (!(f.fullT > 0)) { f.fullT = 0; f.fed = 0; } }
+
+    var left = R.x + f.r, right = R.x + R.w - f.r, top = R.y + f.r, bot = R.floor - f.r * 1.15;
+    if (right < left) left = right = R.x + R.w / 2;
+    if (bot < top) top = bot = (R.y + R.floor) / 2;
+    var floorY = R.floor - f.r * 0.6;
+
+    f.mt += dt * K;
+    styleK(m, frac(f.mt / m.period));
+    var v0 = num(f.type.speed, 60) * s * f.sk * K;
+    var food = f.fullT > 0 ? null : tankNearestFood(tank, f, crawl);
+    var vx = 0, vy = 0, bobK = 1;
+
+    if (food) {
+      // 看见鱼食：游过去吃（贴底爬的只会横着走到它下面，等它沉下来）
+      var dx = food.x - f.x, dy = crawl ? 0 : food.y - f.by, d = Math.sqrt(dx * dx + dy * dy);
+      var sp = Math.max(v0 * 2.4, 120 * s);
+      var reach = f.r * 0.55 + 12 * s;
+      if (d > 1) { var stp = Math.min(1, d / (sp * Math.max(dt, 0.001))); vx = dx / d * sp * stp; vy = dy / d * sp * stp; }
+      if (Math.abs(dx) > f.r * 0.25) f.dir = dx > 0 ? 1 : -1;
+      f.effort = 0.8;
+      bobK = 0.25;
+      if (d <= reach && (!crawl || food.y >= f.y - f.r * 1.6)) { tankEat(tank, f, index, food, view); vx = 0; vy = 0; }
+      f.ty = f.by;
+    } else if (f.fullT > 0 && !crawl) {
+      // 吃饱了：慢悠悠地转圈
+      f.ang += dt * 0.9 * f.spin;
+      var rr = f.r * 1.3;
+      vx = -Math.sin(f.ang) * rr * 0.9 * f.spin;
+      vy = Math.cos(f.ang) * rr * 0.9 * f.spin * 0.6;
+      if (Math.abs(vx) > rr * 0.25) f.dir = vx > 0 ? 1 : -1;
+      f.effort = 0.12;
+      f.ty = f.by;
+    } else {
+      vx = f.dir * v0 * MV.k;
+      f.effort = MV.e;
+      f.turnT -= dt;
+      if (f.turnT <= 0) { f.turnT = rand(5, 11); if (Math.random() < 0.45) f.dir = -f.dir; }
+      f.wander -= dt;
+      if (f.wander <= 0) { f.wander = rand(4, 9); f.ty = rand(top, bot); }
+      var want = (crawl ? floorY : clamp(f.ty, top, bot)) - f.by, vm = Math.max(14 * s, v0 * 0.5) * dt;
+      f.by += clamp(want, -vm, vm);
+    }
+    f.x += vx * dt;
+    f.by += vy * dt;
+    if (f.x < left) { f.x = left; if (!food && f.dir < 0) f.dir = 1; }
+    else if (f.x > right) { f.x = right; if (!food && f.dir > 0) f.dir = -1; }
+    // 追鱼食时可以再往下探一点（够得着沉在缸底的那一撮）
+    f.by = clamp(f.by, top, crawl ? Math.max(top, floorY) : Math.max(bot, R.floor - f.r * 0.7));   // 平时的目标高度不超过 bot，吃完会自己慢慢游回来
+
+    var amp = crawl ? f.r * 0.08 : Math.min(f.r * 0.35, Math.max(m.bob, m.pitch ? 0.3 : 0.12) * f.r);
+    f.yo = moveYOffset(f, m, f.mt) * amp * bobK;
+    f.y = f.by + f.yo;
+    f.face = m.back ? -f.dir : f.dir;
+  }
+
+  function tankDecoX(d, R) { return R.x + R.w * (0.06 + 0.88 * clamp(num(d && d.x, 0.5), 0, 1)); }
+
+  function tankUpdate(tank, dt, t, view) {
+    var s = view.s, R = tankRect(view), i, w, q, p;
+    if (tankStale(tank)) tankSync(tank, view);
+
+    // 鱼食：慢慢沉下去，落到缸底待一会儿再化掉
+    var restY = R.floor - 9 * s;
+    for (i = 0, w = 0; i < tank.food.length; i++) {
+      q = tank.food[i];
+      q.t += dt;
+      if (q.y < restY) {
+        q.y = Math.min(restY, q.y + 46 * s * dt);
+        q.x = clamp(q.x + Math.sin(q.t * 2.3 + q.seed * 9) * 10 * s * dt, R.x + 8 * s, R.x + R.w - 8 * s);
+      } else {
+        q.rest += dt;
+        if (q.rest > 10) q.fade += dt;
+      }
+      if (q.fade < 1) tank.food[w++] = q;
+    }
+    tank.food.length = w;
+
+    for (i = 0; i < tank.fish.length; i++) if (tank.fish[i]) tankStep(tank, tank.fish[i], i, dt, view, R);
+
+    // 装饰的小动画；气泡石平时也会自己冒泡泡
+    var tk = tankState(), decos = tk && Array.isArray(tk.decos) ? tk.decos : [];
+    for (var id in tank.anims) {
+      if (!Object.prototype.hasOwnProperty.call(tank.anims, id)) continue;
+      var an = tank.anims[id];
+      an.t += dt;
+      if (an.t >= an.dur) delete tank.anims[id];
+    }
+    tank.bubT -= dt;
+    if (tank.bubT <= 0) {
+      tank.bubT = rand(0.9, 1.6);
+      for (i = 0; i < decos.length; i++) {
+        if (decos[i] && decos[i].id === 'bubbler') tankBubble(tank, tankDecoX(decos[i], R), R.floor - decoDim('bubbler')[0] * decoDim('bubbler')[1] * decoS('bubbler', R, s) * 0.9, s, 0);
+      }
+    }
+
+    for (i = 0, w = 0; i < tank.fx.length; i++) {
+      p = tank.fx[i];
+      p.age += dt;
+      if (p.age > 0) {
+        if (p.vx) p.x += p.vx * dt;
+        if (p.vy) p.y += p.vy * dt;
+        if (p.g) p.vy += p.g * dt;
+        if (p.kind === 'bub' && p.y < R.y - 20 * s) p.age = p.life;      // 泡泡升到水面就没了
+      }
+      if (p.age < p.life) tank.fx[w++] = p;
+    }
+    tank.fx.length = w;
+  }
+
+  function tankDraw(ctx, tank, view, t) {
+    var s = view.s, R = tankRect(view), i, f, q, p;
+    BUBBLE_OPTS.style = 'plain'; BUBBLE_OPTS.level = 1; BUBBLE_OPTS.shield = false;
+
+    // 鱼食：一小撮颗粒
+    for (i = 0; i < tank.food.length; i++) {
+      q = tank.food[i];
+      var fa = (1 - clamp(q.fade, 0, 1)) * clamp(q.t / 0.15, 0, 1);
+      for (var g = 0; g < 5; g++) {
+        var ga = q.seed * 20 + g * 2.4, gr = (g ? 7 : 0) * s * (1 + 0.25 * Math.sin(q.t * 3 + g));
+        fbCircle(ctx, q.x + Math.cos(ga) * gr, q.y + Math.sin(ga) * gr * 0.7, (g % 2 ? 3.2 : 4) * s, g % 2 ? '#ffb86b' : '#e8894a', null, fa);
+      }
+    }
+
+    // 装饰：在生物后面
+    var tk = tankState(), decos = tk && Array.isArray(tk.decos) ? tk.decos : [];
+    for (i = 0; i < decos.length; i++) {
+      var d = decos[i];
+      if (!d || d.id === undefined) continue;
+      var an = tank.anims[d.id];
+      art('drawDeco', ctx, d.id, tankDecoX(d, R), R.floor, decoDim(d.id)[0] * decoS(d.id, R, s), t, an ? clamp(an.t / an.dur, 0, 1) : 0);   // 美术未就绪时跳过
+    }
+
+    // 生物
+    for (i = 0; i < tank.fish.length; i++) {
+      f = tank.fish[i];
+      if (!f) continue;
+      var o = f.opts, posing = cheerPose(f), k = f.pop < 1 ? 0.3 + 0.7 * smooth01(f.pop) : 1;
+      o.effort = clamp(num(f.effort, 0), 0, 1);
+      o.happy = f.happyT > 0 || posing;
+      o.puff = CH.puff; o.tuck = CH.tuck;
+      ctx.save();
+      try {
+        ctx.translate(f.x + CH.dx, f.y + CH.dy);
+        if (CH.rot) ctx.rotate(CH.rot);
+        if (CH.sx !== 1 || CH.sy !== 1 || k !== 1) ctx.scale(CH.sx * k, CH.sy * k);
+        paintFish(ctx, f, 0, 0, t, o);
+      } catch (err) { warnOnce('tankDraw', err); }
+      ctx.restore();
+    }
+
+    // 爱心、闪光、小泡泡
+    for (i = 0; i < tank.fx.length; i++) {
+      p = tank.fx[i];
+      if (p.age <= 0) continue;
+      if (p.kind === 'heart' && !(Game.Art && typeof Game.Art.drawHeart === 'function')) {
+        var hu = clamp(p.age / p.life, 0, 1);
+        fbCircle(ctx, p.x, p.y, p.r * 0.5, '#ff7fa8', null, hu > 0.6 ? (1 - hu) / 0.4 : 1);
+      } else paintParticle(ctx, p, t);
+    }
+  }
+
+  function tankFishAt(tank, x, y, view) {
+    var best = -1, bestD = Infinity, s = view.s;
+    for (var i = 0; i < tank.fish.length; i++) {
+      var f = tank.fish[i];
+      if (!f) continue;
+      var d = Math.sqrt((x - f.x) * (x - f.x) + (y - f.y) * (y - f.y)), reach = Math.max(f.r * 1.3, 46 * s);
+      if (d <= reach && d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+  }
+
+  function tankDecoAt(tank, x, y, view) {
+    var tk = tankState(), decos = tk && Array.isArray(tk.decos) ? tk.decos : [];
+    var R = tankRect(view), s = view.s;
+    for (var i = decos.length - 1; i >= 0; i--) {
+      var d = decos[i];
+      if (!d) continue;
+      var ds = decoS(d.id, R, s), dm = decoDim(d.id), hh = dm[0] * dm[1] * ds, hw = Math.max(dm[0] * dm[2] * ds * 0.5, 36 * s);
+      if (Math.abs(x - tankDecoX(d, R)) <= hw && y <= R.floor + 14 * s && y >= R.floor - Math.max(hh, 60 * s)) return d.id;
+    }
+    return null;
+  }
+
+  function tankDrop(tank, x, y, view) {
+    if (tank.food.length >= TANK_FOOD_MAX) return false;
+    var R = tankRect(view), s = view.s;
+    tank.food.push({
+      x: clamp(num(x, R.x + R.w / 2), R.x + 12 * s, R.x + R.w - 12 * s),
+      y: clamp(num(y, R.y), R.y + 6 * s, R.floor - 14 * s),
+      t: 0, rest: 0, fade: 0, seed: Math.random()
+    });
+    return true;
+  }
+
+  function tankTrick(tank, index, view) {
+    var f = tank.fish[index];
+    if (!f) return false;
+    var anim = 'wiggle', list = f.type.react;
+    for (var i = 0; Array.isArray(list) && i < list.length; i++) {
+      var r = list[i];
+      if (r && r.kind === 'cheer' && r.on === 'catch' && CHEER_DUR[r.anim]) { anim = r.anim; break; }
+    }
+    f.cheer = { anim: anim, t: 0, dur: CHEER_DUR[anim] };
+    f.happyT = Math.max(f.happyT, 1.2);
+    var s = validView(view) ? view.s : (validView(Game.view) ? Game.view.s : 1);
+    tankHeart(tank, f, s);
+    if (anim === 'spout') {
+      for (i = 0; i < 8; i++) {
+        tankFx(tank, { kind: 'sparkle', x: f.x + rand(-0.1, 0.1) * f.r, y: f.y - f.r * 0.8, vx: rand(-40, 40) * s, vy: -rand(220, 340) * s, g: 620 * s, r: rand(7, 11) * s, color: i % 3 ? '#9fe3ff' : '#ffffff', age: 0, life: rand(0.5, 0.8) });
+      }
+    }
+    return true;
+  }
+
+  function tankDecoAnim(tank, decoId, view) {
+    var tk = tankState(), decos = tk && Array.isArray(tk.decos) ? tk.decos : [], d = null, i;
+    for (i = 0; i < decos.length; i++) if (decos[i] && decos[i].id === decoId) { d = decos[i]; break; }
+    if (!d) return false;
+    tank.anims[decoId] = { t: 0, dur: decoId === 'chest' ? 1.6 : (decoId === 'bubbler' ? 1.8 : 1.1) };
+    var v = validView(view) ? view : Game.view;
+    if (!validView(v)) return true;
+    var R = tankRect(v), s = v.s, x = tankDecoX(d, R), dm = decoDim(decoId), ds = decoS(decoId, R, s), hh = dm[0] * dm[1] * ds, ww = dm[0] * dm[2] * ds;
+    if (decoId === 'bubbler') for (i = 0; i < 9; i++) tankBubble(tank, x, R.floor - hh * 0.9, s, i * 0.12);
+    else if (decoId === 'chest') for (i = 0; i < 4; i++) tankBubble(tank, x, R.floor - hh * 0.8, s, 0.25 + i * 0.15);
+    else {
+      for (i = 0; i < 5; i++) {
+        tankFx(tank, { kind: 'sparkle', x: x + rand(-0.4, 0.4) * ww, y: R.floor - rand(0.4, 0.95) * hh, vx: rand(-30, 30) * s, vy: -rand(30, 80) * s, g: 0, r: rand(7, 11) * s, color: pick(SPARKLE_COLORS), age: -i * 0.05, life: rand(0.4, 0.7) });
+      }
+    }
+    return true;
+  }
+
+
   var Entities = {
     create: function () {
       return {
@@ -3377,6 +3927,9 @@
       handleResize(world, view);
       placeLauncher(world, view);
       world.launcher.recoil = Math.max(0, world.launcher.recoil - dt * 4);
+
+      if (night()) { nightNow = num(t, 0); updateNight(world, dt, view); return; }   // v15 晚安：只剩"游到下方睡着"
+      if (world.night) wakeWorld(world);
 
       // 速度倍率：难度立即生效；冰雪花平滑地慢下来 / 恢复
       var frozen = fx('freeze');
@@ -3584,7 +4137,7 @@
       BUBBLE_OPTS.shield = !!fx('shield');
 
       // 捕获大家伙后的极轻微镜头晃动（≤ 6*s 像素、0.3 秒）
-      var shaking = world.shake > 0;
+      var shaking = world.shake > 0 && !quiet(), asleep = night();   // 安静海洋：不晃屏幕
       if (shaking) {
         var amp = Math.min(6 * view.s, 6) * (world.shake / 0.3);
         ctx.save();
@@ -3632,7 +4185,7 @@
       if (Game.state && Game.state.scene === 'title') {
         // 不画
       } else {
-        var magnet = fx('magnet');
+        var magnet = asleep ? null : fx('magnet');
         if (magnet) drawMagnetGlow(ctx, world, view, t, magnet);
         // 贝壳外观跟等级；生效中的"作用于贝壳"的持续型道具挂在贝壳上（v10）
         LAUNCHER_OPTS.tier = gearOf('shell');
@@ -3647,13 +4200,14 @@
         }
         var stunD = debuff('stun');
         LAUNCHER_OPTS.stunned = stunD ? clamp(stunD.left / 0.3, 0, 1) : 0;   // 被电麻：最后 0.3 秒渐渐恢复
+        LAUNCHER_OPTS.sleep = asleep ? clamp(num(world.night, 0) * 2.5, 0, 1) : 0;   // v15 晚安：贝壳慢慢闭眼
         if (!art('drawLauncher', ctx, L.x, L.y, L.angle, t, L.recoil, LAUNCHER_OPTS)) {
           fbCircle(ctx, L.x, L.y, 44 * view.s * (1 - 0.12 * L.recoil), '#ffb6c9', '#ffffff', 1);
           fbCircle(ctx, L.x + Math.cos(L.angle) * 34 * view.s, L.y + Math.sin(L.angle) * 34 * view.s, 14 * view.s, '#ffffff', null, 0.9);
         }
       }
 
-      if (!(Game.state && Game.state.scene === 'title')) drawLauncherDebuffs(ctx, world, view, t);
+      if (!asleep && !(Game.state && Game.state.scene === 'title')) drawLauncherDebuffs(ctx, world, view, t);
 
       // 泡泡
       for (i = 0; i < world.bubbles.length; i++) {
@@ -3700,7 +4254,7 @@
           paintFish(ctx, f, 0, 0, t, posing ? CHEER_OPTS : HAPPY_OPTS);
         } catch (err) { warnOnce('drawCaught', err); }
         ctx.restore();
-        if (!f.pk || f.pk.lead === f) paintBubbleX(ctx, f.x + f.ox, f.y + f.oy, shownR(f), t, 1, 1, 0, clamp(num(f.flash, 0), 0, 1));   // 一泡多鱼：只有领头身上画那个大泡泡
+        if (!f.pk || f.pk.lead === f) paintBubbleX(ctx, f.x + f.ox, f.y + f.oy, shownR(f), t, 1, 1, 0, quiet() ? 0 : clamp(num(f.flash, 0), 0, 1));   // 一泡多鱼：只有领头身上画那个大泡泡
       }
 
       // 粒子
@@ -3710,11 +4264,11 @@
       if (world.snowA > 0.01) art('drawSnow', ctx, view.w, view.h, t, world.snowA);
 
       // 大家伙的进度图标
-      for (i = 0; i < world.fishes.length; i++) {
+      for (i = 0; !asleep && i < world.fishes.length; i++) {
         if (world.fishes[i].big) drawPips(ctx, world.fishes[i], view);
       }
 
-      drawHint(ctx, world, view, t);
+      if (!asleep) drawHint(ctx, world, view, t);
       if (shaking) ctx.restore();
 
       // 墨和黑暗：盖在整个世界之上、UI 之下（v11）
@@ -3763,6 +4317,33 @@
       f.shiny = !!(opts && opts.shiny);
       setSkin(f);
       return f;
+    },
+
+    /* ── v15 小鱼缸：tank 为 tankCreate() 的运行时对象（main 持有，Game.tankWorld），内容跟着 Game.state.tank ── */
+    tankCreate: function () {
+      return { fish: [], food: [], fx: [], anims: {}, bubT: 1, n: 0 };
+    },
+    tankSync: function (tank, view) { if (tank && validView(view)) tankSync(tank, view); },
+    tankUpdate: function (tank, dt, t, view) {
+      if (!tank || !validView(view)) return;
+      tankUpdate(tank, clamp(num(dt, 0), 0, 0.1), t, view);
+    },
+    tankDraw: function (ctx, tank, view, t) { if (ctx && tank && validView(view)) tankDraw(ctx, tank, view, t); },
+    tankFishAt: function (tank, x, y, view) { return tank && validView(view) && isFinite(x) && isFinite(y) ? tankFishAt(tank, x, y, view) : -1; },
+    tankDecoAt: function (tank, x, y, view) { return tank && validView(view) && isFinite(x) && isFinite(y) ? tankDecoAt(tank, x, y, view) : null; },
+    tankDrop: function (tank, x, y, view) { return tank && validView(view) ? tankDrop(tank, x, y, view) : false; },
+    tankTrick: function (tank, index, view) { return tank ? tankTrick(tank, index, view) : false; },
+    tankDecoAnim: function (tank, decoId, view) { return tank ? tankDecoAnim(tank, decoId, view) : false; },
+    /** 缸内水域 { x, y, w, h, floor }（复用对象，别长期持有）：装饰的屏幕位置 = (x + deco.x × w, floor)。 */
+    tankRect: function (view) { return validView(view) ? tankRect(view) : null; },
+    /** 某个装饰画出来的尺寸（传给 Art.drawDeco 的 size，已乘 view.s）；UI 拖动时自己画"跟手"的那个可以用。 */
+    tankDecoSize: function (id, view) { return validView(view) ? decoDim(id)[0] * decoS(id, tankRect(view), view.s) : decoDim(id)[0]; },
+    /** 装饰的屏幕 x ↔ 存档里的 0~1。 */
+    tankDecoX: function (frac, view) { return validView(view) ? tankDecoX({ x: frac }, tankRect(view)) : 0; },
+    tankDecoFrac: function (x, view) {
+      if (!validView(view)) return 0.5;
+      var R = tankRect(view);
+      return clamp(((num(x, 0) - R.x) / Math.max(1, R.w) - 0.06) / 0.88, 0, 1);
     },
 
     react: function (world, type, on, x, y, view) {

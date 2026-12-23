@@ -72,8 +72,19 @@
     // v14：见过的配色 { [typeId]: 位掩码 }（第 0 位 = 原色）、抓到闪亮版的次数 { [typeId]: n }；都存档
     variants: {},
     shiny: {},
-    albumVariant: 0
+    albumVariant: 0,
+    // v15：小鱼缸 { fish: [{ id, variant, love }], decos: [{ id, x }], owned: { [decoId]: true } }，随存档保存
+    tank: { fish: [], decos: [], owned: {} },
+    // v15：游玩记录 { 'YYYY-MM-DD': 秒 }（最近 14 天）、每天认识的新朋友 { 日期: [typeId...] }（最近 7 天）
+    playLog: {},
+    dayFriends: {},
+    // v15：家长区的选项（quiet 在这里永远是布尔：没有手动选过时跟随系统的"减少动态效果"）
+    prefs: prefsDefault(),
+    parentOpen: false
   });
+  Game.prefs = function () { return state.prefs; };
+  /** 今天的日期 'YYYY-MM-DD'（本地），state.playLog / state.dayFriends 的 key。 */
+  Game.today = function () { return todayKey(); };
 
   /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
   function gearMax(what) {
@@ -210,6 +221,17 @@
   var lastVariantSay = -99;
   var catchTimes = [];            // 最近几秒的捕获时刻（音乐的热闹程度用）
   var intensityTick = 0;
+  // v15：小鱼缸、家长区、晚安
+  var tankWorld = null;           // 鱼缸的运行时对象（Entities.tankCreate()），与 world 分开，切场景时保留
+  var tankFrom = 'title';         // 进鱼缸之前的场景
+  var tankSeen = false;           // 存档里是否进过鱼缸（第一次进入说 'ui.tank'）
+  var tankMem = {};               // 每种生物攒下的 love（移出鱼缸再放回来不清零）
+  var tankDirty = false, tankSaveT = 0;
+  var lastFeedAt = -99, lastGrowSay = -99;
+  var petAt = {}, introAt = {};   // 每种生物上一次"摸摸加 love" / 说自我介绍的游戏时间
+  var quietChosen = null;         // 家长手动选的安静海洋（null = 跟随系统）
+  var dayKey = '';                // 今天的日期（每秒刷新一次）
+  var dayTick = 0, logSaveT = 0;
 
   /** v14：音乐里的铃片对位层 —— 每秒按最近 5 秒的捕获数设一次；不在玩时为 0。 */
   function pushIntensity(force) {
@@ -253,19 +275,247 @@
     return V && typeof V === 'object' ? V : null;
   }
 
+  /* ───────────── 家长区的选项（v15） ───────────── */
+
+  function restOptions() {
+    var o = Game.CONFIG && Game.CONFIG.REST_OPTIONS;
+    return Array.isArray(o) && o.length ? o : [0, 10, 15, 20, 30];
+  }
+
+  function validRest(v) { return typeof v === 'number' && isFinite(v) && restOptions().indexOf(v) >= 0; }
+
+  function prefsDefault() {
+    var d = Game.CONFIG && Game.CONFIG.PREFS_DEFAULT;
+    if (!d || typeof d !== 'object') d = {};
+    return {
+      restMinutes: validRest(d.restMinutes) ? d.restMinutes : cfgNum('REST_REMINDER_MINUTES', 15),
+      restMode: d.restMode === 'goodnight' ? 'goodnight' : 'remind',
+      music: d.music !== false, sfx: d.sfx !== false, voice: d.voice !== false,
+      quiet: d.quiet === true
+    };
+  }
+
+  /** 系统的"减少动态效果"。 */
+  function systemQuiet() {
+    try {
+      if (typeof window.matchMedia !== 'function') return false;
+      var mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      return !!(mq && mq.matches);
+    } catch (e) { return false; }
+  }
+
+  /** quietChosen 为 null（没手动选过）时跟随系统。 */
+  function applyQuiet() { state.prefs.quiet = quietChosen === null ? systemQuiet() : quietChosen; }
+
+  function pushVolumes() {
+    call('Audio', 'setVolumes', { music: state.prefs.music, sfx: state.prefs.sfx, voice: state.prefs.voice });
+  }
+
+  /** 校验并写入一个选项；非法返回 false（不存档、不通知 Audio）。 */
+  function assignPref(key, value) {
+    var p = state.prefs;
+    if (key === 'restMinutes') { if (!validRest(value)) return false; p.restMinutes = value; }
+    else if (key === 'restMode') { if (value !== 'remind' && value !== 'goodnight') return false; p.restMode = value; }
+    else if (key === 'music' || key === 'sfx' || key === 'voice') { if (typeof value !== 'boolean') return false; p[key] = value; }
+    else if (key === 'quiet') { if (value !== null && typeof value !== 'boolean') return false; quietChosen = value; applyQuiet(); }
+    else return false;
+    return true;
+  }
+
   function loadSettings() {
+    var def = Game.CONFIG && Game.CONFIG.PREFS_DEFAULT;
+    quietChosen = def && typeof def.quiet === 'boolean' ? def.quiet : null;
     try {
       var raw = window.localStorage.getItem(SETTINGS_KEY);
-      if (!raw) return;
-      var data = JSON.parse(raw);
-      if (data && typeof data === 'object' && validDifficulty(data.difficulty)) state.difficulty = data.difficulty;
-    } catch (e) { /* 损坏或不可用：用默认难度 */ }
+      var data = raw ? JSON.parse(raw) : null;
+      if (data && typeof data === 'object') {
+        if (validDifficulty(data.difficulty)) state.difficulty = data.difficulty;
+        var pr = data.prefs;
+        if (pr && typeof pr === 'object') {
+          var keys = ['restMinutes', 'restMode', 'music', 'sfx', 'voice', 'quiet'];
+          for (var i = 0; i < keys.length; i++) if (Object.prototype.hasOwnProperty.call(pr, keys[i])) assignPref(keys[i], pr[keys[i]]);
+        }
+      }
+    } catch (e) { /* 损坏或不可用：用默认值 */ }
+    applyQuiet();
   }
 
   function saveSettings() {
     try {
-      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({ difficulty: state.difficulty }));
+      var p = state.prefs;
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+        difficulty: state.difficulty,
+        prefs: { restMinutes: p.restMinutes, restMode: p.restMode, music: p.music, sfx: p.sfx, voice: p.voice, quiet: quietChosen }
+      }));
     } catch (e) { /* ignore */ }
+  }
+
+  /* ───────────── 日期、游玩记录（v15） ───────────── */
+
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function dateKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function todayKey() { return dateKey(new Date()); }
+  var DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+  /** 只保留最近 days 天（含今天）的记录。 */
+  function pruneDays(map, days) {
+    var d = new Date();
+    d.setDate(d.getDate() - (days - 1));
+    var cut = dateKey(d);
+    for (var k in map) if (Object.prototype.hasOwnProperty.call(map, k) && (!DATE_RE.test(k) || k < cut)) delete map[k];
+  }
+
+  function refreshDay() {
+    var k = todayKey();
+    if (k === dayKey) return;
+    dayKey = k;
+    pruneDays(state.playLog, 14);
+    pruneDays(state.dayFriends, 7);
+  }
+
+  /** 第一次抓到某种生物：记到今天的新朋友里。 */
+  function noteFriend(id) {
+    refreshDay();
+    var list = state.dayFriends[dayKey];
+    if (!Array.isArray(list)) list = state.dayFriends[dayKey] = [];
+    if (list.indexOf(id) < 0) list.push(id);
+  }
+
+  /* ───────────── 小鱼缸的数据（v15） ───────────── */
+
+  function tankCfg() {
+    var T = Game.CONFIG && Game.CONFIG.TANK;
+    return T && typeof T === 'object' ? T : {};
+  }
+  function tankSlots() { return Math.max(1, Math.floor(posNum(tankCfg().slots, 6))); }
+  function tankMaxDecos() { return Math.max(1, Math.floor(posNum(tankCfg().maxDecos, 8))); }
+
+  function decoDef(id) {
+    try { if (typeof Game.decoById === 'function') return Game.decoById(id) || null; } catch (e) { warnOnce('decoById', e); }
+    var d = tankCfg().decos;
+    for (var i = 0; Array.isArray(d) && i < d.length; i++) if (d[i] && d[i].id === id) return d[i];
+    return null;
+  }
+
+  /** 能放进鱼缸的：已收集、非 big。 */
+  function tankable(id) {
+    var d = fishDef(id);
+    return !!d && !d.big && state.caught[id] > 0;
+  }
+
+  function tankIndex(id) {
+    var f = state.tank.fish;
+    for (var i = 0; i < f.length; i++) if (f[i] && f[i].id === id) return i;
+    return -1;
+  }
+
+  function decoIndex(id) {
+    var d = state.tank.decos;
+    for (var i = 0; i < d.length; i++) if (d[i] && d[i].id === id) return i;
+    return -1;
+  }
+
+  function tankLevelOf(love) {
+    var g = tankCfg().grow, lv = 0;
+    for (var i = 0; Array.isArray(g) && i < g.length; i++) if (love >= g[i]) lv = i + 1;
+    return lv;
+  }
+
+  /** 从见过的颜色里随机取一套（没有记录时为原色）。 */
+  function randomSeenVariant(id) {
+    var mask = state.variants[id] || 1, list = [];
+    for (var v = 0; v <= 30; v++) if (mask & (1 << v)) list.push(v);
+    return list.length ? list[(Math.random() * list.length) | 0] : 0;
+  }
+
+  /** 新装饰自动找个空一点的位置。 */
+  function freeDecoX() {
+    var d = state.tank.decos, best = 0.5, bestGap = -1;
+    var cand = [0.5, 0.3, 0.7, 0.15, 0.85, 0.4, 0.6, 0.22, 0.78, 0.08, 0.92];
+    for (var i = 0; i < cand.length; i++) {
+      var gap = 1;
+      for (var j = 0; j < d.length; j++) if (d[j]) gap = Math.min(gap, Math.abs(d[j].x - cand[i]));
+      if (gap > bestGap + 1e-9) { bestGap = gap; best = cand[i]; }
+    }
+    return best;
+  }
+
+  function clampDecoX(x) { return Math.max(0.05, Math.min(0.95, x)); }
+
+  function syncTank() {
+    if (!tankWorld) tankWorld = Game.tankWorld = call('Entities', 'tankCreate') || null;
+    if (tankWorld) call('Entities', 'tankSync', tankWorld, Game.view);
+  }
+
+  /** 鱼缸有改动：最多每 2 秒存一次（切后台 / 离开鱼缸时立即存）。 */
+  function tankTouched() {
+    if (!tankDirty) { tankDirty = true; tankSaveT = 2; }
+  }
+
+  function tankActive() { return state.scene === 'tank' && !state.settingsOpen && !state.restReminder; }
+
+  /** love 加 1，长大一级时播音效 / 语音（闪光由 Entities 自己发现并播放）。 */
+  function addLove(ent) {
+    var before = tankLevelOf(ent.love || 0);
+    ent.love = Math.min(9999, (ent.love || 0) + 1);
+    tankMem[ent.id] = ent.love;
+    if (tankLevelOf(ent.love) > before) {
+      call('Audio', 'play', 'grow');
+      if (t - lastGrowSay >= 20) { lastGrowSay = t; call('Audio', 'say', 'ui.grow', { priority: 0, delay: 0.3 }); }
+    }
+    tankTouched();
+  }
+
+  function loadTank(data) {
+    var tk = data.tank, i, k, e;
+    if (tk && typeof tk === 'object') {
+      var ow = tk.owned;
+      if (ow && typeof ow === 'object') for (k in ow) if (Object.prototype.hasOwnProperty.call(ow, k) && ow[k] === true && decoDef(k)) state.tank.owned[k] = true;
+      var mem = tk.mem;
+      if (mem && typeof mem === 'object') for (k in mem) if (Object.prototype.hasOwnProperty.call(mem, k) && fishDef(k) && typeof mem[k] === 'number' && mem[k] >= 1 && isFinite(mem[k])) tankMem[k] = Math.min(9999, Math.floor(mem[k]));
+      for (i = 0; Array.isArray(tk.fish) && i < tk.fish.length && state.tank.fish.length < tankSlots(); i++) {
+        e = tk.fish[i];
+        if (!e || typeof e !== 'object' || !tankable(e.id) || tankIndex(e.id) >= 0) continue;
+        var v = typeof e.variant === 'number' && e.variant >= 1 && e.variant <= 30 ? Math.floor(e.variant) : 0;
+        if (v > 0 && !((state.variants[e.id] || 0) & (1 << v))) v = 0;     // 只能是见过的颜色
+        var love = typeof e.love === 'number' && isFinite(e.love) && e.love > 0 ? Math.min(9999, Math.floor(e.love)) : 0;
+        state.tank.fish.push({ id: e.id, variant: v, love: love });
+      }
+      for (i = 0; Array.isArray(tk.decos) && i < tk.decos.length && state.tank.decos.length < tankMaxDecos(); i++) {
+        e = tk.decos[i];
+        if (!e || typeof e !== 'object' || !state.tank.owned[e.id] || decoIndex(e.id) >= 0) continue;
+        state.tank.decos.push({ id: e.id, x: clampDecoX(typeof e.x === 'number' && isFinite(e.x) ? e.x : 0.5) });
+      }
+      if (tk.seen === true) tankSeen = true;
+    }
+    var pl = data.playLog;
+    if (pl && typeof pl === 'object' && !Array.isArray(pl)) {
+      for (k in pl) if (Object.prototype.hasOwnProperty.call(pl, k) && DATE_RE.test(k) && typeof pl[k] === 'number' && isFinite(pl[k]) && pl[k] > 0) state.playLog[k] = Math.min(86400, pl[k]);
+    }
+    var df = data.dayFriends;
+    if (df && typeof df === 'object' && !Array.isArray(df)) {
+      for (k in df) {
+        if (!Object.prototype.hasOwnProperty.call(df, k) || !DATE_RE.test(k) || !Array.isArray(df[k])) continue;
+        var list = [];
+        for (i = 0; i < df[k].length; i++) if (fishDef(df[k][i]) && list.indexOf(df[k][i]) < 0) list.push(df[k][i]);
+        if (list.length) state.dayFriends[k] = list;
+      }
+    }
+    pruneDays(state.playLog, 14);
+    pruneDays(state.dayFriends, 7);
+  }
+
+  function tankSaveData() {
+    var f = [], d = [], i, e;
+    for (i = 0; i < state.tank.fish.length; i++) { e = state.tank.fish[i]; if (e) f.push({ id: e.id, variant: e.variant || 0, love: e.love || 0 }); }
+    for (i = 0; i < state.tank.decos.length; i++) { e = state.tank.decos[i]; if (e) d.push({ id: e.id, x: Math.round(e.x * 1000) / 1000 }); }
+    return { fish: f, decos: d, owned: state.tank.owned, mem: tankMem, seen: tankSeen };
+  }
+
+  function playLogData() {
+    var o = {};
+    for (var k in state.playLog) if (Object.prototype.hasOwnProperty.call(state.playLog, k)) o[k] = Math.round(state.playLog[k]);
+    return o;
   }
 
   function loadSave() {
@@ -319,6 +569,8 @@
           if (typeof vv === 'number' && isFinite(vv) && vv >= 1) state[maps[mi][0]][vk] = Math.min(maps[mi][1], Math.floor(vv));
         }
       }
+      // v15：小鱼缸、游玩记录、每天的新朋友；旧存档没有时为空
+      loadTank(data);
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
@@ -328,8 +580,11 @@
         stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped,
         level: { n: state.level.n, stars: state.level.stars },
         gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') },
-        variants: state.variants, shiny: state.shiny
+        variants: state.variants, shiny: state.shiny,
+        tank: tankSaveData(), playLog: playLogData(), dayFriends: state.dayFriends
       }));
+      tankDirty = false;
+      logSaveT = 0;
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
   }
 
@@ -439,6 +694,169 @@
       playTime = 0;
     },
 
+    /* ── v15：家长区 ── */
+
+    /** 进入家长面板（盖在设置面板上；UI 负责"按住 3 秒"的门）。 */
+    openParent: function () {
+      if (!state.settingsOpen) Game.actions.openSettings();
+      if (state.parentOpen) return;
+      state.parentOpen = true;
+      refreshDay();
+      resetPointers();
+      call('Audio', 'play', 'page');
+    },
+
+    closeParent: function () {
+      if (!state.parentOpen) return;
+      state.parentOpen = false;
+      resetPointers();
+      call('Audio', 'play', 'page');
+    },
+
+    /** key ∈ restMinutes | restMode | music | sfx | voice | quiet；非法值忽略（返回 false）；立即生效并存档。 */
+    setPref: function (key, value) {
+      var before = state.prefs.restMinutes;
+      if (!assignPref(key, value)) return false;
+      saveSettings();
+      if (key === 'music' || key === 'sfx' || key === 'voice') pushVolumes();
+      if (key === 'restMinutes' && value !== before) playTime = 0;   // 改了休息时间：从现在重新计时
+      call('Audio', 'play', 'tap');
+      return true;
+    },
+
+    /** 晚安画面里家长按住月亮 3 秒（UI 负责计时）：回到标题页，重新计时，停摇篮曲、恢复音乐。 */
+    wakeUp: function () {
+      if (state.scene !== 'goodnight') return;
+      state.scene = 'title';
+      playTime = 0;
+      call('Audio', 'stopVoice');
+      call('Audio', 'stopLullaby');
+      if (musicWanted) call('Audio', 'startMusic');
+      var fresh = call('Entities', 'create');      // 睡着的生物不带回来：海里重新开始
+      if (fresh) { world = fresh; Game.world = world; }
+      resetPointers();
+      call('Audio', 'play', 'page');
+    },
+
+    /* ── v15：小鱼缸 ── */
+
+    openTank: function () {
+      if (state.scene === 'tank' || state.scene === 'goodnight') return;
+      tankFrom = state.scene;
+      state.scene = 'tank';
+      pushIntensity(0);
+      resetPointers();
+      syncTank();
+      musicWanted = true;
+      call('Audio', 'startMusic');
+      requestWakeLock();
+      call('Audio', 'play', 'page');
+      if (!tankSeen) {
+        tankSeen = true;
+        call('Audio', 'say', 'ui.tank', { priority: 1, delay: 0.3 });
+        save();
+      }
+    },
+
+    closeTank: function () {
+      if (state.scene !== 'tank') return;
+      state.scene = (tankFrom === 'play' || tankFrom === 'album') ? tankFrom : 'title';
+      resetPointers();
+      call('Audio', 'stopVoice');
+      call('Audio', 'play', 'page');
+      if (tankDirty) save();
+    },
+
+    /** 加入 / 移出鱼缸。已在缸里 → 移出；不在且没满 → 加入（颜色随机取一套见过的）。返回是否有变化。 */
+    tankToggle: function (id) {
+      var i = tankIndex(id);
+      if (i >= 0) {
+        state.tank.fish.splice(i, 1);
+        call('Audio', 'play', 'tap');
+      } else {
+        if (!tankable(id) || state.tank.fish.length >= tankSlots()) return false;
+        state.tank.fish.push({ id: id, variant: randomSeenVariant(id), love: tankMem[id] > 0 ? tankMem[id] : 0 });
+        call('Audio', 'play', 'place');
+      }
+      syncTank();
+      save();
+      return true;
+    },
+
+    /** 在 (x, y) 撒一小撮鱼食：同一时刻最多 3 撮（Entities 管）、间隔 ≥ 0.8 秒。 */
+    tankFeed: function (x, y) {
+      if (!tankActive() || !tankWorld || t - lastFeedAt < 0.8) return false;
+      if (call('Entities', 'tankDrop', tankWorld, x, y, Game.view) !== true) return false;
+      lastFeedAt = t;
+      call('Audio', 'play', 'feed');
+      return true;
+    },
+
+    /** 摸了第 index 只：小动作 + 爱心 + love（同一只每 2 秒最多加一次）；每 30 秒最多说一次自我介绍。 */
+    tankPet: function (index) {
+      var ent = state.tank.fish[index];
+      if (!ent || !tankActive()) return false;
+      if (tankWorld) call('Entities', 'tankTrick', tankWorld, index, Game.view);
+      call('Audio', 'play', 'pet');
+      if (!(t - petAt[ent.id] < 2)) { petAt[ent.id] = t; addLove(ent); }
+      if (!(t - introAt[ent.id] < 30)) { introAt[ent.id] = t; call('Audio', 'say', 'intro.' + ent.id, { priority: 0, delay: 0.2 }); }
+      return true;
+    },
+
+    /** Entities 通知：第 index 只吃到了一撮鱼食。 */
+    onTankEat: function (index) {
+      var ent = state.tank.fish[index];
+      if (ent) addLove(ent);
+    },
+
+    /** 买装饰：星星够 → 扣星星（本关进度不变）、永久拥有、放得下就自动摆上。 */
+    tankBuy: function (decoId) {
+      var def = decoDef(decoId);
+      if (!def || state.tank.owned[decoId]) return false;
+      var price = Math.max(0, Math.floor(Number(def.price) || 0));
+      if (state.stars < price) return false;
+      state.stars -= price;
+      syncShown();
+      state.tank.owned[decoId] = true;
+      if (state.tank.decos.length < tankMaxDecos()) state.tank.decos.push({ id: decoId, x: freeDecoX() });
+      call('Audio', 'play', 'buy');
+      call('Audio', 'say', 'ui.deco', { priority: 0, delay: 0.3 });
+      save();
+      return true;
+    },
+
+    /** 摆放或移动一个已拥有的装饰（x 为 0~1；省略时自动找位置）。 */
+    tankPlace: function (decoId, x) {
+      if (!state.tank.owned[decoId] || !decoDef(decoId)) return false;
+      var i = decoIndex(decoId), ok = typeof x === 'number' && isFinite(x);
+      if (i >= 0) {
+        if (ok) state.tank.decos[i].x = clampDecoX(x);
+      } else {
+        if (state.tank.decos.length >= tankMaxDecos()) return false;
+        state.tank.decos.push({ id: decoId, x: ok ? clampDecoX(x) : freeDecoX() });
+      }
+      call('Audio', 'play', 'place');
+      save();
+      return true;
+    },
+
+    tankRemove: function (decoId) {
+      var i = decoIndex(decoId);
+      if (i < 0) return false;
+      state.tank.decos.splice(i, 1);
+      call('Audio', 'play', 'tap');
+      save();
+      return true;
+    },
+
+    /** 点了缸里的装饰：它自己的小动画 + 音效。 */
+    tankTapDeco: function (decoId) {
+      if (decoIndex(decoId) < 0 || !tankActive()) return false;
+      if (tankWorld) call('Entities', 'tankDecoAnim', tankWorld, decoId, Game.view);
+      call('Audio', 'play', 'decoTap', { id: decoId });
+      return true;
+    },
+
     openSettings: function () {
       if (state.settingsOpen) return;
       state.settingsOpen = true;     // 打开期间世界暂停更新（主循环里判断）
@@ -450,6 +868,7 @@
     closeSettings: function () {
       if (!state.settingsOpen) return;
       state.settingsOpen = false;
+      state.parentOpen = false;
       resetPointers();
       call('Audio', 'play', 'page');
     },
@@ -533,6 +952,7 @@
 
       state.stars += gain;
       state.caught[type.id] = (state.caught[type.id] || 0) + 1;
+      if (isNew) noteFriend(type.id);          // v15：今天认识的新朋友
       if (catchTimes.length < 64) catchTimes.push(t);
       // v14：星星飞到计数器才显示（Entities 会让 gain 颗星飞过去，每颗落袋时回调 onStarLand）
       if (world && state.scene === 'play' && has('Entities', 'flyStars')) { if (!(inFlight > 0)) flightIdle = 0; inFlight += gain; }
@@ -663,7 +1083,7 @@
       var kind = reaction.kind;
       var m = currentDifficulty().react;
       m = typeof m === 'number' && isFinite(m) ? Math.max(0, m) : 1;
-      var active = m > 0 && !state.effects.shield, took = false;
+      var active = m > 0 && !state.effects.shield && !state.prefs.quiet, took = false;   // v15 安静海洋：只播动画不生效
 
       if (kind === 'ink' && active) {
         took = setDebuff('ink', posNum(reaction.time, 3) * m);
@@ -777,6 +1197,13 @@
       for (k in state.variants) if (Object.prototype.hasOwnProperty.call(state.variants, k)) delete state.variants[k];
       for (k in state.shiny) if (Object.prototype.hasOwnProperty.call(state.shiny, k)) delete state.shiny[k];
       state.albumVariant = 0;
+      // v15：鱼缸跟着图鉴一起清空（朋友、装饰、成长）；游玩记录和今天的新朋友是给家长看的，保留
+      state.tank.fish.length = 0;
+      state.tank.decos.length = 0;
+      for (k in state.tank.owned) if (Object.prototype.hasOwnProperty.call(state.tank.owned, k)) delete state.tank.owned[k];
+      for (k in tankMem) if (Object.prototype.hasOwnProperty.call(tankMem, k)) delete tankMem[k];
+      tankSeen = false;
+      syncTank();
       inFlight = 0; flightIdle = 0; catchCombo = 0; landStep = 0;
       state.starPop = 0;
       syncShown();
@@ -960,6 +1387,27 @@
     if (!world || !has('Entities', 'event')) return false;
     return call('Entities', 'event', world, kind, Game.view) === true;
   };
+  /** v15：把已收集的前几种小型生物放进鱼缸（放满为止），返回 state.tank.fish。 */
+  debug.tankFill = function () {
+    var list = (Game.CONFIG && Game.CONFIG.FISH_TYPES) || [];
+    for (var i = 0; i < list.length && state.tank.fish.length < tankSlots(); i++) {
+      var d = list[i];
+      if (d && tankable(d.id) && tankIndex(d.id) < 0) Game.actions.tankToggle(d.id);
+    }
+    return state.tank.fish;
+  };
+  /** v15：直接设置"已经连续玩了多少秒"（快速触发休息到点）。 */
+  debug.setPlayTime = function (sec) {
+    playTime = Math.max(0, Number(sec) || 0);
+    return playTime;
+  };
+  /** v15：加 n 颗星星（不计入本关进度、不触发过关）。 */
+  debug.giveStars = function (n) {
+    state.stars = Math.max(0, state.stars + Math.floor(Number(n) || 0));
+    syncShown();
+    save();
+    return state.stars;
+  };
   debug.clearEffects = function () {
     for (var k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
   };
@@ -1033,13 +1481,53 @@
       if (!(drop.time < drop.duration)) state.itemDrop = null;
     }
 
-    if (state.scene === 'play' && !state.restReminder) {
+    // v15：鱼缸的改动节流存档
+    if (tankDirty) {
+      tankSaveT -= dt;
+      if (tankSaveT <= 0) save();
+    }
+
+    // v15：游玩计时 —— 只在 play / tank 且没有暂停时走；记到今天的游玩记录里（每 10 秒最多存一次）
+    if ((state.scene === 'play' || state.scene === 'tank') && !state.restReminder) {
       playTime += dt;
-      if (playTime >= cfgNum('REST_REMINDER_MINUTES', 15) * 60) {
-        if (!state.restReminder) call('Audio', 'say', 'ui.rest', { priority: 1, delay: 0.3 });
-        state.restReminder = true;
+      dayTick += dt;
+      if (dayTick >= 1 || !dayKey) { dayTick = 0; refreshDay(); }
+      state.playLog[dayKey] = (state.playLog[dayKey] || 0) + dt;
+      logSaveT += dt;
+      if (logSaveT >= 10) save();
+
+      // 休息到点：restMinutes 为 0 不触发；'remind' 是原来的休息提醒，'goodnight' 切到晚安画面
+      var limit = state.prefs.restMinutes * 60;
+      if (limit > 0 && playTime >= limit) {
+        if (state.prefs.restMode === 'goodnight') enterGoodnight();
+        else {
+          call('Audio', 'say', 'ui.rest', { priority: 1, delay: 0.3 });
+          state.restReminder = true;
+        }
       }
     }
+  }
+
+  /** v15 晚安：切到 'goodnight' 场景（海里的生物游到下方睡着由 Entities 做），摇篮曲替代背景音乐。 */
+  function enterGoodnight() {
+    if (state.scene === 'goodnight') return;
+    var k;
+    state.scene = 'goodnight';
+    state.restReminder = false;
+    state.celebration = null;
+    celQueue.length = 0;
+    soundQueue.length = 0;
+    state.itemDrop = null;
+    for (k in state.effects) if (Object.prototype.hasOwnProperty.call(state.effects, k)) delete state.effects[k];
+    clearDebuffs();
+    if (state.event && (state.event.kind === 'party' || state.event.kind === 'hunt')) call('Audio', 'setMood', 'calm');
+    state.event = null;
+    pushIntensity(0);
+    resetPointers();
+    call('Audio', 'stopVoice');
+    call('Audio', 'startLullaby');
+    call('Audio', 'say', 'ui.goodnight', { priority: 1, delay: 0.6 });
+    save();
   }
 
   /* ───────────── 画布 ───────────── */
@@ -1148,8 +1636,8 @@
 
   function tap(x, y) {
     var view = Game.view;
-    if (state.settingsOpen) {
-      // 设置面板打开：点击全部交给 UI（静音、语言、难度都在面板里），绝不发射泡泡
+    if (state.settingsOpen || state.parentOpen) {
+      // 设置 / 家长面板打开：点击全部交给 UI（静音、语言、难度都在面板里），绝不发射泡泡
       if (has('UI', 'handleTap')) call('UI', 'handleTap', x, y, state, view);
       else Game.actions.closeSettings();
       return;
@@ -1162,7 +1650,20 @@
       if (state.scene === 'title') { Game.actions.startPlay(); return; }
       if (state.scene === 'album') { Game.actions.closeAlbum(); return; }
     }
-    if (state.scene !== 'play' || state.restReminder || !world) return;
+    // v15：鱼缸里 UI 没有消费的点击 —— 点装饰 = 它的小动画，点生物 = 摸它，点水里 = 撒鱼食
+    if (state.scene === 'tank') {
+      if (state.restReminder || !tankWorld) return;
+      var E = Game.Entities, hitDeco = null, hitFish = -1;
+      try {
+        if (E && typeof E.tankFishAt === 'function') hitFish = E.tankFishAt(tankWorld, x, y, view);
+        if (!(hitFish >= 0) && E && typeof E.tankDecoAt === 'function') hitDeco = E.tankDecoAt(tankWorld, x, y, view);
+      } catch (e) { warnOnce('Entities.tankHit', e); }
+      if (hitFish >= 0) Game.actions.tankPet(hitFish);
+      else if (hitDeco !== null && hitDeco !== undefined) Game.actions.tankTapDeco(hitDeco);
+      else Game.actions.tankFeed(x, y);
+      return;
+    }
+    if (state.scene !== 'play' || state.restReminder || !world) return;   // 晚安画面：孩子点哪里都没有反应
     if (!has('Entities', 'shoot')) return;
     var fired = call('Entities', 'shoot', world, x, y, view);
     if (fired === 'stunned') {
@@ -1193,15 +1694,32 @@
     return isMouse ? TAP_SLOP : Math.max(10, 12 * (Game.view.s || 1));
   }
 
+  /**
+   * v15：UI 可以接管一根手指（按住 3 秒的家长按钮 / 月亮按钮、家长面板和鱼缸面板的滚动、拖动鱼缸里的装饰）：
+   *   UI.handlePointer('down', x, y, state, view, id) 返回 true → 这根手指归 UI：main 不调 handleTap、不发射，
+   *   之后它的 'move' / 'up' / 'cancel' 都转发给 handlePointer。返回 false（或 UI 没有这个接口）按原流程走：
+   *   图鉴和鱼缸里抬起时位移小于阈值才算点击（handleTap），其余场景按下即点击。
+   */
+  function uiPointer(phase, x, y, id) {
+    var m = Game.UI;
+    if (!m || typeof m.handlePointer !== 'function') return undefined;
+    try { return m.handlePointer(phase, x, y, state, Game.view, id); }
+    catch (e) { warnOnce('UI.handlePointer', e); return undefined; }
+  }
+
   function pointerDown(id, x, y, isMouse) {
     call('Audio', 'unlock');   // 必须在用户手势回调里同步调用
-    var deferred = state.scene === 'album' && !state.settingsOpen;   // 图鉴里要区分拖动与点击，点击放到抬起时判定
-    pointers[id] = { x0: x, y0: y, lastY: y, moved: 0, deferred: deferred, slop: tapSlop(isMouse) };
-    if (!deferred) tap(x, y);
+    if (pointers[id] && pointers[id].captured) uiPointer('cancel', x, y, id);   // 同一根手指没等到抬起又按下：先收尾
+    var captured = uiPointer('down', x, y, id) === true;
+    // 图鉴 / 鱼缸里要区分拖动与点击，点击放到抬起时判定
+    var deferred = !captured && (state.scene === 'album' || state.scene === 'tank') && !state.settingsOpen;
+    pointers[id] = { id: id, x0: x, y0: y, lastY: y, moved: 0, deferred: deferred, captured: captured, scene: state.scene, slop: tapSlop(isMouse) };
+    if (!deferred && !captured) tap(x, y);
   }
 
   function pointerMove(id, x, y) {
     var p = pointers[id];
+    if (p && p.captured) { uiPointer('move', x, y, id); return; }
     if (!p || !p.deferred) return;
     var dy = y - p.lastY;
     p.lastY = y;
@@ -1215,14 +1733,19 @@
     var p = pointers[id];
     if (!p) return;
     delete pointers[id];
+    if (p.captured) { uiPointer(cancelled ? 'cancel' : 'up', x, y, id); return; }
     if (cancelled || !p.deferred) return;
     p.moved = Math.max(p.moved, Math.abs(x - p.x0), Math.abs(y - p.y0));
-    if (p.moved < p.slop && state.scene === 'album') tap(x, y);
+    if (p.moved < p.slop && state.scene === p.scene && !state.settingsOpen) tap(x, y);
   }
 
-  /** 取消/失焦/切后台：丢掉所有按下中的指针，后续点击不受影响。 */
+  /** 取消/失焦/切后台/切场景：丢掉所有按下中的指针（UI 接管着的通知它"取消"），后续点击不受影响。 */
   function resetPointers() {
+    var old = pointers;
     pointers = {};
+    for (var id in old) {
+      if (Object.prototype.hasOwnProperty.call(old, id) && old[id] && old[id].captured) uiPointer('cancel', old[id].x0, old[id].y0, old[id].id);
+    }
   }
 
   function stop(e) {
@@ -1339,6 +1862,7 @@
 
   /* ───────────── 主循环 ───────────── */
 
+  var TANK_BG = { bare: true };
   var rafId = 0, lastTs = null, running = false;
   var t = 0;   // 累计游戏时间（秒），切到后台时不前进
   var safeTick = 0;
@@ -1374,9 +1898,15 @@
       var view = Game.view, w = view.w, h = view.h;
 
       // 设置面板打开时世界暂停：不推进状态、不更新实体，只照常绘制（背景动画继续）
+      // v15：鱼缸场景只更新鱼缸（海里的 world、事件导演整个停住）；休息提醒盖着时鱼缸也停
+      var inTank = state.scene === 'tank';
       if (!state.settingsOpen) {
         tickState(dt);
-        if (world) call('Entities', 'update', world, dt, t, view);
+        inTank = state.scene === 'tank';
+        if (inTank) {
+          if (!tankWorld) syncTank();
+          if (tankWorld && !state.restReminder) call('Entities', 'tankUpdate', tankWorld, dt, t, view);
+        } else if (world) call('Entities', 'update', world, dt, t, view);
       }
 
       // 每帧复位，防止某个模块出错后泄漏 transform / alpha
@@ -1386,7 +1916,7 @@
 
       var drewBg = false;
       if (has('Art', 'drawBackground')) {
-        try { Game.Art.drawBackground(ctx, w, h, t); drewBg = true; }
+        try { Game.Art.drawBackground(ctx, w, h, t, inTank ? TANK_BG : undefined); drewBg = true; }   // 鱼缸：只要水和沙
         catch (e) { warnOnce('Art.drawBackground', e); }
       }
       if (!drewBg) {
@@ -1395,7 +1925,11 @@
         drawFallbackBackground(w, h);
       }
 
-      if (world) call('Entities', 'draw', ctx, world, view, t);
+      if (inTank) {
+        if (tankWorld) call('Entities', 'tankDraw', ctx, tankWorld, view, t);
+        call('Art', 'drawTankFrame', ctx, view, t);          // 玻璃缸：必须在生物之后，它负责盖住缸外
+      }
+      else if (world) call('Entities', 'draw', ctx, world, view, t);
       call('UI', 'draw', ctx, state, view, t);
     } catch (e) {
       warnOnce('frame', e);
@@ -1445,13 +1979,15 @@
     resetPointers();
     call('Audio', 'stopVoice');
     call('Audio', 'stopMusic');
+    if (state.scene === 'goodnight') call('Audio', 'stopLullaby');
     save();
   }
 
   /** 回到前台：恢复音乐、常亮和循环；startLoop 会把 lastTs 清空，第一帧 dt = 0 不跳变。 */
   function resumeGame() {
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (!running && musicWanted) call('Audio', 'startMusic');
+    if (!running && state.scene === 'goodnight') call('Audio', 'startLullaby');   // 晚安画面：回来还是摇篮曲
+    else if (!running && musicWanted) call('Audio', 'startMusic');
     requestWakeLock();
     onViewportChange();
     startLoop();
@@ -1467,6 +2003,14 @@
   function init() {
     loadSettings();
     loadSave(); syncShown();
+    refreshDay();
+    pushVolumes();
+    try {
+      // 没有手动选过安静海洋时，系统的"减少动态效果"一变就跟着变
+      var mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+      if (mq && typeof mq.addEventListener === 'function') mq.addEventListener('change', applyQuiet);
+      else if (mq && typeof mq.addListener === 'function') mq.addListener(applyQuiet);
+    } catch (e) { /* ignore */ }
     var m = call('Audio', 'isMuted');
     state.muted = m === true;
 
@@ -1478,6 +2022,7 @@
     resize();
     world = call('Entities', 'create') || null;
     Game.world = world;   // 仅供调试，其他模块不应依赖
+    syncTank();           // v15：Game.tankWorld（鱼缸的运行时对象）
 
     bindInput();
     window.addEventListener('resize', onViewportChange);

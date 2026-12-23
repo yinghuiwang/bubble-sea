@@ -18,7 +18,7 @@ Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no ne
 - **English and Chinese**: interface text, creature names, introductions and voice all come in both languages, switchable at any time.
 - **Levels that grow with the child**: ten levels and an endless mode; each level adds new creatures and new items.
 - **A shell and bubbles that level up**: the seashell grows through five forms, and its bubbles change with it.
-- **Easy on the eyes**: a rest reminder appears after 15 minutes of play, and celebration effects never strobe.
+- **Easy on the eyes**: by default a rest reminder appears after 15 minutes of play; grown-ups can change the time or end with a good-night scene instead. Celebration effects never strobe.
 - **Safe**: no ads, no external links, no network requests. Progress is stored only in the local browser.
 
 ## How to play
@@ -32,7 +32,7 @@ Built with plain Canvas 2D and WebAudio. No third-party runtime libraries, no ne
 | Book button (top right) | Opens the album, "My Friends" |
 | Tap a creature in the album | Opens its card and it introduces itself |
 | Speaker button (top right) | Mute / unmute |
-| Gear button (next to the language button, and top right while playing) | Opens the settings: difficulty, sound, language, start over |
+| Gear button (next to the language button, and top right while playing) | Opens the settings: sound, language, and the grown-ups area (difficulty, start over and more), opened by holding for 3 seconds |
 | Language button (top left of the title screen) | Switches between English and Chinese (also in the album header) |
 
 The game follows your browser language on first launch: Chinese if the browser's preferred language is Chinese, English otherwise. Once you switch manually, your choice is remembered.
@@ -56,7 +56,7 @@ Each level has a star goal, shown as the progress bar under the star counter. Re
 | 9 | 180 | Leafy Seadragon, Orca, Hammerhead Shark | Rainbow Net | Upgrade Pearl |
 | 10 | 220 | Crystal Jelly, Blue Whale | | |
 
-One of each newly unlocked item is handed out when the level starts. In the album, creatures that are not unlocked yet show a lock and the level that unlocks them. "Start over" in the settings (tap twice to confirm) erases stars, album, items and levels.
+One of each newly unlocked item is handed out when the level starts. In the album, creatures that are not unlocked yet show a lock and the level that unlocks them. "Start over" in the grown-ups area (tap twice to confirm) erases stars, album, items and levels.
 
 ### Several in one bubble
 
@@ -87,7 +87,7 @@ Upgrading the shell changes how its bubbles look. The bubble level makes them bi
 
 ### Difficulty
 
-Open the settings with the gear button. The setting changes immediately, with no restart, and is remembered. It multiplies with the level.
+Difficulty is in the grown-ups area (gear button, then hold "Grown-ups" for 3 seconds). It changes immediately, with no restart, and is remembered. It multiplies with the level.
 
 | Setting | Fish speed | Bubble size | Hit area | Bubbles for a big one | Stars | Item drops | Popping |
 |---|---|---|---|---|---|---|---|
@@ -178,6 +178,30 @@ A large creature does not fit in one bubble. Several bubbles have to merge into 
 
 Each creature moves in its own way: the jellyfish pulses upward and sinks, the shrimp flicks itself backwards, crabs scuttle and stop, the eel swims in big waves, the penguin zigzags, the dolphin leaps in arcs, the swordfish sprints in a straight line, turtles and whales glide slowly, and the seahorse hovers in place. A bubble aimed at a creature leads it slightly, so a tap on the creature still lands.
 
+## My fish tank
+
+The fish tank button on the title screen (and in the album header) opens a little tank that belongs to the child.
+
+- **Moving in**: tap "Friends" at the top right and choose from the small creatures you have already caught, up to six; each one comes in a random colour you have seen. Tap it again to move it out.
+- **Feeding**: tap the water to sprinkle some food; your friends swim over to eat and, once full, circle lazily.
+- **Petting**: tap a friend and it does a little trick, shows a heart and sometimes introduces itself.
+- **Growing**: friends that are fed and petted grow, in three steps. Moving a friend out and back in keeps its growth.
+- **Decorating**: tap "Decorate" to buy seaweed, coral, an anemone, a starfish rock, a bubbler, a treasure chest, a little castle, a little shipwreck, a little lighthouse or a rainbow arch with stars (10 to 300). Each is yours for good and can be placed or put away at any time, up to eight at once; drag one to move it, and tap it for a little animation, such as the chest opening and letting out bubbles.
+
+Buying decorations lowers your star total but does not affect level progress.
+
+## For grown-ups
+
+The **Grown-ups** button in the settings opens only after being held for 3 seconds (a ring fills up), which young children rarely do. Inside:
+
+- **Time played today**, a chart of the last 7 days, and **new friends today**: tap an icon to hear it introduce itself, with the text shown below so you can talk about it together.
+- **Break time**: off, or 10, 15, 20 or 30 minutes. **When time is up** can be "Remind" (the original rest reminder) or "Say good night": the sea slowly turns to night, the creatures settle on the sea floor and fall asleep, the shell closes its eyes and a lullaby plays. Tapping does nothing on this screen; a grown-up holds the moon at the bottom right for 3 seconds to return to the title screen.
+- Separate switches for **music, sound effects and voice**.
+- **Calm sea**: mischievous reactions play as animation only, predators do not chase, the screen does not shake or flash white, and sparkle effects are halved. It follows the system "reduce motion" setting by default.
+- **Difficulty** and **Start over** live here too, out of reach of little fingers.
+
+The play log is stored only in this browser on this device and is never uploaded.
+
 ## Install on a phone or tablet
 
 The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea/ once, add it to the home screen, and it runs full screen like an app and works offline.
@@ -190,7 +214,7 @@ The game is a Progressive Web App. Open https://yinghuiwang.github.io/bubble-sea
 
 You do not have to remember this: opened in a phone or tablet browser, the game shows these steps itself. The guide pops up once on the first visit and stays available behind the **Install** button at the top right of the title screen. It picks the steps for the device (Safari, other iOS browsers, Android, or an in-app browser such as WeChat, which first has to hand over to the regular browser), and where the browser offers a native install prompt it shows a single "Install now" button instead. The button disappears once the game runs from the home screen.
 
-The first visit downloads about 3.5 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
+The first visit downloads about 3.9 MB (mostly voice clips), with a loading screen and progress bar while it does. After that the game starts from the local cache and picks up new versions in the background; an update takes effect the next time the game is opened.
 
 Progress is stored per browser. On iOS the home-screen app keeps its own storage, separate from Safari.
 
@@ -217,7 +241,7 @@ npm install      # one dev dependency, esbuild, used for minification
 npm run build
 ```
 
-This produces `dist/BubbleSea.html` (about 3.2 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
+This produces `dist/BubbleSea.html` (about 3.3 MB, including both voice sets). All scripts, styles and voice clips are minified and inlined, with no external resources, so the file can be sent to someone or copied onto a tablet as is.
 
 The file name comes from the English game title in `js/i18n.js`. Each build empties `dist/` first.
 
@@ -271,7 +295,8 @@ Gameplay parameters live in `js/config.js`:
 | Which creatures struggle, and how hard | `pop` in `FISH_TYPES`, `POP_MIN_TIME` |
 | How a creature reacts | `react` in `FISH_TYPES`; `INK_WIPE`, `SCARE_SPEED` |
 | Shell and bubble levels | `SHELLS`, `BUBBLE_LEVELS` |
-| Minutes before the rest reminder | `REST_REMINDER_MINUTES` |
+| Grown-ups defaults (break time, what happens, sound, calm sea) and hold time | `PREFS_DEFAULT`, `REST_OPTIONS`, `PARENT_HOLD` |
+| Fish tank: capacity, growth steps, decorations and prices | `TANK` |
 | How often big ones appear | `BIG_FIRST_DELAY`, `BIG_INTERVAL` |
 | A creature's size, speed, stars, spawn weight, bubbles needed | `size`, `speed`, `stars`, `weight`, `bubbles` in `FISH_TYPES` |
 | How a creature swims | `move` and `moveOpts` in `FISH_TYPES`; the twelve styles and their defaults are in `MOVE_STYLES` |
@@ -294,7 +319,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 114 clips per language (37 catch announcements, 37 self-introductions, 40 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 118 clips per language (37 catch announcements, 37 self-introductions, 44 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs

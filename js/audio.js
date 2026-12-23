@@ -12,7 +12,8 @@
  *
  * 对外接口（与 config.js 契约一致）：
  *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMood(name)
- *   / setIntensity(0~1)
+ *   / setIntensity(0~1) / setVolumes({ music, sfx, voice }) / startLullaby() / stopLullaby()
+ * 三路开关（v15）：音效 / 音乐 / 语音各自在进主增益之前再过一个 0/1 的开关节点，与总静音叠加。
  *   / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
  */
@@ -36,6 +37,10 @@
   var fanfareBus = null;     // levelUp 专用总线：不受 sfxDip 影响，但同样被语音压低
   var musicBus = null;
   var voiceBus = null;
+  // v15：三路开关。各自是一个 0/1 的增益节点，串在各路总线和主增益之间；
+  // 独立于语音 ducking 和 levelUp 的压低（那些动的是总线自己的增益），互不干扰
+  var vol = { music: true, sfx: true, voice: true };
+  var sfxSwitch = null, musicSwitch = null, voiceSwitch = null;
   var noiseBuffer = null;
   var unlocked = false;      // unlock() 是否被调用过（即使没有 AudioContext）
 
@@ -129,26 +134,39 @@
       }
       m.connect(tail);
 
+      var sSw = c.createGain();
+      sSw.gain.value = vol.sfx ? 1 : 0;
+      sSw.connect(m);
+      var muSw = c.createGain();
+      muSw.gain.value = vol.music ? 1 : 0;
+      muSw.connect(m);
+      var voSw = c.createGain();
+      voSw.gain.value = vol.voice ? 1 : 0;
+      voSw.connect(m);
+
       var s = c.createGain();
       s.gain.value = SFX_VOLUME;
       var dip = c.createGain();
       dip.gain.value = 1;
-      dip.connect(m);
+      dip.connect(sSw);
       s.connect(dip);
 
       var fan = c.createGain();
       fan.gain.value = SFX_VOLUME;
-      fan.connect(m);
+      fan.connect(sSw);
 
       var mu = c.createGain();
       mu.gain.value = MUSIC_VOLUME;
-      mu.connect(m);
+      mu.connect(muSw);
 
       var vo = c.createGain();
       vo.gain.value = VOICE_VOLUME;
-      vo.connect(m);
+      vo.connect(voSw);
 
       ctx = c;
+      sfxSwitch = sSw;
+      musicSwitch = muSw;
+      voiceSwitch = voSw;
       voiceBus = vo;
       master = m;
       sfxBus = s;
@@ -159,6 +177,7 @@
     } catch (e) {
       try { if (c.close) safeCall(c, 'close'); } catch (e2) { /* ignore */ }
       ctx = master = sfxBus = sfxDip = fanfareBus = musicBus = voiceBus = null;
+      sfxSwitch = musicSwitch = voiceSwitch = null;
       return false;
     }
   }
@@ -643,7 +662,125 @@
     return 0.55;
   }
 
+  // v15：小鱼缸里装饰被点到时的"叮"按 id 稍有变化
+  var DECO_DING = [N.C6, N.D6, N.E6, N.G6, 1760.0];
+
+  function decoKind(opts) {
+    var id = opts && typeof opts === 'object' ? opts.id : null;
+    return id === 'chest' || id === 'bubbler' ? id : 'ding';
+  }
+
   var SFX = {
+    // v15 小鱼缸 —— 撒鱼食：一小把颗粒落水的沙沙声
+    feed: {
+      gap: 0.3,
+      make: function (t, k) {
+        noise(sfxBus, t, 0.26, 0.06 * k, 2600, 3400, 0.8, 0.05);
+        for (var i = 0; i < 6; i++) {
+          var st = t + 0.02 + i * 0.045 + Math.random() * 0.02;
+          noise(sfxBus, st, 0.03, 0.14 * k, 3400 + Math.random() * 1600, 0, 2, 0.003);
+        }
+        return 0.36;
+      }
+    },
+
+    // 小口吃东西：很轻的一声"啵"，每次音高略有不同。多条鱼同时吃：最密每 0.12 秒一声，叠着的更轻
+    eat: {
+      gap: 0.12,
+      make: function (t, k) {
+        var j = 0.92 + Math.random() * 0.16;
+        tone(sfxBus, 'sine', 500 * j, 760 * j, t, 0.045, 0.09 * k, 0.006);
+        return 0.07;
+      }
+    },
+
+    // 摸摸：两个柔和、慢起音的音叠在一起
+    pet: {
+      gap: 0.2,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.E5, 0, t, 0.26, 0.1 * k, 0.04);
+        tone(sfxBus, 'sine', N.G5, 0, t + 0.09, 0.3, 0.09 * k, 0.04);
+        tone(sfxBus, 'sine', N.E6, 0, t + 0.09, 0.14, 0.02 * k, 0.04);
+        return 0.42;
+      }
+    },
+
+    // 长大：一个上滑 + 四颗上行的闪光
+    grow: {
+      gap: 0.5,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 400, 1200, t, 0.34, 0.1 * k, 0.04);
+        var f = [N.C6, N.E6, N.G6, N.C7];
+        for (var i = 0; i < f.length; i++) {
+          tone(sfxBus, 'sine', f[i], 0, t + 0.2 + i * 0.085, 0.3, 0.09 * k, 0.005);
+        }
+        return 0.8;
+      }
+    },
+
+    // 买东西：硬币似的"叮-当"，带一点金属泛音
+    buy: {
+      gap: 0.2,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', N.E6, 0, t, 0.16, 0.12 * k, 0.003);
+        tone(sfxBus, 'sine', N.E6 * 2.4, 0, t, 0.06, 0.02 * k, 0.003);
+        tone(sfxBus, 'sine', N.G6, 0, t + 0.1, 0.4, 0.12 * k, 0.003);
+        tone(sfxBus, 'sine', N.G6 * 2, 0, t + 0.1, 0.1, 0.02 * k, 0.003);
+        return 0.52;
+      }
+    },
+
+    // 放下装饰：轻轻的"咚"
+    place: {
+      gap: 0.1,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 310, 235, t, 0.11, 0.16 * k, 0.006);
+        tone(sfxBus, 'triangle', 620, 470, t, 0.05, 0.04 * k, 0.006);
+        return 0.13;
+      }
+    },
+
+    // 点缸里的装饰：chest 吱呀地开合，bubbler 咕噜噜冒一串泡泡，其他是一声"叮"（音高按 id 稍有变化）
+    decoTap: {
+      gap: 0.2,
+      sub: function (opts) {
+        return { id: decoKind(opts), gap: 0.2 };
+      },
+      make: function (t, k, opts) {
+        var kind = decoKind(opts);
+        var i;
+        if (kind === 'chest') {
+          tone(sfxBus, 'triangle', 330, 430, t, 0.16, 0.07 * k, 0.03);        // 吱——
+          tone(sfxBus, 'triangle', 430, 300, t + 0.17, 0.15, 0.07 * k, 0.03); // 呀
+          tone(sfxBus, 'sine', 300, 230, t + 0.33, 0.08, 0.1 * k, 0.006);     // 合上的"咚"
+          return 0.43;
+        }
+        if (kind === 'bubbler') {
+          for (i = 0; i < 6; i++) {
+            var f = 520 + i * 70 + Math.random() * 60;
+            tone(sfxBus, 'sine', f, f * 1.45, t + i * 0.06, 0.045, 0.09 * k, 0.006);
+          }
+          return 0.42;
+        }
+        var id = opts && typeof opts === 'object' && typeof opts.id === 'string' ? opts.id : '';
+        var h = 0;
+        for (i = 0; i < id.length && i < 32; i++) h = (h * 31 + id.charCodeAt(i)) % 997;
+        var d = DECO_DING[h % DECO_DING.length];
+        tone(sfxBus, 'sine', d, 0, t, 0.3, 0.11 * k, 0.004);
+        tone(sfxBus, 'sine', d * 2, 0, t, 0.1, 0.02 * k, 0.004);
+        return 0.32;
+      }
+    },
+
+    // 家长门按住时的滴答：很轻
+    gate: {
+      gap: 0.08,
+      make: function (t, k) {
+        tone(sfxBus, 'sine', 1200, 0, t, 0.03, 0.05 * k, 0.002);
+        return 0.04;
+      }
+    },
+
     // 一个泡泡一次包住多只：一连串上行的"啵啵啵"，count（2~5）只就是几声，越多越高。
     // 同一瞬间还会有 catch / star，所以每声都轻，并稍微错后一点起音
     multi: {
@@ -1192,7 +1329,7 @@
   }
 
   function playSfx(name, opts) {
-    if (muted || typeof name !== 'string') return;
+    if (muted || !vol.sfx || typeof name !== 'string') return;
     if (!Object.prototype.hasOwnProperty.call(SFX, name)) return;
     if (!canScheduleNow()) return;
 
@@ -1320,19 +1457,66 @@
     }
   }
 
+  /*
+   * 摇篮曲（v15）：startLullaby() / stopLullaby()。原创的 3/4 拍五声音阶小曲，约 66 BPM，8 小节循环（约 22 秒）。
+   * 它"替代"背景音乐：开着的时候调度器排它而不是主旋律（情绪层、铃片层都不加）；
+   * 关掉后如果调用方原本要音乐（musicWanted），主旋律淡入接上。受 music 开关、总静音、页面隐藏控制。
+   */
+  var LULL_STEP = 0.4545;          // 一个八分音符（66 BPM）
+  var LULL_MELODY = [
+    67, 0, 64, 0, 67, 0,
+    69, 0, 0, 0, 67, 0,
+    64, 0, 62, 0, 64, 0,
+    60, 0, 0, 0, 0, 0,
+    62, 0, 64, 0, 67, 0,
+    69, 0, 0, 0, 72, 0,
+    69, 0, 67, 0, 64, 0,
+    62, 0, 60, 0, 0, 0
+  ];
+  var LULL_BASS = [[48, 55], [45, 52], [48, 55], [48, 55], [43, 50], [45, 52], [48, 55], [48, 55]]; // 每小节：根音 + 第三拍的五度
+  var lullabyOn = false;
+  var lullStep = 0;
+  var musicGainMode = null;        // 当前这份 musicGain 在放什么：'main' | 'lullaby'
+
+  function scheduleLullabyStep(step, t) {
+    var m = LULL_MELODY[step % LULL_MELODY.length];
+    if (m) {
+      var f = midiToFreq(m);
+      tone(musicGain, 'sine', f, 0, t, LULL_STEP * 3.6, 0.42, 0.06);       // 慢起音、长余音
+      tone(musicGain, 'sine', f * 2, 0, t, LULL_STEP * 1.5, 0.035, 0.06);
+    }
+    var beat = step % 6;
+    if (beat === 0 || beat === 4) {
+      var b = LULL_BASS[Math.floor(step / 6) % LULL_BASS.length][beat === 0 ? 0 : 1];
+      tone(musicGain, 'sine', midiToFreq(b), 0, t, LULL_STEP * (beat === 0 ? 5 : 2.2), beat === 0 ? 0.3 : 0.16, 0.08);
+      if (beat === 0) tone(musicGain, 'triangle', midiToFreq(b + 12), 0, t, LULL_STEP * 3, 0.06, 0.08);
+    }
+  }
+
+  // 现在该放什么：摇篮曲优先；都不要时为 null
+  function musicMode() {
+    return lullabyOn ? 'lullaby' : (musicWanted ? 'main' : null);
+  }
+
   function musicTick() {
     try {
-      if (!musicWanted || muted || pageHidden) return;
+      var mode = musicMode();
+      if (!mode || muted || !vol.music || pageHidden) return;
       if (!ctx || ctx.state !== 'running') return;
 
       var now = ctx.currentTime;
 
+      // 主旋律 ↔ 摇篮曲切换：旧的淡出，新的另起一份淡入
+      if (musicGain && musicGainMode !== mode) dropMusicGain();
+
       if (!musicGain) {
         musicGain = ctx.createGain();
         musicGain.gain.setValueAtTime(0, now);
-        musicGain.gain.linearRampToValueAtTime(1, now + 0.8); // 淡入
+        musicGain.gain.linearRampToValueAtTime(1, now + (mode === 'lullaby' ? 1.5 : 0.8)); // 淡入
         musicGain.connect(musicBus);
-        musicNextTime = now + 0.08;
+        musicGainMode = mode;
+        musicNextTime = now + (mode === 'lullaby' ? 0.3 : 0.08);
+        if (mode === 'lullaby') lullStep = 0;
       }
 
       // 被挂起/静音/定时器卡顿后：从"现在"接着排，不补排过期音符
@@ -1340,9 +1524,15 @@
 
       var guard = 0;
       while (musicNextTime < now + LOOKAHEAD && guard++ < 16) {
-        scheduleMusicStep(musicStep, musicNextTime);
-        musicStep = (musicStep + 1) % MELODY.length;
-        musicNextTime += STEP * MOODS[musicMood];
+        if (mode === 'lullaby') {
+          scheduleLullabyStep(lullStep, musicNextTime);
+          lullStep = (lullStep + 1) % LULL_MELODY.length;
+          musicNextTime += LULL_STEP;
+        } else {
+          scheduleMusicStep(musicStep, musicNextTime);
+          musicStep = (musicStep + 1) % MELODY.length;
+          musicNextTime += STEP * MOODS[musicMood];
+        }
       }
     } catch (e) { /* 绝不向外抛 */ }
   }
@@ -1362,7 +1552,7 @@
 
   // 根据当前状态决定调度器开/关
   function syncMusicTimer() {
-    if (musicWanted && !muted && !pageHidden) startMusicTimer();
+    if (musicMode() && !muted && vol.music && !pageHidden) startMusicTimer();
     else stopMusicTimer();
   }
 
@@ -1400,10 +1590,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v14 为 77 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v15 为 81 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 130 = 当前语言全部 114 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
-  var VOICE_CACHE_MAX = 130;
+  // 135 = 当前语言全部 118 段（含 37 段介绍）都放得下，还剩 17 段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 135;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer
@@ -1821,7 +2011,7 @@
   }
 
   function voiceRequest(id, priority) {
-    if (muted || pageHidden || !unlocked) return;
+    if (muted || !vol.voice || pageHidden || !unlocked) return;
 
     var cur = voiceCurrent;
     if (!cur) {
@@ -1860,7 +2050,7 @@
 
   function sayVoice(typeId, opts) {
     if (typeof typeId !== 'string' || !typeId) return;
-    if (muted || pageHidden || !unlocked) return;
+    if (muted || !vol.voice || pageHidden || !unlocked) return; // 语音关掉时：不排队、不压低别的声音
     startPredecode(); // 语言变了的话，顺便为新语言重启预解码
     var uri = voiceUri(typeId);
     if (!uri && !voiceText(typeId)) return; // 未知 key：既没有数据也没有文字
@@ -1996,8 +2186,58 @@
   function stopMusic() {
     try {
       musicWanted = false;
+      if (lullabyOn) return; // 摇篮曲在放：它不归 stopMusic 管，只是记下"之后不用恢复主旋律"
       stopMusicTimer();
       dropMusicGain();
+    } catch (e) { /* ignore */ }
+  }
+
+  function startLullaby() {
+    try {
+      lullabyOn = true; // 重复调用不会叠加；未 unlock 时只记下意愿
+      syncMusicTimer();
+    } catch (e) { /* ignore */ }
+  }
+
+  function stopLullaby() {
+    try {
+      if (!lullabyOn) return;
+      lullabyOn = false;
+      if (musicWanted) {
+        syncMusicTimer();   // 调度器发现模式变了：摇篮曲淡出、主旋律淡入
+        musicTick();
+      } else {
+        stopMusicTimer();
+        dropMusicGain();
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  // 平滑地开/关某一路（约 60ms），不爆音
+  function applySwitch(node, on) {
+    if (!ctx || !node) return;
+    try {
+      var t = ctx.currentTime;
+      node.gain.cancelScheduledValues(t);
+      node.gain.setTargetAtTime(on ? 1 : 0, t, 0.015);
+    } catch (e) {
+      try { node.gain.value = on ? 1 : 0; } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function setVolumes(o) {
+    try {
+      if (!o || typeof o !== 'object') return;
+      // 只动给了的键；undefined / 没给的保持不变
+      if (o.music !== undefined) vol.music = !!o.music;
+      if (o.sfx !== undefined) vol.sfx = !!o.sfx;
+      if (o.voice !== undefined) vol.voice = !!o.voice;
+
+      if (!vol.voice) stopAllVoice(); // 正在说的柔和停掉，排队 / delay 清空，被压低的音乐音效恢复
+      applySwitch(sfxSwitch, vol.sfx);
+      applySwitch(musicSwitch, vol.music);
+      applySwitch(voiceSwitch, vol.voice);
+      syncMusicTimer();               // 音乐关着时不排音符，开回来从当前位置接着放
     } catch (e) { /* ignore */ }
   }
 
@@ -2039,6 +2279,9 @@
     stopMusic: stopMusic,
     setMood: setMood,
     setIntensity: setIntensity,
+    setVolumes: setVolumes,
+    startLullaby: startLullaby,
+    stopLullaby: stopLullaby,
     setMuted: setMuted,
     isMuted: isMuted
   };

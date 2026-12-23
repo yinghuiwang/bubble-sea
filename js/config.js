@@ -433,6 +433,74 @@
  * UI：state.debuffs.stun 存在时，在发射器上方画一个小的倒计时环（可选）；其余无需改动。
  * 语音新增 key：'ui.react.ink'、'ui.react.shock'、'ui.react.sting'、'ui.react.dark'，以及电鳗的捕获播报和自我介绍
  *
+ * ───────────── 小鱼缸与家长区（v15） ─────────────
+ * 【小鱼缸】新场景 state.scene = 'tank'。标题页加一个"我的鱼缸"按钮（UI 画，调用 Game.actions.openTank()），图鉴标题栏也加一个入口；
+ *   closeTank() 回到进来前的场景。第一次进入说 'ui.tank'（存档里记一次）。
+ *   state.tank = {
+ *     fish:  [{ id, variant, love }],  最多 CONFIG.TANK.slots 只；只能放已收集（caught > 0）、非 big 的生物；variant 只能是见过的颜色
+ *     decos: [{ id, x }],              已摆放的装饰，x 为 0~1（缸内水平位置），最多 CONFIG.TANK.maxDecos 个；都放在缸底
+ *     owned: { [decoId]: true }        买过的装饰（买一次永久拥有，摆放 / 收起免费）
+ *   }，随存档保存（旧存档没有时为空）。
+ *   Game.actions：
+ *     openTank()、closeTank()
+ *     tankToggle(id)        加入 / 移出鱼缸（已在缸里 → 移出；不在且没满 → 加入，颜色随机取一套见过的颜色）；返回 true/false
+ *     tankFeed(x, y)        在 (x,y) 撒一小撮鱼食（同一时刻最多 3 撮，间隔 ≥ 0.8 秒）；Audio.play('feed')
+ *     tankPet(index)        摸了第 index 只：它做一个小动作（type.react 里 catch 的 cheer anim，没有就 'wiggle'）+ 冒一颗爱心 + love += 1，
+ *                           Audio.play('pet')；同一只每 30 秒最多说一次它的自我介绍（Audio.say('intro.' + id)）
+ *     tankBuy(decoId)       星星够 → state.stars -= price（本关进度不变），owned 记上，并自动摆放（放得下时）；Audio.play('buy')；返回 true/false
+ *     tankPlace(decoId, x)  摆放或移动一个已拥有的装饰（同一种可以只摆一个）；Audio.play('place')
+ *     tankRemove(decoId)    收起
+ *     tankTapDeco(decoId)   点了缸里的装饰：装饰自己的小动画（宝箱开合冒泡泡、气泡石喷一串泡泡、城堡小旗飘等）+ Audio.play('decoTap')
+ *   成长：每吃到一撮鱼食 love += 1；love 达到 CONFIG.TANK.grow 里的门槛时长大一级（体型倍率 CONFIG.TANK.growSize[级]），
+ *     播 Audio.play('grow') + Audio.say('ui.grow')（20 秒节流）+ 一圈闪光。
+ *   Entities 新增鱼缸的模拟（与海里的 world 完全分开，不影响海里的任何东西）：
+ *     Entities.tankSync(tank, view)                 按 state.tank.fish 建立 / 增减缸里的生物对象（保持已有的位置）
+ *     Entities.tankUpdate(tank, dt, t, view)        游动（用各自的 move 游法，速度 × CONFIG.TANK.speed，限制在缸内水域）、
+ *                                                   看见鱼食就游过去吃（吃到调 Game.actions.onTankEat(index)）、吃饱后慢悠悠转圈
+ *     Entities.tankDraw(ctx, tank, view, t)          画鱼食、装饰（Art.drawDeco，画在生物后面）、生物（Game.skin + 成长倍率）、爱心
+ *     Entities.tankFishAt(tank, x, y, view) → index | -1，Entities.tankDecoAt(tank, x, y, view) → decoId | null
+ *     Entities.tankDrop(tank, x, y, view)（鱼食）、Entities.tankTrick(tank, index)（小动作 + 爱心）、Entities.tankDecoAnim(tank, decoId)
+ *     tank 的运行时对象由 main 持有（world 之外的 Game.tankWorld），场景切换时保留。
+ *   main 新增 Game.actions.onTankEat(index)：love += 1，检查成长，存档（节流到每 2 秒最多存一次）。
+ *   UI：鱼缸场景的界面层 —— 左上返回、上方星星数、底部两个大按钮"朋友"（打开挑选面板：已收集的小型生物网格，缸里的打勾，点击切换）
+ *     和"装饰"（打开装饰抽屉：每种装饰的图标 + 价格；没买的显示价格，星星不够时变灰；买过的显示"摆上 / 收起"状态）。
+ *     点水里的空白处 = 撒鱼食；点生物 = 摸它；拖动缸底的装饰 = 移动它（松手时 tankPlace）；点装饰 = tankTapDeco。
+ *     这些命中判定由 UI.handleTap / 拖动处理，调用上面的 actions；背景用 Art.drawBackground，外加 Art.drawTankFrame（玻璃缸的边框和高光）。
+ *   Art 新增：drawDeco(ctx, id, x, y, size, t, anim)（anim 0~1 为点击后小动画的进度）、drawDecoIcon(ctx, id, x, y, r)（抽屉里的图标）、
+ *     drawTankFrame(ctx, view, t)；drawFish 新增 opts.sleep（闭眼、慢慢起伏，晚安时用）。
+ *   CONFIG.TANK 见下方数值。
+ *
+ * 【家长区】设置面板加一个"家长"按钮：要按住 3 秒（按钮上画一圈进度，松手即取消）才进入 —— 孩子不识字，但很少会按住不放这么久。
+ *   state.parentOpen = true 时显示家长面板（盖在设置面板上，关闭回到设置）。UI 画、调用下面的 actions；所有选项改完立即生效并存档。
+ *   原设置面板保留：声音开关、语言、家长按钮；难度和"重新开始"移到家长面板。
+ *   家长面板内容：
+ *     · 今天玩了多久、最近 7 天的小柱状图（state.playLog）
+ *     · 今天认识的新朋友（state.dayFriends[今天] 的图标，点一下说它的自我介绍；下面用小字显示自我介绍原文，方便家长和孩子聊）
+ *     · 休息时间：不提醒 / 10 / 15 / 20 / 30 分钟（state.prefs.restMinutes，默认 15）
+ *       到点之后：提醒一下（原来的休息提醒）/ 说晚安（state.prefs.restMode = 'remind' | 'goodnight'，默认 'remind'）
+ *     · 声音：音乐 / 音效 / 语音三个开关（state.prefs.music / sfx / voice，默认全开；总静音按钮仍然有效）
+ *     · 安静海洋（state.prefs.quiet，默认跟随系统 prefers-reduced-motion）：捣乱反应只播动画不生效（同"简单"难度的规则）、
+ *       捕食者不追不吃、不晃屏幕、捕获时不闪白光、粒子数量减半、不出熄灯和墨汁；其他玩法不变
+ *     · 难度、重新开始（原样搬过来）
+ *   Game.actions.setPref(key, value)：key ∈ restMinutes | restMode | music | sfx | voice | quiet；非法值忽略；
+ *     存到 localStorage('bubbleSea.settings')（和 difficulty 放在一起）；声音类调用 Audio.setVolumes({ music, sfx, voice })。
+ *   Game.actions.openParent() / closeParent()；Game.prefs() → 当前 prefs（其他模块读安静模式用：Game.prefs().quiet）。
+ *   游玩记录：只在 scene 为 play / tank 且没有暂停时计时，state.playLog = { 'YYYY-MM-DD'（本地日期）: 秒 } 只保留最近 14 天；
+ *     state.dayFriends = { 日期: [typeId...] } 只保留最近 7 天，第一次抓到某种生物时记上。都随存档保存（每 10 秒最多存一次）。
+ * 【晚安】restMode 为 'goodnight' 且到点：state.scene 切到 'goodnight'：画面慢慢变成夜晚（Art.drawDark 或深蓝色调），
+ *   海里的生物慢慢游回画面下方并睡着（opts.sleep），贝壳闭眼，Audio.startLullaby()（轻柔的摇篮曲，替代背景音乐），
+ *   Audio.say('ui.goodnight', { priority: 1 })。这个画面孩子点哪里都不会离开；右下角一个小月亮按钮，按住 3 秒（家长）才回到标题页
+ *   并重新计时（Game.actions.wakeUp()，停摇篮曲、恢复音乐）。
+ *   restMode 为 'remind' 时保持原来的休息提醒行为。restMinutes 为 0 时都不触发。
+ * Audio 新增：setVolumes({ music, sfx, voice })（布尔，false 的那一路静音；与总静音叠加）、startLullaby() / stopLullaby()、
+ *   play 'feed'（撒鱼食的沙沙声）、'eat'（小口吃东西的"啵"，限流）、'pet'（摸摸的柔和音）、'grow'（长大的上行闪光）、
+ *   'buy'（买东西的叮当）、'place'（放下的轻"咚"）、'decoTap'（{ id }，按装饰不同：宝箱"吱呀"、气泡石"咕噜噜"、其他通用的"叮"）、
+ *   'gate'（按住家长按钮时每 0.5 秒一下很轻的滴答，可选）。
+ * Entities：安静模式下按上面的规则降级（读 Game.prefs && Game.prefs().quiet）。
+ * i18n 新增 key：tank、friends、decos、tankFull、parent、holdToOpen、playToday、last7、newToday、restTime、restMode、
+ *   remind、goodnight、music、sfx、voiceLabel、quiet、quietHint、minutes（'{n}'）、restOff、place、remove、wakeHint。
+ * 语音新增 key：'ui.tank'、'ui.grow'、'ui.goodnight'、'ui.deco'（买到新装饰时）。
+ *
  * ───────────── 手感、道具格与彩色变体（v14） ─────────────
  * 【星星飞到才入账】state.stars 仍在捕获瞬间加上并存档（过关判定不变）；界面上的数字改为 state.starsShown（只用于显示）：
  *   Game.actions.onCatch(type, x, y, info) 现在返回本次得星数 gain（number）。Entities 把 gain 拆给飞向计数器的星星粒子
@@ -645,7 +713,12 @@
       'ui.multi':        'Wow! So many in one bubble!',
       // v14：彩色变体
       'ui.variant':      'Wow, this one is a different color!',
-      'ui.shiny':        'A sparkly friend! How special!'
+      'ui.shiny':        'A sparkly friend! How special!',
+      // v15：小鱼缸与晚安
+      'ui.tank':         'This is my little fish tank! Tap the water to feed my friends.',
+      'ui.grow':         'Look, it grew bigger!',
+      'ui.goodnight':    "It's getting dark. The little fish are going to sleep. Let's play again tomorrow. Good night!",
+      'ui.deco':         'Ooh, something new for the tank!'
     },
 
     // 界面语音（v4）：key 即 Game.VOICE_DATA / Audio.say 用的 key
@@ -696,7 +769,12 @@
       'ui.multi':        '哇！一个泡泡抓到好多！',
       // v14：彩色变体
       'ui.variant':      '哇，这只的颜色不一样！',
-      'ui.shiny':        '亮闪闪的朋友！好特别呀！'
+      'ui.shiny':        '亮闪闪的朋友！好特别呀！',
+      // v15：小鱼缸与晚安
+      'ui.tank':         '这是我的小鱼缸！点一点水面，给朋友们喂好吃的吧。',
+      'ui.grow':         '看，它长大啦！',
+      'ui.goodnight':    '天黑啦，小鱼们要睡觉啦。我们明天再来玩吧，晚安！',
+      'ui.deco':         '哇，鱼缸里有新东西啦！'
     },
 
     // 大型鱼（big:true）相关
@@ -738,6 +816,30 @@
     LEVEL_ENDLESS: { goal: 15, speed: 0.03, speedMax: 1.6, pop: 0.05, popMax: 2.2 },
 
     // ── 一泡多鱼（v13）：fill 泡泡面积里最多用掉多少来装生物；max 一个泡泡最多几只；bonus 每多装一只额外奖励几颗星 ──
+    // ── 小鱼缸（v15）──
+    TANK: {
+      slots: 6,                    // 缸里最多几只
+      maxDecos: 8,                 // 最多摆几个装饰
+      speed: 0.45,                 // 缸里的游动速度倍率（比海里慢，悠闲）
+      grow: [8, 20, 40],           // love 达到这些值时各长大一级
+      growSize: [1, 1.12, 1.24, 1.36],
+      decos: [
+        { id: 'weed',     name: '海草',     nameEn: 'Seaweed',      price: 10 },
+        { id: 'coral',    name: '粉珊瑚',   nameEn: 'Pink Coral',   price: 20 },
+        { id: 'anemone',  name: '海葵',     nameEn: 'Anemone',      price: 30 },
+        { id: 'rock',     name: '海星石',   nameEn: 'Starfish Rock', price: 40 },
+        { id: 'bubbler',  name: '气泡石',   nameEn: 'Bubbler',      price: 60 },
+        { id: 'chest',    name: '宝箱',     nameEn: 'Treasure Chest', price: 80 },
+        { id: 'castle',   name: '小城堡',   nameEn: 'Little Castle', price: 120 },
+        { id: 'ship',     name: '小沉船',   nameEn: 'Little Shipwreck', price: 160 },
+        { id: 'lighthouse', name: '小灯塔', nameEn: 'Little Lighthouse', price: 220 },
+        { id: 'rainbowarch', name: '彩虹拱门', nameEn: 'Rainbow Arch', price: 300 }
+      ]
+    },
+    // ── 家长区（v15）：默认值 ──
+    PREFS_DEFAULT: { restMinutes: 15, restMode: 'remind', music: true, sfx: true, voice: true, quiet: null },   // quiet 为 null 表示跟随系统
+    REST_OPTIONS: [0, 10, 15, 20, 30],
+    PARENT_HOLD: 3,                // 家长按钮要按住几秒
     // ── 彩色变体（v14）：chance 出现备选配色的概率；shinyChance 闪亮版的概率；shinyFromLevel 第几关起会出现闪亮版 ──
     VARIANTS: { chance: 0.18, shinyChance: 0.03, shinyFromLevel: 2, shinyStars: 1 },
     MULTI_CATCH: { fill: 1.3, max: 5, bonus: 1 },
@@ -917,6 +1019,13 @@
   Game.isUnlocked = function (idOrObj) {
     var lv = Game.state && Game.state.level;
     return Game.unlockLevel(idOrObj) <= Math.max(1, (lv && lv.n) || 1);
+  };
+
+  /** v15：装饰定义。 */
+  Game.decoById = function (id) {
+    var d = Game.CONFIG.TANK && Game.CONFIG.TANK.decos;
+    for (var i = 0; d && i < d.length; i++) if (d[i].id === id) return d[i];
+    return null;
   };
 
   /** v14：某种生物某套配色的"皮肤"（浅拷贝，只换 color / color2；结果缓存）。variant 为 0 或越界时返回 type 本身。 */
