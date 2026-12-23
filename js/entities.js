@@ -21,6 +21,8 @@
   var MAX_FLY_TIME = 0.45;      // 泡泡飞行时间上限（高屏上按 BUBBLE_SPEED*s 会太慢，鱼早游走了）
   var GROW_TIME = 0.25;         // 泡泡膨胀时长
   var HOLD_TIME = 0.4;          // 没包到鱼时停留多久再温柔破裂
+  var WRAP_TIME = 0.3;          // 包住瞬间泡泡回弹（0.9 → 1.05 → 1）的时长
+  var SQUASH_TIME = 0.12;       // 空泡泡破之前先扁一下的时长
   var MAX_PARTICLES = 400;      // 粒子总数硬上限（满了就原地复用旧的闪光粒子）
   var HOP_TIME = 0.5;           // 小鱼"开心跳一下"的时长
   var BIG_HOLD = 0.9;           // 大鱼被完全包住后，先停留并轻轻转一下的时长
@@ -59,10 +61,42 @@
     try { if (opts) A.play(name, opts); else A.play(name); } catch (err) { warnOnce('Audio.play', err); }
   }
 
-  function notifyCatch(type, x, y) {
+  /** 通知 main 捕获了一只；返回本次得星数（旧 main 不返回数字时为 0）。info = { variant, shiny }（v14）。 */
+  function notifyCatch(f) {
     var a = Game.actions;
-    if (!a || typeof a.onCatch !== 'function') return;
-    try { a.onCatch(type, x, y); } catch (err) { warnOnce('actions.onCatch', err); }
+    if (!a || typeof a.onCatch !== 'function') return 0;
+    try { return num(a.onCatch(f.type, f.x, f.y, { variant: f.variant | 0, shiny: !!f.shiny }), 0); } catch (err) { warnOnce('actions.onCatch', err); }
+    return 0;
+  }
+
+  /** 把 gain 颗星拆给这一批飞向计数器的星星粒子（每颗落袋时回调 onStarLand）；没有粒子就直接算落袋。 */
+  function giveStars(list, gain) {
+    gain = Math.floor(num(gain, 0));
+    if (!(gain > 0)) return;
+    var n = list ? list.length : 0;
+    if (!n) { act('onStarLand', gain); return; }
+    var base = Math.floor(gain / n), rem = gain - base * n;
+    // 余数给最后出发的几颗：先到的少、后到的多，数字一路往上跳
+    for (var i = 0; i < n; i++) list[i].amount = base + (i >= n - rem ? 1 : 0);
+  }
+
+  /** v14：生成时抽配色 / 闪亮；f.skin 是画它用的"皮肤"（Game.skin 缓存的浅拷贝，不每帧新建）。 */
+  function dress(f) {
+    f.variant = 0;
+    f.shiny = false;
+    f.skin = f.type;
+    var V = cfg().VARIANTS;
+    if (!V || typeof V !== 'object') return;
+    var vs = f.type.variants;
+    if (Array.isArray(vs) && vs.length && num(V.chance, 0) > 0 && Math.random() < V.chance) f.variant = 1 + Math.min(vs.length - 1, (Math.random() * vs.length) | 0);
+    if (!f.big && !f.type.legend && num(V.shinyChance, 0) > 0 && num(level().n, 1) >= num(V.shinyFromLevel, 1) && Math.random() < V.shinyChance) f.shiny = true;
+    setSkin(f);
+  }
+
+  function setSkin(f) {
+    f.skin = f.type;
+    if (!(f.variant > 0)) return;
+    try { if (typeof Game.skin === 'function') f.skin = Game.skin(f.type, f.variant) || f.type; } catch (err) { warnOnce('skin', err); }
   }
 
   /* ───────────── 难度与道具（v7）：每次用到都现取，切换后立即生效 ───────────── */
@@ -1143,10 +1177,20 @@
     return { max: m, min: Math.min(min, m) };
   }
 
+  var STAR_T = { x: 0, y: 0 };
   function starTarget(view) {
     // HUD 的星星计数在左上角；HUD 原点随安全区平移 (safe.left, safe.top)
+    // v14：优先用 UI 给的图标中心（它返回的是复用对象，这里只取数）
+    var U = Game.UI;
+    if (U && typeof U.starTarget === 'function') {
+      try {
+        var p = U.starTarget(view);
+        if (p && typeof p.x === 'number' && typeof p.y === 'number' && isFinite(p.x) && isFinite(p.y)) { STAR_T.x = p.x; STAR_T.y = p.y; return STAR_T; }
+      } catch (err) { warnOnce('UI.starTarget', err); }
+    }
     var sf = safeOf(view);
-    return { x: sf.left + 64 * view.s, y: sf.top + 56 * view.s };
+    STAR_T.x = sf.left + 64 * view.s; STAR_T.y = sf.top + 56 * view.s;
+    return STAR_T;
   }
 
   /* ───────────── 游动方式（v8） ─────────────
@@ -1416,6 +1460,7 @@
       // caught 状态用
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
     };
+    dress(f);           // v14：配色 / 闪亮
 
     // 尽量别和已有的鱼挤在同一高度
     if (motion !== 'crawl') {
@@ -1459,9 +1504,12 @@
     f.age += dt;
     var oldR = f.r;
     f.r = fishRadius(f, view);
+    if (f.wt < WRAP_TIME) f.wt += dt;
+    if (f.flash > 0) f.flash = Math.max(0, f.flash - dt / 0.22);
     if (f.big) return updateBigFish(world, f, dt, view, oldR);
 
     if (f.state === 'caught') {
+      if (f.fz > 0) { f.fz -= dt; return true; }   // v14：捕获定格（只有它和它的泡泡停一下，世界照常）
       // 被泡泡包着，轻轻摇晃着向上飘
       f.ct += dt;
       if (f.pk && f.pk.lead !== f) {              // 一泡多鱼：其他成员跟着领头的大泡泡一起飘
@@ -1525,6 +1573,7 @@
 
     f.y = f.ybase + f.yo + f.rise + (f.cy || 0) + (f.yfix || 0) + (f.gy || 0);
     f.face = f.mv.back ? -f.dir : f.dir;   // 朝向跟随实际运动方向；backflick 是倒着弹，朝向相反
+    if (f.shiny && !f.shinyIn && f.x > f.r && f.x < view.w - f.r) { f.shinyIn = true; playSound('shiny'); }   // v14：闪亮朋友游进来了
 
     // 大家伙被捕获时，附近的小鱼开心地跳一下
     if (f.hop < HOP_TIME) {
@@ -1593,6 +1642,7 @@
       x: 0, y: 0, r: 0,
       ct: 0, bubbleR: 0, ox: 0, oy: 0, tilt: 0
     };
+    dress(f);
     // 语音提示：「大家伙来啦！多吐几个泡泡，把它包起来！」（等它游进屏幕再说）
     try { if (!quiet && Game.Audio && typeof Game.Audio.say === 'function') Game.Audio.say('ui.big', { priority: 1, delay: 1.5 }); } catch (err) { warnOnce('Audio.say', err); }
     var r = (f.r = fishRadius(f, view));
@@ -1637,6 +1687,7 @@
     }
 
     if (f.state === 'caught') {
+      if (f.fz > 0) { f.fz -= dt; f.bubbleR = f.bR; return true; }   // v14：捕获定格
       // 完全包住：先停留并轻轻转一下，再带着大泡泡缓缓上浮
       f.ct += dt;
       if (f.ct < BIG_HOLD) {
@@ -1721,9 +1772,11 @@
     f.bubbleR = f.bR;
     if (world.hintFish === f) world.hintFish = null;
     bigGone(world);
-    bigCatchFx(world, f, view);
+    var stars = bigCatchFx(world, f, view);
     if (f.pd) endHunt(f);
-    notifyCatch(f.type, f.x, f.y);
+    f.fz = 0.12;                            // v14：捕获定格 + 白光一闪
+    f.flash = 1;
+    giveStars(stars, notifyCatch(f));       //      得的星由这串流星带去计数器
     startRescue(world, f);                  // v12：肚子里的小鱼得救
     triggerReact(world, f, 'catch', view);
   }
@@ -1759,18 +1812,20 @@
       });
     }
     // 星星分批出发，像一串流星
-    var n = clamp(Math.round(num(f.type.stars, 10)) * (fx('double') ? 2 : 1), 1, 24);
+    var n = clamp(Math.round(num(f.type.stars, 10)) * (fx('double') ? 2 : 1), 1, 24), stars = [];
     for (i = 0; i < n; i++) {
       a = rand(0, TAU);
       var sx = f.x + Math.cos(a) * f.r * rand(0.1, 0.7), sy = f.y + Math.sin(a) * f.r * rand(0.1, 0.7);
       var ca = -Math.PI / 2 + rand(-1.3, 1.3), cd = rand(140, 260) * s;
-      addParticle(world, {
+      var sp = {
         kind: 'star', trail: true, tt: 0,
         x: sx, y: sy, x0: sx, y0: sy,
         cx: sx + Math.cos(ca) * cd, cy: sy + Math.sin(ca) * cd,
         r: rand(17, 23) * s, rot: rand(0, TAU), spin: rand(-6, 6),
-        age: -0.15 - i * 0.09, life: rand(1.0, 1.25)
-      });
+        age: -0.15 - i * 0.09, life: rand(1.0, 1.25), amount: 0
+      };
+      addParticle(world, sp);
+      stars.push(sp);
     }
     // 附近的小鱼像波纹一样依次跳一下
     for (i = 0; i < world.fishes.length; i++) {
@@ -1780,6 +1835,7 @@
       if (d < 620 * s) o.hop = -d / (1500 * s);
     }
     world.shake = 0.3;
+    return stars;
   }
 
   function firework(world, x, y, view) {
@@ -1816,7 +1872,10 @@
     for (var i = 0; i < ps.length; i++) {
       if (ps[i].kind !== 'star') { ps[i] = p; return; }
     }
-    if (p.kind === 'star') ps[0] = p;
+    if (p.kind === 'star') {
+      if (ps[0].amount > 0) act('onStarLand', ps[0].amount);   // 被顶掉的星星：它带的数直接落袋，账不能丢
+      ps[0] = p;
+    }
   }
 
   function burstSparkles(world, x, y, n, view, power) {
@@ -1833,19 +1892,22 @@
   }
 
   function burstStars(world, x, y, n, view) {
-    var s = view.s;
+    var s = view.s, out = [];
     n = clamp(Math.round(num(n, 1)), 1, 12);
     for (var i = 0; i < n; i++) {
       var a = -Math.PI / 2 + (n > 1 ? (i / (n - 1) - 0.5) * 2.2 : 0) + rand(-0.2, 0.2);
       var d = rand(70, 120) * s;
-      addParticle(world, {
+      var p = {
         kind: 'star',
         x: x, y: y, x0: x, y0: y,
         cx: x + Math.cos(a) * d * 1.6, cy: y + Math.sin(a) * d * 1.6,   // 先向上散开，再飞向左上角计数处
         r: rand(15, 20) * s, rot: rand(0, TAU), spin: rand(-5, 5),
-        age: -i * 0.07, life: rand(0.85, 1.05)
-      });
+        age: -i * 0.07, life: rand(0.85, 1.05), amount: 0
+      };
+      addParticle(world, p);
+      out.push(p);
     }
+    return out;
   }
 
   function updateParticles(world, dt, view) {
@@ -1853,7 +1915,10 @@
     for (var i = 0; i < ps.length; i++) {
       var p = ps[i];
       p.age += dt;
-      if (p.age >= p.life) continue;
+      if (p.age >= p.life) {
+        if (p.amount > 0) act('onStarLand', p.amount);   // v14：星星飞到计数器 → 这时才显示入账
+        continue;
+      }
       if (p.kind === 'star') {
         if (p.age > 0) {
           var u = p.age / p.life;
@@ -1946,6 +2011,7 @@
     f.bubbleR = b.r;
     f.ox = b.x - f.x;     // 泡泡从原位置平滑套到鱼身上
     f.oy = b.y - f.y;
+    f.wt = 0;             // v14：包住瞬间泡泡回弹一下（只影响画面，见 shownR）
     wrapPrep(world, f, view);
 
     var pop = f.type.pop, fer = ferocity();
@@ -1970,12 +2036,14 @@
     f.ct = 0;
     f.rise = 0;
     if (world.hintFish === f) world.hintFish = null;
-    burstStars(world, f.x, f.y, num(f.type.stars, 1) * (fx('double') ? 2 : 1), view);   // 双倍星星：星星特效也更多
+    var stars = burstStars(world, f.x, f.y, num(f.type.stars, 1) * (fx('double') ? 2 : 1), view);   // 双倍星星：星星特效也更多
     burstSparkles(world, f.x, f.y, 10, view, 260);
     if (f.sch) leaveSchool(f, view);
     if (f.pd) endHunt(f);
     f.hunted = null;
-    notifyCatch(f.type, f.x, f.y);
+    f.fz = 0.06;                            // v14：捕获定格（停一下）+ 白光一闪
+    f.flash = 1;
+    giveStars(stars, notifyCatch(f));       //      得的星由这几颗星星带去计数器
     creditSchool(world, f);                 // v12：鱼群进度
     startRescue(world, f);                  //      肚子里的小鱼得救
     triggerReact(world, f, 'catch', view);
@@ -1984,7 +2052,7 @@
   /** 不经泡泡直接捕获（彩虹网）：自由游动或挣扎中的都行。 */
   function captureNow(world, f, view) {
     if (f.pk) { finishPack(world, f.pk, view); return; }   // 一泡多鱼里的一只：整个泡泡一起算
-    if (f.state === 'swim') { f.bubbleR = f.r * 0.5; f.ox = 0; f.oy = 0; gatherLeave(f); }
+    if (f.state === 'swim') { f.bubbleR = f.r * 0.5; f.ox = 0; f.oy = 0; f.wt = 0; gatherLeave(f); }
     finishCapture(world, f, view);
   }
 
@@ -2049,6 +2117,7 @@
       f.py = f.y - (lead.y + (f.sy - lead.sy) * lead.r);
     }
     lead.bubbleR = b.r;
+    lead.wt = 0;
     lead.ox = b.x - lead.x;
     lead.oy = b.y - lead.y;
     for (i = 0; i < n; i++) wrapPrep(world, list[i], view);      // wrap 反应每只各自照常
@@ -2330,6 +2399,51 @@
     else capture(world, b, f, view);
   }
 
+  /** v14：点击处有没有一个正停着的空泡泡可以戳（点击处有可捕获的小型生物时不算，那是要去包它）。 */
+  function pokeAt(world, x, y, view) {
+    var best = null, bestD = Infinity, i, d;
+    for (i = 0; i < world.bubbles.length; i++) {
+      var b = world.bubbles[i];
+      if (b.dead || b.state !== 'hold') continue;
+      d = Math.sqrt((x - b.x) * (x - b.x) + (y - b.y) * (y - b.y));
+      if (d <= b.r * 1.15 + 6 * view.s && d < bestD) { best = b; bestD = d; }
+    }
+    if (!best) return null;
+    var hs = hitScale();
+    for (i = 0; i < world.fishes.length; i++) {
+      var f = world.fishes[i];
+      if (f.big || !catchable(f)) continue;
+      if ((x - f.x) * (x - f.x) + (y - f.y) * (y - f.y) <= f.r * hs * f.r * hs) return null;
+    }
+    return best;
+  }
+
+  function pokeBubble(world, b, view) {
+    var s = view.s;
+    b.dead = true;
+    for (var i = 0; i < 3; i++) {
+      addParticle(world, {
+        kind: 'bub', x: b.x + (i - 1) * b.r * 0.45, y: b.y - (i === 1 ? b.r * 0.2 : 0),
+        vx: (i - 1) * 46 * s, vy: -(110 + (i === 1 ? 50 : 0)) * s, g: -120 * s,
+        r: b.r * (i === 1 ? 0.42 : 0.34), color: '#ffffff', age: 0, life: 0.7 + i * 0.08
+      });
+    }
+    addParticle(world, { kind: 'ring', x: b.x, y: b.y, r0: b.r * 0.7, r1: b.r * 1.35, lw: Math.max(2, 4 * s), color: '#ffffff', age: 0, life: 0.3 });
+  }
+
+  /** v14：泡泡已到上限时的回应：贝壳口"噗"地冒一个很小的泡泡（不能捕获，0.6 秒内破掉），点击处一圈涟漪。 */
+  function fullPuff(world, x, y, view) {
+    var s = view.s, L = world.launcher;
+    placeLauncher(world, view);
+    L.recoil = Math.max(L.recoil, 0.35);
+    addParticle(world, {
+      kind: 'bub', x: L.x + Math.cos(L.angle) * 46 * s, y: L.y + Math.sin(L.angle) * 46 * s,
+      vx: Math.cos(L.angle) * 40 * s, vy: Math.sin(L.angle) * 40 * s - 30 * s, g: -90 * s,
+      r: 9 * s, color: '#ffffff', age: 0, life: 0.55
+    });
+    addParticle(world, { kind: 'ring', x: clamp(x, 0, view.w), y: clamp(y, 0, view.h), r0: 6 * s, r1: 34 * s, lw: Math.max(2, 3.5 * s), color: '#ffffff', age: 0, life: 0.35 });
+  }
+
   function popBubble(world, b, view) {
     burstSparkles(world, b.x, b.y, 6, view, 170);
     playSound('pop');
@@ -2341,6 +2455,14 @@
     if (b.dead) return false;   // 被 burst 戳破了
     if (b.state === 'fly') {
       b.r = flyRadius(view);
+      b.vr = b.r;
+      // v14：飞行中每 0.05 秒掉一颗小拖尾泡泡（便宜的小圆点粒子，走粒子上限；不用随机数）
+      b.tr = num(b.tr, 0) + dt;
+      if (b.tr >= 0.05) {
+        b.tr = 0;
+        b.tn = (b.tn | 0) + 1;
+        addParticle(world, { kind: 'dot', x: b.x + (b.tn % 2 ? 3 : -3) * view.s, y: b.y, vx: 0, vy: -18 * view.s, g: -50 * view.s, r: (4 + (b.tn % 3)) * view.s, color: '#ffffff', age: 0, life: 0.32 });
+      }
       if (b.aim && !catchable(b.aim)) b.aim = null;   // 它已经被别的泡泡包走了：恢复"碰到谁算谁"
       if (b.target) {
         // 磁铁 / 泡泡雨：持续追踪锁定的生物；它被别人包走了就飞向最后的位置
@@ -2375,6 +2497,8 @@
       var u = clamp(b.time / GROW_TIME, 0, 1);
       var e = 1 - (1 - u) * (1 - u);
       b.r = flyRadius(view) + (fullRadius(view) - flyRadius(view)) * e;
+      var bo = u - 1;                         // v14：看上去是回弹着鼓起来的（冲到约 1.12 倍再回到 1）；判定半径不变
+      b.vr = flyRadius(view) + (fullRadius(view) - flyRadius(view)) * (1 + 3.4 * bo * bo * bo + 2.4 * bo * bo);
       f = findCatch(world, b);
       if (f) { hit(world, b, f, view); return false; }
       if (u >= 1) { b.state = 'hold'; b.time = 0; }
@@ -2384,6 +2508,7 @@
     // hold：停留片刻（期间游进来的鱼也算包住），然后温柔破裂
     b.time += dt;
     b.r = fullRadius(view) * (1 + Math.sin(b.time * 14) * 0.03);
+    b.vr = b.r;
     f = findCatch(world, b);
     if (f) { hit(world, b, f, view); return false; }
     if (b.time >= HOLD_TIME) { popBubble(world, b, view); return false; }
@@ -2906,9 +3031,18 @@
   }
 
   function paintFish(ctx, f, x, y, t, opts) {
-    var face = f.face || f.dir;
-    if (art('drawFish', ctx, f.type, x, y, f.r, face, t, opts)) return;
-    var col = f.type.color || '#ff9a3c';
+    var face = f.face || f.dir, type = f.skin || f.type, drawn;
+    if (f.shiny) {
+      // v14：闪亮朋友 —— 借用这次的 opts 带上 shiny，画完还原（opts 对象是共用的）
+      if (!opts) opts = SHINY_OPTS;
+      opts.shiny = true;
+      drawn = art('drawFish', ctx, type, x, y, f.r, face, t, opts);
+      if (opts !== SHINY_OPTS) opts.shiny = false;
+    } else {
+      drawn = art('drawFish', ctx, type, x, y, f.r, face, t, opts);
+    }
+    if (drawn) return;
+    var col = type.color || '#ff9a3c';
     ctx.save();
     try {   // 兜底：圆身体 + 三角尾巴（大家伙也用它，只是更大）
       ctx.fillStyle = col;
@@ -2931,7 +3065,28 @@
     if (!art('drawBubble', ctx, x, y, r, t, BUBBLE_OPTS)) fbCircle(ctx, x, y, r, 'rgba(255,255,255,0.22)', BUBBLE_OPTS.shield ? '#ffd84d' : 'rgba(255,255,255,0.85)', 1);
   }
 
-  var BUBBLE_OPTS = { style: 'plain', level: 1, shield: false };   // draw 开头每帧更新
+  /** v14：有弹性的泡泡 —— sx / sy 两个方向的缩放、angle 拉伸方向、flash 白光（旧版 Art 忽略这些也没关系，只是不拉伸）。 */
+  function paintBubbleX(ctx, x, y, r, t, sx, sy, angle, flash) {
+    var o = BUBBLE_OPTS;
+    o.sx = sx; o.sy = sy; o.angle = angle; o.flash = flash;
+    paintBubble(ctx, x, y, r, t);
+    o.sx = 1; o.sy = 1; o.angle = 0; o.flash = 0;
+  }
+
+  /**
+   * 画出来的泡泡半径。包住瞬间的回弹只做在画面上（判定用的 bubbleR 不变）：
+   * "啪"地从 0.9 倍套上，冲到 1.05 倍，再回到位。
+   */
+  function shownR(f) {
+    if (!(f.wt < WRAP_TIME)) return f.bubbleR;
+    var target = f.pk ? f.pk.R * f.r : f.r * 1.4, u = f.wt / WRAP_TIME;
+    var c = u < 0.5 ? 0.9 + 0.15 * smooth01(u / 0.5) : 1.05 - 0.05 * smooth01((u - 0.5) / 0.5);
+    var w = smooth01((u - 0.5) / 0.5);       // 后半段交还给真实半径，衔接不跳
+    return target * c * (1 - w) + f.bubbleR * w;
+  }
+
+  var BUBBLE_OPTS = { style: 'plain', level: 1, shield: false, sx: 1, sy: 1, angle: 0, flash: 0 };   // draw 开头每帧更新
+  var SHINY_OPTS = { shiny: true };
   var LAUNCHER_OPTS = { tier: 1, effects: [], stunned: 0 };
 
   /** 裂纹：美术未就绪时跳过。 */
@@ -2968,7 +3123,7 @@
     var urgency = clamp(1 - sg.left / sg.limit, 0, 1);
     var amp = f.r * (0.08 + 0.2 * urgency);
     var sx = Math.sin(t * 31 + f.cyc) * amp, sy = Math.cos(t * 27 + f.cyc * 2) * amp * 0.6;
-    var R = Math.max(1, f.bubbleR * (1 + 0.16 * Math.sin(sg.bounce * Math.PI) ));
+    var R = Math.max(1, shownR(f) * (1 + 0.16 * Math.sin(sg.bounce * Math.PI) ));
     var bx = f.x + f.ox + sx * 0.25, by = f.y + f.oy + sy * 0.25;
 
     ctx.save();
@@ -3042,6 +3197,8 @@
         ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.r0 + (p.r1 - p.r0) * e), 0, TAU); ctx.stroke();
       } catch (_) { /* ignore */ }
       ctx.restore();
+    } else if (p.kind === 'dot') {
+      fbCircle(ctx, p.x, p.y, Math.max(0.5, p.r * (1 - 0.5 * u)), 'rgba(255,255,255,0.3)', 'rgba(255,255,255,0.85)', 1 - u);   // 泡泡的小拖尾
     } else if (p.kind === 'text') {
       ctx.save();
       try {   // "×N"：弹出来、往上飘、最后淡掉
@@ -3295,6 +3452,10 @@
       var sf0 = struggleAt(world, tx, ty, view);
       if (sf0) { secureTap(world, sf0, view); return false; }
 
+      // v14：点中一个停着的空泡泡（点击处没有可捕获的小型生物）：戳破它，碎成 3 个小泡泡往上飘，不发射
+      var pb = pokeAt(world, tx, ty, view);
+      if (pb) { pokeBubble(world, pb, view); return 'poke'; }
+
       // 被电麻了（v11）：贝壳吐不出泡泡，只是抖一下；返回 'stunned'，由 main 播提示音
       if (debuff('stun')) {
         world.launcher.recoil = Math.max(world.launcher.recoil, 0.5);
@@ -3304,7 +3465,7 @@
       var active = 0, i;
       for (i = 0; i < world.bubbles.length; i++) if (!world.bubbles[i].rain) active++;   // 泡泡雨不占名额
       var cap = maxBubbles();                    // 贝壳等级决定同时在飞的上限（v10）
-      if (active >= cap) return false;
+      if (active >= cap) { fullPuff(world, tx, ty, view); return 'full'; }   // v14：也给个回应
 
       placeLauncher(world, view);
       var L = world.launcher, s = view.s;
@@ -3497,7 +3658,16 @@
       // 泡泡
       for (i = 0; i < world.bubbles.length; i++) {
         b = world.bubbles[i];
-        paintBubble(ctx, b.x, b.y, b.r, t);
+        if (b.state === 'fly') {
+          // 飞行中沿方向拉长（面积大致不变）
+          paintBubbleX(ctx, b.x, b.y, b.r, t, 1.25, 0.8, Math.atan2(b.ty - b.y, b.tx - b.x), 0);
+        } else if (b.state === 'hold' && b.time > HOLD_TIME - SQUASH_TIME) {
+          // 没包到、快要破了：先扁一下
+          var sq = smooth01((b.time - (HOLD_TIME - SQUASH_TIME)) / SQUASH_TIME);
+          paintBubbleX(ctx, b.x, b.y, b.r, t, 1 + 0.2 * sq, 1 - 0.28 * sq, 0, 0);
+        } else {
+          paintBubble(ctx, b.x, b.y, num(b.vr, b.r), t);
+        }
         if (b.sting) {   // 被蜇慢了的泡泡：一圈紫色麻麻的小波纹
           ctx.save();
           try {
@@ -3530,7 +3700,7 @@
           paintFish(ctx, f, 0, 0, t, posing ? CHEER_OPTS : HAPPY_OPTS);
         } catch (err) { warnOnce('drawCaught', err); }
         ctx.restore();
-        if (!f.pk || f.pk.lead === f) paintBubble(ctx, f.x + f.ox, f.y + f.oy, f.bubbleR, t);   // 一泡多鱼：只有领头身上画那个大泡泡
+        if (!f.pk || f.pk.lead === f) paintBubbleX(ctx, f.x + f.ox, f.y + f.oy, shownR(f), t, 1, 1, 0, clamp(num(f.flash, 0), 0, 1));   // 一泡多鱼：只有领头身上画那个大泡泡
       }
 
       // 粒子
@@ -3569,6 +3739,30 @@
       world.dir = P ? newDirector(P) : null;
       world.party = null;
       if (world.gather && world.gather.kind !== 'whirl') endGather(world);   // 小漩涡跟着 state.effects 走
+    },
+
+    /** v14：从 (x, y) 放 min(n, 6) 颗星星飞向计数器，合计带 n 颗（奖励星、道具溢出用）；每颗落袋时回调 onStarLand。 */
+    flyStars: function (world, n, x, y, view) {
+      n = Math.floor(num(n, 0));
+      if (!world || !validView(view) || !(n > 0)) return false;
+      giveStars(burstStars(world, clamp(num(x, view.w / 2), 0, view.w), clamp(num(y, view.h / 2), 0, view.h), Math.min(n, 6), view), n);
+      return true;
+    },
+
+    /** v14：在屏幕中央游出一只指定的生物（调试用）。opts = { variant, shiny }。返回这只生物。 */
+    spawn: function (world, type, opts, view) {
+      if (!world || !type || !validView(view)) return null;
+      var f = type.big ? spawnBigFish(world, view, type, true) : spawnFish(world, view, false, { type: type, dir: Math.random() < 0.5 ? 1 : -1 });
+      if (!f) return null;
+      f.x = view.w / 2;
+      f.boost = 0;
+      f.rise = 0;
+      // 没指定的就是原色、不闪亮（调试时要的是确定的结果）
+      var vs = type.variants, vn = Array.isArray(vs) ? vs.length : 0;
+      f.variant = opts && opts.variant !== undefined ? clamp(Math.floor(num(opts.variant, 0)), 0, vn) : 0;
+      f.shiny = !!(opts && opts.shiny);
+      setSkin(f);
+      return f;
     },
 
     react: function (world, type, on, x, y, view) {

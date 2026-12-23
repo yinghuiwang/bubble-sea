@@ -12,6 +12,7 @@
  *
  * 对外接口（与 config.js 契约一致）：
  *   unlock() / play(name, opts) / say(key, opts) / stopVoice() / startMusic() / stopMusic() / setMood(name)
+ *   / setIntensity(0~1)
  *   / setMuted(bool) / isMuted()
  * 所有接口在任何环境下都不抛异常。
  */
@@ -614,6 +615,21 @@
   // v13：一泡多鱼 multi 用的音阶
   var MULTI_LADDER = [N.C5, N.E5, N.G5, N.C6, N.E6];
 
+  // v14：连击 / 连续落袋的五声音阶阶梯
+  var PENTA_SEMIS = [0, 2, 4, 7, 9];   // catch 的根音：C D E G A
+  var STAR_SEMIS = [0, 3, 5, 8, 10];   // star 的主音：E G A C D
+  var POKE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
+
+  // 把 combo / step 钳成 0~4 的整数；缺省、非数字按 0
+  function ladderIndex(v) {
+    if (typeof v !== 'number' || !isFinite(v)) return 0;
+    return Math.max(0, Math.min(4, Math.round(v)));
+  }
+
+  function pentaShift(v) {
+    return Math.pow(2, PENTA_SEMIS[ladderIndex(v)] / 12);
+  }
+
   // secure 用的音阶：加固得越多，音越高
   var SECURE_LADDER = [N.C5, N.D5, N.E5, N.G5, N.A5, N.C6];
 
@@ -934,8 +950,9 @@
     shoot: {
       gap: 0.06,
       make: function (t, k) {
-        tone(sfxBus, 'sine', 260, 760, t, 0.13, 0.32 * k, 0.01);
-        tone(sfxBus, 'sine', 520, 1300, t, 0.09, 0.06 * k, 0.01);
+        var j = 1 + (Math.random() * 2 - 1) * 0.03; // v14：每次 ±3% 音高，连发不呆板
+        tone(sfxBus, 'sine', 260 * j, 760 * j, t, 0.13, 0.32 * k, 0.01);
+        tone(sfxBus, 'sine', 520 * j, 1300 * j, t, 0.09, 0.06 * k, 0.01);
         return 0.15;
       }
     },
@@ -943,8 +960,10 @@
     // 抓到小鱼：欢快的三音上行 do-mi-sol
     catch: {
       gap: 0.08,
-      make: function (t, k) {
-        var notes = [N.C5, N.E5, N.G5];
+      make: function (t, k, opts) {
+        // v14：combo（0~4）让根音沿五声音阶 C D E G A 逐级上行；0 = 原来的 do-mi-sol
+        var r = pentaShift(opts && typeof opts === 'object' ? opts.combo : 0);
+        var notes = [N.C5 * r, N.E5 * r, N.G5 * r];
         for (var i = 0; i < notes.length; i++) {
           var st = t + i * 0.085;
           var d = i === notes.length - 1 ? 0.28 : 0.14;
@@ -967,13 +986,63 @@
     },
 
     // 得到星星：清脆的"叮"
+    // v14：step（0~4）沿五声音阶 E G A C D 逐级上行。星星会一颗颗落袋、0.1 秒内可能连响好几次：
+    //   - 过密的不丢弃，往后排成间隔 0.07 秒的一串（最多排 0.36 秒，即一口气最多 6 颗，再多的丢弃）
+    //   - 连响时（前一颗还在响，或 step > 0）每颗的余音缩短、叠加衰减放缓 → 清楚的"叮叮叮"而不是一片
+    //   - 越高的音越轻，只有最低一级带高八度泛音，避免发尖
     star: {
-      gap: 0.05,
+      gap: 0.07,
+      defer: 0.36,
+      duck: 0.2,
+      make: function (t, k, opts, active) {
+        var step = ladderIndex(opts && typeof opts === 'object' ? opts.step : 0);
+        var f = N.E6 * Math.pow(2, STAR_SEMIS[step] / 12);
+        var run = step > 0 || active > 0;            // 正在连响
+        var v = k * (1 - step * 0.05);
+        var d1 = run ? 0.24 : 0.45, d2 = run ? 0.2 : 0.4;
+        tone(sfxBus, 'sine', f, 0, t, d1, 0.2 * v, 0.004);
+        if (step === 0) tone(sfxBus, 'sine', f * 2, 0, t, run ? 0.1 : 0.2, 0.04 * v, 0.004);
+        tone(sfxBus, 'sine', f * 1.1892, 0, t + 0.07, d2, (run ? 0.06 : 0.1) * v, 0.004); // 上方小三度
+        return run ? 0.3 : 0.5;
+      }
+    },
+
+    // v14：泡泡满额时点击——软软的一声"噗"。微微上扬、很轻，不是报错音
+    full: {
+      gap: 0.25,
       make: function (t, k) {
-        tone(sfxBus, 'sine', N.E6, 0, t, 0.45, 0.2 * k, 0.004);
-        tone(sfxBus, 'sine', N.E6 * 2, 0, t, 0.2, 0.04 * k, 0.004);
-        tone(sfxBus, 'sine', N.G6, 0, t + 0.07, 0.4, 0.1 * k, 0.004);
-        return 0.5;
+        tone(sfxBus, 'sine', 215, 265, t, 0.1, 0.11 * k, 0.02);
+        tone(sfxBus, 'triangle', 430, 520, t, 0.07, 0.03 * k, 0.02);
+        noise(sfxBus, t, 0.07, 0.035 * k, 600, 450, 0.8, 0.02);
+        return 0.12;
+      }
+    },
+
+    // v14：点破空泡泡——清脆的"啵"，像敲小木琴：pitch（0~1）量化到一个八度的五声音阶 C5~C6
+    poke: {
+      gap: 0.05,
+      duck: 0.4,
+      make: function (t, k, opts) {
+        var p = clamp01(opts && typeof opts === 'object' ? opts.pitch : 0.5);
+        if (!opts || typeof opts !== 'object' || typeof opts.pitch !== 'number' || !isFinite(opts.pitch)) p = 0.5;
+        var f = POKE_LADDER[Math.round(p * (POKE_LADDER.length - 1))];
+        tone(sfxBus, 'sine', f * 0.8, f, t, 0.02, 0.12 * k, 0.003);   // 啵
+        tone(sfxBus, 'sine', f, 0, t + 0.015, 0.17, 0.2 * k, 0.003);  // 木琴主音：衰减快
+        tone(sfxBus, 'sine', f * 4, 0, t + 0.015, 0.035, 0.03 * k, 0.002); // 敲击的"木头"泛音
+        return 0.2;
+      }
+    },
+
+    // v14：闪亮朋友出现 / 被抓——轻柔的三颗闪光，慢起音，带一点颤动
+    shiny: {
+      gap: 0.4,
+      make: function (t, k) {
+        var f = [N.E6, N.G6, N.C7];
+        for (var i = 0; i < f.length; i++) {
+          tone(sfxBus, 'sine', f[i], 0, t + i * 0.1, 0.45, 0.06 * k, 0.03);
+          tone(sfxBus, 'sine', f[i] + 5, 0, t + i * 0.1, 0.45, 0.035 * k, 0.03);
+        }
+        return 0.68;
       }
     },
 
@@ -1140,20 +1209,26 @@
     }
     var st = sfxState[stKey] || (sfxState[stKey] = { last: -1e9, ends: [] });
 
-    // 1) 同名（同子类）音效的最小间隔：过密的触发直接丢弃
-    if (now - st.last < gap) return;
+    // 1) 同名（同子类）音效的最小间隔：过密的触发直接丢弃。
+    //    有 defer 的音效（star）改为往后排到"上一份 + gap"，排队最多 defer 秒，这样一帧里落袋的几颗星
+    //    会变成一串等间隔的叮叮叮，而不是被吞掉
+    var at = now;
+    if (now - st.last < gap) {
+      if (!def.defer || st.last + gap - now > def.defer) return;
+      at = st.last + gap;
+    }
 
-    // 2) 同名音效仍在发声的越多，新的一份越轻，避免越叠越响
+    // 2) 同名音效仍在发声的越多，新的一份越轻，避免越叠越响（duck 越小衰减越缓，默认 0.8）
     var active = 0, alive = [];
     for (var i = 0; i < st.ends.length; i++) {
-      if (st.ends[i] > now) { active++; alive.push(st.ends[i]); }
+      if (st.ends[i] > at) { active++; alive.push(st.ends[i]); }
     }
-    var k = 1 / (1 + active * 0.8);
+    var k = 1 / (1 + active * (def.duck === undefined ? 0.8 : def.duck));
 
-    var dur = def.make(now + 0.005, k, opts);
-    alive.push(now + dur);
+    var dur = def.make(at + 0.005, k, opts, active);
+    alive.push(at + dur);
     st.ends = alive;
-    st.last = now;
+    st.last = at;
   }
 
   /* ───────────── 背景音乐 ─────────────
@@ -1196,6 +1271,23 @@
   var MOODS = { calm: 1, party: 0.88, hunt: 0.94 }; // 值 = 每步时长的倍率
   var musicMood = 'calm';
 
+  /*
+   * 音乐强度（v14）：setIntensity(0~1)。命中密集时淡入一个铃片对位声部——只在主旋律休止的空当里
+   * 轻轻应答，高一个八度、同一五声音阶，最响也不到主旋律的一半；强度每步最多变 0.06，约 6 秒淡入淡出。
+   */
+  var COUNTER = [
+    0, 76, 0, 0, 0, 79, 0, 76,
+    0, 74, 0, 72, 0, 76, 79, 0,
+    0, 0, 0, 79, 0, 81, 0, 79,
+    0, 76, 79, 0, 0, 81, 79, 0,
+    0, 84, 0, 0, 0, 81, 0, 79,
+    0, 81, 0, 79, 0, 76, 79, 0,
+    0, 0, 0, 84, 0, 81, 0, 0,
+    0, 79, 0, 76, 0, 72, 76, 0
+  ];
+  var intensityTarget = 0;   // setIntensity 给的目标
+  var intensityNow = 0;      // 实际用的值，逐步靠近目标
+
   function scheduleMusicStep(step, t) {
     var stepDur = STEP * MOODS[musicMood];
     var m = MELODY[step % MELODY.length];
@@ -1208,6 +1300,15 @@
     if (step % 4 === 0) {
       var b = BASS[(step / 4) % BASS.length];
       if (b) tone(musicGain, 'triangle', midiToFreq(b), 0, t, stepDur * 3.8, 0.28, 0.05);
+    }
+    // 铃片对位声部
+    if (intensityNow < intensityTarget) intensityNow = Math.min(intensityTarget, intensityNow + 0.06);
+    else if (intensityNow > intensityTarget) intensityNow = Math.max(intensityTarget, intensityNow - 0.06);
+    var c = COUNTER[step % COUNTER.length];
+    if (c && intensityNow > 0.03) {
+      var cf = midiToFreq(c);
+      tone(musicGain, 'sine', cf, 0, t, stepDur * 1.6, 0.22 * intensityNow, 0.006);
+      tone(musicGain, 'sine', cf * 3, 0, t, 0.08, 0.03 * intensityNow, 0.004); // 铃片的一点金属光
     }
     if (musicMood === 'party') {
       noise(musicGain, t, 0.05, step % 2 ? 0.2 : 0.12, 5200, 0, 2, 0.004);            // 沙锤，弱拍略重
@@ -1299,10 +1400,10 @@
   var VOICE_DECODE_TIMEOUT_MS = 5000;
   var DUCK_RELEASE_MS = 280;     // 说完后隔一小会儿再恢复音量，连续播报之间不抽动
 
-  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v13 为 75 段）；
+  // 缓存的 AudioBuffer 段数上限。常驻的只有"当前语言的捕获播报 / ui.* / item.*"（v14 为 77 段）；
   // 超限时先淘汰最久未用的其他语言缓存，再淘汰最久未用的当前语言 intro.*。
-  // 125 = 当前语言全部 112 段（含 37 段介绍）都放得下，还剩 13 段余量给刚切走的语言。
-  var VOICE_CACHE_MAX = 125;
+  // 130 = 当前语言全部 114 段（含 37 段介绍）都放得下，还剩 16 段余量给刚切走的语言。
+  var VOICE_CACHE_MAX = 130;
 
   // 以下几张表的键都是 ck = 语言 + '|' + key（同一个 key 在 zh / en 下是不同的音频）
   var voiceCache = {};       // ck → AudioBuffer
@@ -1880,6 +1981,12 @@
     } catch (e) { /* ignore */ }
   }
 
+  function setIntensity(v) {
+    try {
+      intensityTarget = clamp01(v);
+    } catch (e) { /* ignore */ }
+  }
+
   function setMood(name) {
     try {
       musicMood = typeof name === 'string' && Object.prototype.hasOwnProperty.call(MOODS, name) ? name : 'calm';
@@ -1931,6 +2038,7 @@
     startMusic: startMusic,
     stopMusic: stopMusic,
     setMood: setMood,
+    setIntensity: setIntensity,
     setMuted: setMuted,
     isMuted: isMuted
   };

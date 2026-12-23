@@ -2975,6 +2975,44 @@
   var fishLayer = null;
   var fishLayerBroken = false;
 
+  // v14 闪亮朋友：身后一团柔和的金色光晕 + 4 颗绕着它慢慢转的小星星（不闪）。
+  // front=false 画光晕和转到身后的星星，front=true 画转到身前的星星。
+  function shinyAura(ctx, x, y, r, t, alpha, front) {
+    ctx.save();
+    try {
+      var a0 = ctx.globalAlpha * alpha;
+      var i;
+      if (!front) {
+        var gr = ctx.createRadialGradient(x, y, r * 0.3, x, y, r * 1.5);
+        gr.addColorStop(0, 'rgba(255,236,150,0.6)');
+        gr.addColorStop(0.55, 'rgba(255,222,110,0.3)');
+        gr.addColorStop(1, 'rgba(255,214,90,0)');
+        ctx.globalAlpha = a0;
+        ctx.fillStyle = gr;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.5, 0, TAU);
+        ctx.fill();
+      }
+      var ss = clamp(r * 0.17, 3, 6 + r * 0.06);
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = clamp(ss * 0.16, 0.8, 2.5);
+      ctx.strokeStyle = '#d99a00';
+      ctx.fillStyle = '#fff3a6';
+      for (i = 0; i < 4; i++) {
+        var a = t * 0.8 + i * TAU / 4;
+        var depth = sin(a);                       // >0 在身前（椭圆轨道的下半圈）
+        if ((depth > 0) !== front) continue;
+        var sx = x + cos(a) * r * 1.22;
+        var sy = y + depth * r * 0.42 - r * 0.05;
+        ctx.globalAlpha = a0 * (0.8 + 0.2 * depth);
+        sparklePath(ctx, sx, sy, ss * (0.85 + 0.2 * depth));
+        ctx.fill();
+        ctx.stroke();
+      }
+    } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
+
   function drawFish(ctx, type, x, y, r, dir, t, opts) {
     if (!ctx) return;
     r = num(r, 0);
@@ -3006,7 +3044,9 @@
     var seed = (seedInt % 1000) / 1000;
     var tt = t + seed * 10;                 // 不同种类的动画相位错开
     var st = sil ? 0 : eyeState(t, seed, happy);
+    var shiny = !sil && !!(opts && opts.shiny);
 
+    if (shiny) shinyAura(ctx, x, y, r, t, alpha, false);
     ctx.save();
     try {
       var done = false;
@@ -3049,6 +3089,7 @@
       }
     } catch (e) { /* 绘制绝不抛异常 */ }
     ctx.restore();
+    if (shiny) shinyAura(ctx, x, y, r, t, alpha, true);
   }
 
   /* ───────────── 泡泡 / 星星 / 闪光 ───────────── */
@@ -3091,10 +3132,21 @@
     var st = BUBBLE_STYLES[styleId];
     var level = opts ? Math.round(clamp(num(opts.level, 1), 1, 5)) : 1;
     var shield = !!(opts && opts.shield);
+    // v14：弹性形变（沿 angle 方向缩放 sx、垂直方向缩放 sy）和白光；都不传时走原来的路径
+    var bsx = opts ? clamp(num(opts.sx, 1), 0.2, 3) : 1;
+    var bsy = opts ? clamp(num(opts.sy, 1), 0.2, 3) : 1;
+    var flash = opts ? clamp(num(opts.flash, 0), 0, 1) : 0;
     ctx.save();
     try {
       var wob = sin(t * 5 + x * 0.01) * 0.03;
       ctx.translate(x, y);
+      if (bsx !== 1 || bsy !== 1) {
+        // 只把形状沿 angle 方向拉伸；高光仍在左上角，不跟着转
+        var bang = num(opts.angle, 0);
+        ctx.rotate(bang);
+        ctx.scale(bsx, bsy);
+        ctx.rotate(-bang);
+      }
       ctx.scale(1 + wob, 1 - wob);
 
       // 线条粗细随 r 增长但有上限斜率：r 很大（250px 以上）时不会变成粗笨的圈
@@ -3263,6 +3315,21 @@
         ctx.lineWidth = Math.max(1, sw * 0.45);
         ctx.strokeStyle = 'rgba(200,135,0,0.9)';
         ctx.stroke();
+      }
+
+      // ── v14：白光（捕获定格的那一下），盖在整个泡泡上，中心亮、边缘柔 ──
+      if (flash > 0) {
+        var fr = r + (shield ? Math.max(1.5, edgeW * 1.3) * 1.3 : 0) + edgeW * 0.5;
+        var fg = ctx.createRadialGradient(0, 0, 0, 0, 0, fr);
+        fg.addColorStop(0, 'rgba(255,255,255,0.95)');
+        fg.addColorStop(0.75, 'rgba(255,255,255,0.8)');
+        fg.addColorStop(1, 'rgba(255,255,255,0.55)');
+        ctx.globalAlpha = alpha0 * flash;
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        ctx.arc(0, 0, fr, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = alpha0;
       }
     } catch (e) { /* ignore */ }
     ctx.restore();

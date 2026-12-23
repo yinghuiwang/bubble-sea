@@ -9,7 +9,7 @@
  */
 'use strict';
 
-var VERSION = 'v8';
+var VERSION = 'v9';
 var CACHE = 'bubble-sea-' + VERSION;
 var FILES = [
   './',

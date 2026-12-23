@@ -11,7 +11,6 @@
   var SETTINGS_KEY = 'bubbleSea.settings';
   var TAP_SLOP = 12;            // 图鉴里位移小于该值(px)才算点击（鼠标）；触屏按 max(10, 12*s)
   var GHOST_MOUSE_MS = 800;     // 触摸后这段时间内的 mouse 事件视为浏览器合成的"幽灵点击"，忽略
-  var STAR_SOUND_DELAY = 0.35;  // 捕获音之后多久播"得星"音
 
   if (!Game.view) Game.view = { w: 0, h: 0, s: 1 };
   if (!Game.view.safe) Game.view.safe = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -66,7 +65,14 @@
     // v11：正在生效的捣乱 { ink?, stun?, sting?, dark? }，每项 { left, total, ... }；不进存档
     debuffs: {},
     // v12：导演正在进行的事件 null | { kind, time, duration, type?, total?, caught? }；不进存档
-    event: null
+    event: null,
+    // v14：界面上显示的星星数（飞到计数器才加上）= stars - 还在飞的；starPop 落袋时置 1，每帧衰减到 0
+    starsShown: 0,
+    starPop: 0,
+    // v14：见过的配色 { [typeId]: 位掩码 }（第 0 位 = 原色）、抓到闪亮版的次数 { [typeId]: n }；都存档
+    variants: {},
+    shiny: {},
+    albumVariant: 0
   });
 
   /** 贝壳 / 泡泡的最高等级（CONFIG.SHELLS / BUBBLE_LEVELS 的长度，缺省 5）。 */
@@ -195,6 +201,57 @@
   var saidItemHint = false;       // 本次打开游戏后是否已经说过 'ui.item'
   var lastCatchAt = -99;          // 上一次捕获的游戏时间（连锁捕获时给语音 / 庆祝限流）
   var catchBurst = 0;             // 短时间内连续捕获的次数（泡泡雨）
+  // v14
+  var inFlight = 0;               // 已入账、星星还在飞向计数器的数量
+  var flightIdle = 0;             // 有星星在飞、却多久没有落袋了（2 秒保险）
+  var landStep = 0, lastLandAt = -99;        // 1.5 秒内第几次落袋（'star' 音逐级上行）
+  var catchCombo = 0, lastComboAt = -99;     // 2 秒内连续捕获的序号（'catch' 音逐级上行）
+  var lastFullAt = -99;           // 上一次播 'full' 的时间（限流 0.25 秒）
+  var lastVariantSay = -99;
+  var catchTimes = [];            // 最近几秒的捕获时刻（音乐的热闹程度用）
+  var intensityTick = 0;
+
+  /** v14：音乐里的铃片对位层 —— 每秒按最近 5 秒的捕获数设一次；不在玩时为 0。 */
+  function pushIntensity(force) {
+    var w = 0;
+    for (var i = 0; i < catchTimes.length; i++) if (t - catchTimes[i] <= 5) catchTimes[w++] = catchTimes[i];
+    catchTimes.length = w;
+    var on = state.scene === 'play' && !state.restReminder && !state.settingsOpen && force !== 0;
+    call('Audio', 'setIntensity', on ? Math.min(1, w / 6) : 0);
+  }
+
+  function syncShown() { state.starsShown = Math.max(0, state.stars - inFlight); }
+
+  /** 让 n 颗已入账的星星从 (x, y) 飞向计数器；没有位置 / 不在游戏里 / Entities 不支持时直接显示。 */
+  function flyOrShow(n, x, y) {
+    if (!(n > 0)) return;
+    var E = Game.Entities;
+    if (world && state.scene === 'play' && E && typeof E.flyStars === 'function' &&
+        typeof x === 'number' && typeof y === 'number' && isFinite(x) && isFinite(y)) {
+      var ok = false;
+      try { ok = E.flyStars(world, n, x, y, Game.view) === true; } catch (e) { warnOnce('Entities.flyStars', e); }
+      if (ok) { if (!(inFlight > 0)) flightIdle = 0; inFlight += n; }
+    }
+    syncShown();
+  }
+
+  function slotCount() { return Math.max(1, Math.floor(cfgNum('ITEM_SLOTS', 99))); }
+
+  /** 手里拿着几种普通道具（升级道具不占格）。 */
+  function slotsUsed() {
+    var n = 0;
+    for (var k in state.items) {
+      if (!Object.prototype.hasOwnProperty.call(state.items, k) || !(state.items[k] >= 1)) continue;
+      var d = itemDef(k);
+      if (d && !d.upgrade) n++;
+    }
+    return n;
+  }
+
+  function variantsCfg() {
+    var V = Game.CONFIG && Game.CONFIG.VARIANTS;
+    return V && typeof V === 'object' ? V : null;
+  }
 
   function loadSettings() {
     try {
@@ -251,6 +308,17 @@
         state.gear.shell = gearValue('shell', g.shell);
         state.gear.bubble = gearValue('bubble', g.bubble);
       }
+      // v14：见过的配色、闪亮次数 —— 只认 FISH_TYPES 里有的 id；旧存档没有时为空
+      var maps = [['variants', 0x7fffffff], ['shiny', 1e9]];
+      for (var mi = 0; mi < maps.length; mi++) {
+        var src = data[maps[mi][0]];
+        if (!src || typeof src !== 'object' || Array.isArray(src)) continue;
+        for (var vk in src) {
+          if (!Object.prototype.hasOwnProperty.call(src, vk) || !fishDef(vk)) continue;
+          var vv = src[vk];
+          if (typeof vv === 'number' && isFinite(vv) && vv >= 1) state[maps[mi][0]][vk] = Math.min(maps[mi][1], Math.floor(vv));
+        }
+      }
     } catch (e) { /* 存档损坏或不可用：忽略 */ }
   }
 
@@ -259,7 +327,8 @@
       window.localStorage.setItem(SAVE_KEY, JSON.stringify({
         stars: state.stars, caught: state.caught, items: state.items, itemDropped: everDropped,
         level: { n: state.level.n, stars: state.level.stars },
-        gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') }
+        gear: { shell: gearAfterPending('shell'), bubble: gearAfterPending('bubble') },
+        variants: state.variants, shiny: state.shiny
       }));
     } catch (e) { /* 隐私模式 / 配额：忽略 */ }
   }
@@ -373,6 +442,7 @@
     openSettings: function () {
       if (state.settingsOpen) return;
       state.settingsOpen = true;     // 打开期间世界暂停更新（主循环里判断）
+      pushIntensity(0);
       resetPointers();
       call('Audio', 'play', 'page');
     },
@@ -450,8 +520,8 @@
       call('Audio', 'say', 'item.' + id, { priority: 1 });
     },
 
-    onCatch: function (type, x, y) {
-      if (!type || type.id === undefined || type.id === null) return;
+    onCatch: function (type, x, y, info) {
+      if (!type || type.id === undefined || type.id === null) return 0;
       var base = typeof type.stars === 'number' && isFinite(type.stars) && type.stars > 0 ? type.stars : 1;
       var dbl = state.effects.double ? itemDef('double') : null;
       // 得星 = ceil(stars × 难度倍率 × 双倍星星倍率)；减一个极小量防止 3×1.5×2 这类浮点误差多进一位
@@ -463,6 +533,23 @@
 
       state.stars += gain;
       state.caught[type.id] = (state.caught[type.id] || 0) + 1;
+      if (catchTimes.length < 64) catchTimes.push(t);
+      // v14：星星飞到计数器才显示（Entities 会让 gain 颗星飞过去，每颗落袋时回调 onStarLand）
+      if (world && state.scene === 'play' && has('Entities', 'flyStars')) { if (!(inFlight > 0)) flightIdle = 0; inFlight += gain; }
+      syncShown();
+
+      // v14：配色与闪亮
+      var variant = info && typeof info.variant === 'number' && isFinite(info.variant) && info.variant >= 1 && info.variant <= 30 ? Math.floor(info.variant) : 0;
+      var shiny = !!(info && info.shiny);
+      var mask = state.variants[type.id] || 0, bit = 1 << variant;
+      var newColor = variant > 0 && !(mask & bit);
+      state.variants[type.id] = mask | bit;
+      var firstShiny = false;
+      if (shiny) {
+        firstShiny = true;
+        for (var sk in state.shiny) if (Object.prototype.hasOwnProperty.call(state.shiny, sk) && state.shiny[sk] > 0) { firstShiny = false; break; }
+        state.shiny[type.id] = (state.shiny[type.id] || 0) + 1;
+      }
 
       var levelUp = advanceLevel(gain);   // v9：本关进度；过关了就返回 levelUp 庆祝
 
@@ -480,14 +567,15 @@
       if (type.big) {
         // 大家伙：一律播 bigCatch，优先级最高（打断正在播的任何庆祝），不再另播 newFriend
         call('Audio', 'play', 'bigCatch');
-        for (var i = 0; i < 4; i++) soundQueue.push({ name: 'star', delay: 0.7 + i * 0.35 });   // 随流星分几次响
         var bigCel = { kind: 'bigCatch', type: type, isNew: isNew, time: 0, duration: 4 };
         if (lvPlaying) { if (queuedCount('bigCatch') < 2) celQueue.push(bigCel); }
         else { state.celebration = bigCel; own = bigCel; }
         call('Audio', 'say', type.id, { priority: 1, delay: 0.5 });   // 语音播报：「哇！抓到大鲨鱼啦！」
       } else {
-        call('Audio', 'play', type.rare ? 'rare' : 'catch');
-        soundQueue.push({ name: 'star', delay: STAR_SOUND_DELAY });
+        // v14：2 秒内连续捕获，根音逐级上行（封顶 4）
+        catchCombo = (t - lastComboAt < 2) ? Math.min(4, catchCombo + 1) : 0;
+        lastComboAt = t;
+        call('Audio', 'play', type.rare ? 'rare' : 'catch', { combo: catchCombo });
         // 语音播报：「抓到小橙鱼啦！」连击中只为新朋友播报，其余的省掉，免得一长串排队
         if (isNew || !chained) call('Audio', 'say', type.id, { priority: isNew ? 1 : 0, delay: 0.15 });
 
@@ -506,6 +594,23 @@
         }
       }
 
+      // v14：第一次抓到这种生物的一套新颜色（同一次已经是 newFriend 就不再另加）；排队规则同 newFriend
+      if (newColor && !isNew) {
+        var colorCel = { kind: 'newColor', type: type, variant: variant, time: 0, duration: 1.8 };
+        if (own || bigPlaying || lvPlaying || (cur && cur.kind === 'newFriend' && cur.time < 1) || (cur && cur.kind === 'newColor' && cur.time < 1)) {
+          if (queuedCount('newColor') + queuedCount('newFriend') < 3) celQueue.push(colorCel);
+        } else {
+          state.celebration = colorCel;
+          own = colorCel;
+        }
+        if (t - lastVariantSay >= 20) { lastVariantSay = t; call('Audio', 'say', 'ui.variant', { priority: 0, delay: 0.4 }); }
+      }
+      // v14：闪亮朋友：额外的星星、闪光音；存档里第一次时说一句
+      if (shiny) {
+        call('Audio', 'play', 'shiny');
+        if (firstShiny) call('Audio', 'say', 'ui.shiny', { priority: 1, delay: 0.4 });
+      }
+
       if (levelUp) {
         // 过关庆祝优先级最高、绝不丢：这一次捕获自己的 bigCatch / newFriend 先亮相，紧接着就是它；
         // 否则立刻上场（顶掉正在播的普通庆祝）；上一个 levelUp 还在播 / 还在排队（彩虹网连过两关）就排在它后面
@@ -514,7 +619,24 @@
       }
 
       rollItemDrop(type, x, y);
+      if (shiny) {
+        var V = variantsCfg();
+        addBonusStars(Math.floor(posNum(V && V.shinyStars, 0)), x, y);
+      }
       save();
+      return gain;
+    },
+
+    /** v14：一颗（合计 amount 颗星的）星星飞到了计数器：界面数字加上、弹一下、"叮"逐级上行。 */
+    onStarLand: function (amount) {
+      var a = typeof amount === 'number' && isFinite(amount) && amount > 0 ? amount : 0;
+      inFlight = Math.max(0, inFlight - a);
+      flightIdle = 0;
+      syncShown();
+      landStep = (t - lastLandAt < 1.5) ? Math.min(4, landStep + 1) : 0;
+      lastLandAt = t;
+      call('Audio', 'play', 'star', { step: landStep });
+      state.starPop = 1;
     },
 
     /** v9：有生物开始在泡泡里挣扎（Entities 通知）。本次启动内第一次时用语音教一下"快点它"。 */
@@ -559,7 +681,7 @@
       } else if (kind === 'dark' && active) {
         took = setDebuff('dark', posNum(reaction.time, 3) * m);
       } else if (kind === 'bonus') {
-        addBonusStars(Math.floor(posNum(reaction.stars, 0)));
+        addBonusStars(Math.floor(posNum(reaction.stars, 0)), x, y);
       }
 
       call('Audio', 'play', 'react', { kind: kind, anim: reaction.anim });
@@ -601,7 +723,7 @@
       if (typeof total === 'number' && total > 0 && caught === total) {
         call('Audio', 'play', 'schoolClear');
         call('Audio', 'say', 'ui.school.clear', { priority: 1, delay: 0.3 });
-        addBonusStars(Math.ceil(posNum(Game.CONFIG && Game.CONFIG.SCHOOL_CLEAR_STARS, 0.5) * total - 1e-9));
+        addBonusStars(Math.ceil(posNum(Game.CONFIG && Game.CONFIG.SCHOOL_CLEAR_STARS, 0.5) * total - 1e-9), x, y);
       }
     },
 
@@ -617,7 +739,7 @@
       if (!(n > 0)) return;
       call('Audio', 'play', 'rescue');
       if (t - lastRescueSay >= 20) { lastRescueSay = t; call('Audio', 'say', 'ui.rescue', { priority: 0, delay: 0.6 }); }
-      addBonusStars(Math.floor(posNum(Game.CONFIG && Game.CONFIG.RESCUE_STARS, 2)) * n);
+      addBonusStars(Math.floor(posNum(Game.CONFIG && Game.CONFIG.RESCUE_STARS, 2)) * n, x, y);
     },
 
     /** v13：一个泡泡一次包住了 count 只（≥ 2）：每多一只额外奖励 MULTI_CATCH.bonus 颗星（不乘倍率）。 */
@@ -627,7 +749,7 @@
       if (t - lastMultiSay >= 20) { lastMultiSay = t; call('Audio', 'say', 'ui.multi', { priority: 0, delay: 0.5 }); }
       var M = Game.CONFIG && Game.CONFIG.MULTI_CATCH;
       var n = Math.floor(posNum(M && M.bonus, 0) * (count - 1) + 1e-9);
-      if (n > 0) addBonusStars(n);
+      if (n > 0) addBonusStars(n, x, y);
     },
 
     /** v9：重新开始 —— 清空关卡、星星、图鉴、道具，回到第 1 关。难度、语言、静音不动。 */
@@ -652,6 +774,12 @@
       soundQueue.length = 0;
       catchBurst = 0;
       lastCatchAt = -99;
+      for (k in state.variants) if (Object.prototype.hasOwnProperty.call(state.variants, k)) delete state.variants[k];
+      for (k in state.shiny) if (Object.prototype.hasOwnProperty.call(state.shiny, k)) delete state.shiny[k];
+      state.albumVariant = 0;
+      inFlight = 0; flightIdle = 0; catchCombo = 0; landStep = 0;
+      state.starPop = 0;
+      syncShown();
       call('Audio', 'stopVoice');
       // 重建世界：清掉所有生物 / 泡泡 / 特效，让第 1 关的生物重新出现
       var fresh = call('Entities', 'create');
@@ -662,9 +790,10 @@
   };
 
   /** 奖励星星（反应的 bonus、鱼群全抓、救援）：不乘任何倍率；计入总星星和本关进度，可以过关；存档。 */
-  function addBonusStars(n) {
+  function addBonusStars(n, x, y) {
     if (!(n > 0)) return;
     state.stars += n;
+    flyOrShow(n, x, y);                   // v14：有位置时星星飞过去才显示，否则直接计入
     var levelUp = advanceLevel(n);
     if (levelUp) {
       var cur = state.celebration;
@@ -712,12 +841,11 @@
     var sure = !everDropped && (type.big || type.rare || type.legend);   // 从没掉过：第一只大家伙或稀有生物必掉
     if (!sure && !(p > 0)) return;
 
-    // 候选：当前关已解锁、且没存满的道具（第 1 关什么都没解锁时不掉，也不消耗"首掉必中"）
+    // 候选：当前关已解锁的道具（第 1 关什么都没解锁时不掉，也不消耗"首掉必中"）；v14：存满的也在候选里，抽中了改成撒星星
     var defs = itemDefs(), cap = maxStack(), pool = [], total = 0, i, wgt;
     for (i = 0; i < defs.length; i++) {
       if (!defs[i] || defs[i].id === undefined) continue;
       if (!unlockedNow(defs[i])) continue;
-      if ((state.items[defs[i].id] || 0) >= cap) continue;
       // v10：升级道具只在对应等级未满、且库存里没有同种时才可能掉
       if (defs[i].upgrade && (!upgradeUseful(defs[i]) || (state.items[defs[i].id] || 0) > 0)) continue;
       wgt = typeof defs[i].weight === 'number' && defs[i].weight > 0 ? defs[i].weight : 0;
@@ -725,7 +853,7 @@
       pool.push(defs[i]);
       total += wgt;
     }
-    if (!pool.length) return;                 // 全满（或没有道具定义）则不掉
+    if (!pool.length) return;                 // 没有可掉的道具
     if (!sure && !(Math.random() < p)) return;
 
     var roll = Math.random() * total, item = pool[pool.length - 1];
@@ -733,7 +861,18 @@
       roll -= pool[i].weight;
       if (roll <= 0) { item = pool[i]; break; }
     }
-    state.items[item.id] = Math.min(cap, (state.items[item.id] || 0) + 1);
+    var dx = typeof x === 'number' && isFinite(x) ? x : Game.view.w / 2, dy = typeof y === 'number' && isFinite(y) ? y : Game.view.h / 2;
+    var have = state.items[item.id] || 0;
+    // v14 道具格：该种已满；或是新的一种普通道具而格子已满；或过关赠送让手里的种类已经超过格数（用到不超过为止）
+    //   → 放不下，改成从掉落处撒星星
+    var used = item.upgrade ? 0 : slotsUsed();
+    if (have >= cap || (!item.upgrade && (used > slotCount() || (!(have > 0) && used >= slotCount())))) {
+      everDropped = true;
+      call('Audio', 'play', 'itemDrop');
+      addBonusStars(Math.floor(cfgNum('ITEM_OVERFLOW_STARS', 3)), dx, dy);
+      return;
+    }
+    state.items[item.id] = Math.min(cap, have + 1);
     state.itemDrop = {
       item: item,
       x: typeof x === 'number' && isFinite(x) ? x : Game.view.w / 2,
@@ -776,6 +915,21 @@
     if (world) call('Entities', 'resetDirector', world, Game.view);   // 跳关后导演重置
     save();
     return state.level.n;
+  };
+  /** v14：在屏幕中央游出一只指定的生物（可指定配色 / 闪亮），返回它；失败返回 null。 */
+  debug.spawn = function (id, opts) {
+    var type = fishDef(id), E = Game.Entities;
+    if (!type || !world || !E || typeof E.spawn !== 'function') return null;
+    try { return E.spawn(world, type, opts || null, Game.view) || null; } catch (e) { warnOnce('Entities.spawn', e); }
+    return null;
+  };
+  /** v14：直接设置星星总数（界面数字同步，不触发过关）。 */
+  debug.setStars = function (n) {
+    state.stars = Math.max(0, Math.floor(Number(n) || 0));
+    inFlight = 0;
+    syncShown();
+    save();
+    return state.stars;
   };
   /** 直接设置贝壳 / 泡泡等级（省略的那个不变），不触发庆祝。 */
   debug.setGear = function (shell, bubble) {
@@ -822,6 +976,16 @@
     } else if (celQueue.length) {
       showCelebration(celQueue.shift());
     }
+
+    intensityTick += dt;
+    if (intensityTick >= 1) { intensityTick = 0; pushIntensity(); }
+
+    // v14：星星落袋的弹跳衰减；有星星在飞却 2 秒没有任何落袋（粒子被清掉、切场景等）→ 直接显示
+    if (state.starPop > 0) state.starPop = Math.max(0, state.starPop - dt / 0.25);
+    if (inFlight > 0) {
+      flightIdle += dt;
+      if (flightIdle >= 2) { inFlight = 0; flightIdle = 0; syncShown(); }
+    } else if (state.starsShown !== state.stars) syncShown();
 
     if (soundQueue.length) {
       var w = 0;
@@ -1004,6 +1168,16 @@
     if (fired === 'stunned') {
       // 被电麻了：没吐出泡泡，只有"麻麻"的提示音（最小间隔 0.3 秒）
       if (t - lastStunnedAt >= 0.3) { lastStunnedAt = t; call('Audio', 'play', 'stunned'); }
+      return;
+    }
+    if (fired === 'full') {
+      // v14：泡泡已到上限：贝壳"噗"地吐个小泡泡（Entities 画），软软的低音（限流 0.25 秒）
+      if (t - lastFullAt >= 0.25) { lastFullAt = t; call('Audio', 'play', 'full'); }
+      return;
+    }
+    if (fired === 'poke') {
+      // v14：戳破了一个空泡泡：越高音越高，像敲木琴
+      call('Audio', 'play', 'poke', { pitch: Math.max(0, Math.min(1, 1 - y / Math.max(1, view.h))) });
       return;
     }
     if (fired !== false) {
@@ -1292,7 +1466,7 @@
 
   function init() {
     loadSettings();
-    loadSave();
+    loadSave(); syncShown();
     var m = call('Audio', 'isMuted');
     state.muted = m === true;
 

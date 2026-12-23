@@ -80,8 +80,8 @@ The seashell and its bubbles each have five levels, shown as two rows of dots at
 | Little Shell | plain | ×1 | 4 | 1 | |
 | Pearl Shell | pearly | ×1.15 | 5 | 1 | |
 | Rainbow Shell | rainbow | ×1.3 | 6 | 1 | |
-| Golden Shell | golden | ×1.4 | 6 | 1 | +1 star per catch |
-| Star Shell | starry | ×1.5 | 8 | 2 | +1 star per catch |
+| Golden Shell | golden | ×1.4 | 6 | 1 | — |
+| Star Shell | starry | ×1.5 | 6 | 2 | +1 star per catch |
 
 Upgrading the shell changes how its bubbles look. The bubble level makes them bigger (up to ×1.32) and tougher (up to 75% more time before a creature can pop one).
 
@@ -91,13 +91,13 @@ Open the settings with the gear button. The setting changes immediately, with no
 
 | Setting | Fish speed | Bubble size | Hit area | Bubbles for a big one | Stars | Item drops | Popping |
 |---|---|---|---|---|---|---|---|
-| Easy | ×0.65 | ×1.2 | ×1.25 | one fewer | ×1 | ×1.3 | never |
+| Easy | ×0.65 | ×1.15 | ×1.15 | one fewer | ×1 | ×1.3 | never |
 | Normal | ×1 | ×1 | ×1 | as listed | ×1 | ×1 | normal |
 | Challenge | ×1.5 | ×0.78 | ×0.8 | two more | ×1.5 | ×0.85 | 40% fiercer |
 
 ### Items
 
-Catching a big one (60%), a rare creature (80%), the legendary Crystal Jelly (always) or another creature worth 5 stars or more (15%) may pop out an item, which flies into the item bar at the bottom left. Only unlocked items drop. Tap an item to use it: its icon flies to whatever it works on, the shell, the bubbles or the whole sea, and takes effect on arrival. A small badge on each button shows which of the three it is, and the ring colour shows its grade (bronze, silver, gold). Up to 9 of each are kept and saved with your progress.
+Catching a big one (40%), a rare creature (50%), the legendary Crystal Jelly (always) or another creature worth 5 stars or more (10%) may pop out an item, which flies into the item bar at the bottom left. Only unlocked items drop. Tap an item to use it: its icon flies to whatever it works on, the shell, the bubbles or the whole sea, and takes effect on arrival. A small badge on each button shows which of the three it is, and the ring colour shows its grade (bronze, silver, gold). You can hold up to 4 kinds of ordinary items and 3 of each (Upgrade Pearl and Bubble Soap do not take a slot), saved with your progress. A drop that does not fit turns into a shower of stars instead. New items given on levelling up ignore this limit so every new item can be tried; if that leaves you holding more than 4 kinds, later drops turn into stars until a few have been used.
 
 | Item | Works on | Effect |
 |---|---|---|
@@ -145,6 +145,18 @@ The sea does not stay the same. After a calm stretch an event arrives, then ther
 | A rare visitor | A rare creature glides past slowly, sparkling | 5 |
 
 **Big fish eat little fish.** The swordfish, seal, octopus, shark, hammerhead, orca and giant squid chase small fish: first the chase, then a wide-open mouth, then one gulp and a round belly. The fish being chased gets an exclamation mark and speeds away. Wrap it in a bubble while the mouth is open and the predator misses. Catch a predator with a full belly and the fish it swallowed pop back out one by one, each worth extra stars. It all stays cartoonish, with nothing frightening; legendary creatures are never eaten. On Easy, predators hunt half as often.
+
+### Different colours and sparkly friends
+
+Most creatures sometimes turn up in another colour (about 18% of the time), such as a blue lobster, a brown seal or a pink dolphin, with two alternatives each. The first catch of a new colour shows "New color!". From level 2 you may also meet a sparkly friend with a golden glow and little stars circling it (about 3%), worth one extra star. The dots under each album card show which colours you have seen, and a small gold star in the corner means you have caught the sparkly version; on the detail page, tap a lit dot to see that colour. The Rainbow Fish, Goldie, the orca and the Crystal Jelly come in one look only.
+
+### Every tap gets an answer
+
+- Stars count in one by one as they reach the counter at the top left, which bounces each time, and a run of stars chimes higher and higher.
+- Bubbles stretch and leave a little trail as they fly and bounce as they inflate; the moment one wraps a creature, it freezes for an instant with a white flash.
+- Catches in quick succession climb in pitch, and when catches come thick and fast a soft layer of bells joins the music.
+- When all the bubbles are already out, the shell answers with a tiny puff of a bubble.
+- An empty bubble still floating in the water can be tapped to pop it, higher up for a higher note, like a xylophone.
 
 ### Big ones
 
@@ -250,6 +262,8 @@ Gameplay parameters live in `js/config.js`:
 |---|---|
 | Number of creatures on screen | `MAX_FISH`, `MIN_FISH` |
 | Bubble size and hit generosity | `BUBBLE_RADIUS`, `HIT_SCALE` |
+| Colour variants and sparkly friends | `VARIANTS`, and `variants` on each creature |
+| Item slots and stars for a drop that does not fit | `ITEM_SLOTS`, `ITEM_OVERFLOW_STARS` |
 | How much fits in one bubble | `MULTI_CATCH` |
 | Event pacing, kinds and weights | `PACING` |
 | Which creatures school and which hunt | `school` and `predator` in `FISH_TYPES` |
@@ -280,7 +294,7 @@ The single-file build (`dist/BubbleSea.html`) leaves out the manifest, icons, se
 
 ## Regenerating the voice
 
-The voice is pre-synthesised MP3, 112 clips per language (37 catch announcements, 37 self-introductions, 38 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
+The voice is pre-synthesised MP3, 114 clips per language (37 catch announcements, 37 self-introductions, 40 lines for the interface, items, levels, upgrades and events), stored as base64 in `js/voice-data.js`.
 
 ```bash
 node tools/gen-voice.mjs

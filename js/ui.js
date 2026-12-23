@@ -190,6 +190,7 @@
       case 'unlocked': return '新解锁';
       case 'reset': return '重新开始';
       case 'resetConfirm': return '再点一次清空进度';
+      case 'newColor': return '新颜色！';
       case 'event.school': return '鱼群来啦！';
       case 'event.hunt': return '保护小鱼！';
       case 'event.rare': return '稀有的朋友！';
@@ -826,6 +827,24 @@
   }
 
   // ───────────── HUD ─────────────
+  // v14：HUD 上显示的星星数（星星飞到才入账）；starsShown 不是数字时用 stars
+  function shownStars(state) {
+    return Math.max(0, Math.floor(num(state.starsShown, num(state.stars, 0))));
+  }
+  // HUD 星星图标的中心（画布坐标）——星星粒子飞去的目标
+  var STG = { x: 0, y: 0 };
+  function starTarget(view) {
+    try {
+      var v = getView(view || Game.view);
+      if (!v) return null;
+      var L = hudLayout(Game.state || EMPTY_STATE, v);
+      STG.x = L.px + L.ph * 0.22 + L.starR + v.ox;
+      STG.y = L.py + L.ph / 2 + v.oy;
+      return STG;
+    } catch (e) { return null; }
+  }
+  var EMPTY_STATE = {};
+
   function hudLayout(state, view) {
     var w = view.w, s = view.s;
     var m = Math.max(12 * s, 8);
@@ -840,7 +859,7 @@
     HL.muteX = HL.gearX - bd - gap;
     HL.albumX = HL.muteX - bd - gap;
 
-    var stars = Math.max(0, Math.floor(num(state.stars, 0)));
+    var stars = shownStars(state);
     var digits = 1, v = stars;
     while (v >= 10) { v = Math.floor(v / 10); digits++; }
 
@@ -888,12 +907,14 @@
     // 数字实际宽度（随字体而变）：量一次，供 hudLayout 估算底板宽度
     digitK = clamp(mw(ctx, '8', 100) / 100, 0.45, 0.85) + 0.02;
     var L = hudLayout(state, view);
-    var stars = Math.max(0, Math.floor(num(state.stars, 0)));
+    var stars = shownStars(state);
     var C = Game.CONFIG || {};
 
     // 星星底板
     var k = (t - bounceT) / 0.45;
     var bounce = (k >= 0 && k < 1) ? Math.sin(k * PI) : 0;
+    var pop = clamp(num(state.starPop, 0), 0, 1);      // v14：main 在星星落袋时置 1 并衰减
+    if (pop > bounce) bounce = pop;
     S(ctx);
     ctx.fillStyle = 'rgba(10,50,110,0.45)';
     rr(ctx, L.px, L.py, L.pw, L.ph, L.ph / 2);
@@ -1705,10 +1726,16 @@
         if (nf.l2) {
           txt(ctx, nf.l1, ccx, y + chh * 0.61, nf.fs, '#7a4a00', '#ffffff', 0.28);
           txt(ctx, nf.l2, ccx, y + chh * 0.61 + nf.fs * 1.08, nf.fs, '#7a4a00', '#ffffff', 0.28);
-          txt(ctx, '×' + count, ccx, y + chh * 0.89, Math.min(nameSize * 0.85, nf.fs), '#ff7a1a', '#ffffff', 0.28);
+          drawCountRow(ctx, state, type, count, ccx, y + chh * 0.89, Math.min(nameSize * 0.85, nf.fs), nameSize, cw - cellPad * 4);
         } else {
           txt(ctx, nf.l1, ccx, y + chh * 0.69, nf.fs, '#7a4a00', '#ffffff', 0.28);
-          txt(ctx, '×' + count, ccx, y + chh * 0.86, nameSize * 0.92, '#ff7a1a', '#ffffff', 0.28);
+          drawCountRow(ctx, state, type, count, ccx, y + chh * 0.86, nameSize * 0.92, nameSize, cw - cellPad * 4);
+        }
+        // 抓到过闪亮版：右上角一颗小金星
+        var shn = state.shiny;
+        if (shn && typeof shn === 'object' && num(shn[type.id], 0) > 0) {
+          var shr = Math.max(cw * 0.085, 8);
+          artStar(ctx, x + cw - cellPad - shr * 1.35, y + cellPad + shr * 1.35, shr, 0.2, 1);
         }
       } else if (isLocked(type)) {
         // 尚未解锁：剪影 + 小锁 + 解锁关卡数字
@@ -1813,6 +1840,30 @@
     }
   }
 
+  // 格子底部一行：×次数 + 颜色小圆点（没有 variants 的生物只有次数，居中）
+  function drawCountRow(ctx, state, type, count, cx, cy, size, nameSize, maxW) {
+    var str = '×' + count;
+    var vars = variantsOf(type);
+    if (!vars) { txt(ctx, str, cx, cy, size, '#ff7a1a', '#ffffff', 0.28); return; }
+    var n = vars.length + 1;
+    var dr = clamp(nameSize * 0.3, 4, 8);
+    var pitch = dr * 2.5, gap = dr * 1.4;
+    var tw = mw(ctx, str, size);
+    var total = tw + gap + pitch * (n - 1) + dr * 2;
+    if (total > maxW) {
+      var k = Math.max(0.5, (maxW - tw - gap) / (pitch * (n - 1) + dr * 2));
+      dr *= k; pitch *= k;
+      total = tw + gap + pitch * (n - 1) + dr * 2;
+    }
+    var x0 = cx - total / 2;
+    txt(ctx, str, x0, cy, size, '#ff7a1a', '#ffffff', 0.28, 'left');
+    var mask = seenMask(state, type);
+    var dx = x0 + tw + gap + dr;
+    for (var i = 0; i < n; i++) {
+      drawDot(ctx, dx + pitch * i, cy, dr, variantColor(type, i), ((mask >> i) & 1) === 1, false);
+    }
+  }
+
   function drawCrown(ctx, x, y, r, bright) {
     S(ctx);
     ctx.translate(x, y);
@@ -1856,6 +1907,79 @@
     } catch (e) { /* 忽略 */ }
   }
 
+  // ───────────── 彩色变体（v14） ─────────────
+  var ST = null;            // 最近一次 draw / handleTap 收到的 state
+  var CD = { idx: -1, n: 0, x0: 0, y: 0, pitch: 0, r: 0 };   // 介绍页圆点的位置（供点击用）
+  function variantsOf(type) {
+    var v = type && type.variants;
+    return (v && typeof v === 'object' && v.length > 0) ? v : null;
+  }
+  // 位掩码：第 k 位 = 见过第 k 套；已收集的生物原色（第 0 位）总算见过
+  function seenMask(state, type) {
+    var m = state && state.variants;
+    var b = (m && typeof m === 'object') ? m[type.id] : 0;
+    b = (typeof b === 'number' && isFinite(b) && b > 0) ? Math.floor(b) : 0;
+    return b | 1;
+  }
+  function variantColor(type, k) {
+    var v = variantsOf(type);
+    var c = (k > 0 && v && v[k - 1]) ? v[k - 1].color : null;
+    return (typeof c === 'string' && c) ? c : ((type && type.color) || '#ff9a3c');
+  }
+  function skinOf(type, k) {
+    if (!type || !(k > 0)) return type;
+    try {
+      if (typeof Game.skin === 'function') {
+        var o = Game.skin(type, k);
+        if (o) return o;
+      }
+    } catch (e) { /* 忽略 */ }
+    return type;
+  }
+  // 介绍页当前展示第几套颜色（非法或没见过 → 0）
+  function curVariant(state, type) {
+    var v = variantsOf(type);
+    var k = Math.floor(num(state && state.albumVariant, 0));
+    if (!v || k < 1 || k > v.length) return 0;
+    return ((seenMask(state, type) >> k) & 1) ? k : 0;
+  }
+  function setVariant(k) {
+    var st = ST;
+    if (!st) return;
+    var A = Game.actions;
+    if (A && typeof A.setAlbumVariant === 'function') {
+      try { A.setAlbumVariant(k); return; } catch (e) { /* 落到直接写 */ }
+    }
+    try { st.albumVariant = k; } catch (e2) { /* 忽略 */ }
+  }
+  function resetVariant() {
+    if (ST && ST.albumVariant) setVariant(0);
+  }
+  function drawDot(ctx, x, y, r, color, seen, selected) {
+    if (selected) {
+      ctx.fillStyle = '#ff9a3c';
+      ctx.beginPath(); ctx.arc(x, y, r * 1.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(x, y, r * 1.24, 0, TAU); ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    if (seen) {
+      ctx.fillStyle = color;
+      ctx.fill();
+      // 细的深色描边：接近白色的配色在浅色卡片上也能分辨
+      ctx.lineWidth = Math.max(1.2, r * 0.2);
+      ctx.strokeStyle = 'rgba(16,48,96,0.6)';
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.2, r * 0.26);
+      ctx.strokeStyle = '#a7b4c2';
+      ctx.stroke();
+    }
+  }
+
   function speakIntro(type) {
     if (!type) return;
     voiceSay('intro.' + type.id);
@@ -1866,12 +1990,13 @@
   function openCard(idx, type) {
     if (cardIdx < 0) cardOpenT = lastT;
     cardIdx = idx;
+    resetVariant();
     cardSwitchT = lastT;
     speakIntro(type);
   }
 
   function closeCard() {
-    if (cardIdx >= 0) voiceStop();
+    if (cardIdx >= 0) { voiceStop(); resetVariant(); }
     cardIdx = -1;
     speakUntil = -100;
   }
@@ -2025,17 +2150,24 @@
     var f = FIT.font, lh = f * 1.35;
     var introH = intro ? FIT.lines.length * lh : 0;
     var fishY, fishR, nameY, textTop;
+    var vars = variantsOf(type);
+    var dotH = vars ? Math.max(44 * s, 34) : 0;      // 圆点一行的高度（也是每个圆点的点击区边长）
+    var dotsY = 0;
     if (L.land) {
-      fishY = L.fishY; fishR = L.fishR;
+      var areaL = L.H - L.R1 * 2 - L.g;
+      fishY = L.fishY - dotH / 2;
+      fishR = dotH > 0 ? Math.max(16, Math.min(L.fishR, (areaL - dotH) / 2.5)) : L.fishR;
+      dotsY = L.y + L.p + areaL - dotH / 2;
       var block = L.nameH + L.g + introH;
       var top = L.regionTop + Math.max(0, (L.regionH - block) / 2);
       nameY = top + L.nameH / 2;
       textTop = top + L.nameH + L.g;
     } else {
-      var areaH = L.H - L.R1 * 2 - L.nameH - introH - L.g * 3;
+      var areaH = L.H - L.R1 * 2 - L.nameH - introH - L.g * 3 - dotH;
       fishY = L.y + L.p + areaH / 2;
       fishR = Math.max(16, Math.min(areaH / 2.5, L.w * 0.23));
-      nameY = L.y + L.p + areaH + L.g + L.nameH / 2;
+      dotsY = L.y + L.p + areaH + dotH / 2;
+      nameY = L.y + L.p + areaH + dotH + L.g + L.nameH / 2;
       textTop = nameY + L.nameH / 2 + L.g;
     }
 
@@ -2083,8 +2215,22 @@
     S(ctx);
     ctx.translate(L.fishX, fishY + (speaking ? Math.sin(t * 9) * fishR * 0.06 : Math.sin(t * 2) * fishR * 0.03));
     if (speaking) ctx.rotate(Math.sin(t * 5) * 0.07);
-    artFish(ctx, type, 0, 0, fr2, 1, t, speaking ? OPT_HAPPY : OPT_NORMAL);
+    var curV = curVariant(ST, type);
+    artFish(ctx, skinOf(type, curV), 0, 0, fr2, 1, t, speaking ? OPT_HAPPY : OPT_NORMAL);
     R(ctx);
+    // 颜色圆点：原色 + 每套变体；见过的可点，当前展示的带橙色圈
+    CD.idx = -1;
+    if (vars) {
+      var dn = vars.length + 1;
+      var dPitch = Math.min(dotH, (L.colW - L.p * 2) / dn);
+      var dR = Math.min(Math.max(13 * s, 10), dPitch * 0.3);
+      var dX0 = L.fishX - dPitch * (dn - 1) / 2;
+      var mask = seenMask(ST, type);
+      for (i = 0; i < dn; i++) {
+        drawDot(ctx, dX0 + dPitch * i, dotsY, dR * (i === curV ? 1.08 : 1), variantColor(type, i), ((mask >> i) & 1) === 1, i === curV);
+      }
+      CD.idx = cardIdx; CD.n = dn; CD.x0 = dX0; CD.y = dotsY; CD.pitch = dPitch; CD.r = Math.max(dPitch, dotH) / 2;
+    }
     if (big) {
       var crR = Math.max(fishR * 0.24, 12);
       drawCrown(ctx, L.fishX, Math.max(L.y + L.p + crR, fishY - fishR * 1.2), crR, true);
@@ -2154,6 +2300,19 @@
       play('tap');
       speakIntro(types[cardIdx]);
       return true;
+    }
+    // 颜色圆点：点亮着的切换展示颜色；没见过的只是不响应
+    if (CD.idx === cardIdx && CD.n > 0 && Math.abs(y - CD.y) <= CD.r) {
+      var di = Math.round((x - CD.x0) / CD.pitch);
+      if (di >= 0 && di < CD.n && Math.abs(x - (CD.x0 + di * CD.pitch)) <= CD.pitch / 2) {
+        var dt = types[cardIdx];
+        if (dt && ((seenMask(state, dt) >> di) & 1) && curVariant(state, dt) !== di) {
+          play('tap');
+          setVariant(di);
+          cardSwitchT = lastT;
+        }
+        return true;
+      }
     }
     var dir = inCircle(x, y, L.prevX, L.btnY, L.Ra * 1.12) ? -1 : (inCircle(x, y, L.nextX, L.btnY, L.Ra * 1.12) ? 1 : 0);
     if (dir !== 0) {
@@ -2949,6 +3108,59 @@
   }
 
   // ───────────── 庆祝层 ─────────────
+  // newColor：一张小卡片"新颜色！"+ 该颜色的生物。比 newFriend 轻：没有光晕和光芒，只有几颗闪光
+  function drawNewColor(ctx, c, state, view, t, time, dur) {
+    var type = fishByRef(c.type);
+    if (!type) return;
+    var w = view.w, h = view.h, s = view.s;
+    var alpha = clamp((dur - time) / 0.3, 0, 1) * clamp(time / 0.1, 0, 1);
+    if (alpha <= 0) return;
+    var enter = easeOutBack(time / 0.32);
+    var m = Math.max(12 * s, 8);
+    var label = tr('newColor');
+    var r = Math.max(Math.min(w, h) * 0.085, 24);
+    var f0 = Math.min(Math.max(44 * s, 20), h * 0.09);
+    var pad = Math.max(16 * s, 10);
+    var fs = label ? fitSize(ctx, label, f0, w - m * 2 - pad * 2, 10) : 0;
+    var tw = label ? mw(ctx, label, fs) * 1.06 : 0;
+    var W = Math.min(w - m * 2, Math.max(tw + pad * 2, r * 4.4));
+    var titleH = label ? fs * 1.25 : 0;
+    var H = pad + titleH + r * 2.3 + pad * 0.7;
+    var E = eventLayout(state, view);
+    var cy = clamp(h * 0.36, E.y + H / 2, Math.max(E.y + H / 2, h - m - H / 2));
+    if (cy + H / 2 > h - m) cy = Math.max(m + H / 2, h - m - H / 2);
+    var cx = w / 2;
+    var skin = skinOf(type, Math.floor(num(c.variant, 0)));
+    S(ctx);
+    ctx.globalAlpha = alpha;
+    ctx.translate(cx, cy);
+    ctx.scale(enter, enter);
+    ctx.fillStyle = 'rgba(0,30,70,0.2)';
+    rr(ctx, -W / 2, -H / 2 + H * 0.04, W, H, Math.max(26 * s, 14));
+    ctx.fill();
+    ctx.fillStyle = '#fffaf0';
+    rr(ctx, -W / 2, -H / 2, W, H, Math.max(26 * s, 14));
+    ctx.fill();
+    ctx.lineWidth = Math.max(3, 6 * s);
+    ctx.strokeStyle = (skin && skin.color) || '#ffb347';
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1.5, 2.5 * s);
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    if (label) txt(ctx, label, 0, -H / 2 + pad + titleH / 2, fs, '#ff7a1a', '#ffffff', 0.26);
+    var fy = -H / 2 + pad + titleH + r * 1.15;
+    ctx.fillStyle = '#d6f0ff';
+    ctx.beginPath();
+    ctx.ellipse(0, fy, Math.min(r * 1.9, W / 2 - pad * 0.5), r * 1.1, 0, 0, TAU);
+    ctx.fill();
+    artFish(ctx, skin, 0, fy + Math.sin(time * 5) * r * 0.04, r * 0.92, 1, t, OPT_HAPPY);
+    for (var i = 0; i < 3; i++) {
+      var a = time * 1.2 + i * TAU / 3;
+      artSparkle(ctx, Math.cos(a) * r * 1.55, fy + Math.sin(a) * r * 0.9, r * (0.16 + 0.05 * Math.sin(time * 6 + i)), '#ffffff', alpha);
+    }
+    R(ctx);
+  }
+
   function drawCelebration(ctx, state, view, t) {
     var c = state.celebration;
     if (!c) return;
@@ -2958,6 +3170,7 @@
     if (c.kind === 'bigCatch') { drawBigCatch(ctx, c, view, t, time, dur); return; }
     if (c.kind === 'levelUp') { drawLevelUp(ctx, c, view, t, time, dur); return; }
     if (c.kind === 'upgrade') { drawUpgrade(ctx, c, state, view, t, time, dur); return; }
+    if (c.kind === 'newColor') { drawNewColor(ctx, c, state, view, t, time, dur); return; }
     if (c.kind !== 'newFriend' && c.kind !== 'milestone') return;   // 未知 kind：什么都不画
     var enter = easeOutBack(time / 0.45);
     var alpha = clamp((dur - time) / 0.4, 0, 1) * clamp(time / 0.12, 0, 1);
@@ -3370,8 +3583,9 @@
     lastT = t;
 
     // 星星增加检测
-    var stars = num(state.stars, 0);
-    if (lastStars >= 0 && stars > lastStars) bounceT = t;
+    ST = state;
+    var stars = state.scene === 'play' ? shownStars(state) : num(state.stars, 0);
+    if (lastStars >= 0 && stars > lastStars && state.scene === 'play' && lastScene === 'play') bounceT = t;
     lastStars = stars;
 
     if (state.scene !== 'album' && cardIdx >= 0) closeCard();   // 图鉴被关闭：卡片随之关闭并停掉语音
@@ -3423,6 +3637,7 @@
       if (!v) return false;
       x = num(x, -1) - v.ox; y = num(y, -1) - v.oy;   // 换到安全矩形的局部坐标，与绘制用同一套布局
       syncLang();
+      ST = state;
       if (state.settingsOpen) return tapSettings(x, y, state, v);   // 设置面板在最上层，吃掉所有点击
       if (state.restReminder) return tapRest(x, y, v);
       if (state.scene === 'title') return tapTitle(x, y, v);
@@ -3454,6 +3669,7 @@
     draw: draw,
     handleTap: handleTap,
     handleDrag: handleDrag,
-    itemSlotCenter: itemSlotCenter
+    itemSlotCenter: itemSlotCenter,
+    starTarget: starTarget
   };
 })();
